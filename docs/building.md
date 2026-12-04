@@ -30,10 +30,10 @@ what gpui needs of the system:
   sway. `.github/workflows/linux.yml` runs `cargo build` and `cargo test` on
   Debian 13, on a GitHub runner, by hand and on no push (the command is
   below).
-- Windows: the MSVC toolchain (`rustup default stable-x86_64-pc-windows-msvc`)
-  and the Visual Studio Build Tools with the C++ workload, which bring the
-  linker and the Windows SDK (gpui embeds a manifest with its resource
-  compiler). A debug build compiles gpui's shaders when the window opens; a
+- Windows: the MSVC toolchain (`x86_64-pc-windows-msvc`, with the version
+  `rust-toolchain.toml` pins) and the Visual Studio Build Tools with the C++
+  workload, which bring the linker and the Windows SDK (`gpui-pre` embeds a
+  manifest with its resource compiler). A debug build compiles gpui's shaders when the window opens; a
   release build compiles them with the SDK's `fxc.exe`, which
   `GPUI_FXC_PATH` names if the build does not find it. The jobs in
   `.github/workflows/windows.yml` run `cargo build` and `cargo test` on a

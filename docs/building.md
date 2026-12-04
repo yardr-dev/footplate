@@ -42,10 +42,7 @@ what gpui needs of the system:
 
 gpui is gpui-pre 0.3.15, a weekly snapshot of Zed's gpui on crates.io, named
 `gpui` in `Cargo.toml` and pinned exactly there, as gpui-kit 0.12.0 pins it;
-`Cargo.lock` is committed: the gate builds with `--locked`. `Cargo.toml`
-holds libc below 0.2.190, which footplate does not use itself: with that
-release a crate in gpui's tree no longer builds on Linux, and the gate, on
-a Mac, would not say so.
+`Cargo.lock` is committed: the gate builds with `--locked`.
 
 Compiling gpui's tree takes a while, and every fresh worktree would pay it
 again. The gate keeps the built dependencies of a worktree that passed it,
@@ -117,7 +114,7 @@ A builder on a Linux bead starts a run of the build and the tests on its
 branch with `gh workflow run linux.yml --ref yard/<bead>`, then follows it with
 `gh run watch`. The job runs in a `debian:13` container on an `ubuntu-latest`
 runner: it installs the packages that `scripts/linux-container.sh` installs for
-the release, and rustup's stable toolchain, then runs `cargo build --locked`
+the release, and the Rust toolchain pinned by `rust-toolchain.toml`, then runs `cargo build --locked`
 and `cargo test --locked`. Like the Windows run below, it runs on no push and
 builds gpui's whole tree each time. It leaves no artifact.
 

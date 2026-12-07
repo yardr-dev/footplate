@@ -106,9 +106,11 @@ in its pane. Then
 the crew with what each one's session does (`working`,
 `idle`, `blocked`, `not logged in`, `running`, `not running`, `failed to start`), then those
 the linked yards expose, each with what they are there (a crew member or a
-person) and their role line, then the users of this yard, your own row
-among them (`you, notes to self`), and on every row the number of mails
-from it you have not seen. A name of a linked yard that the operator trusts
+person) and their role line, then the other users of this yard, each group
+under a head with its count that a press folds to the head and opens again
+(the open row stands under a folded head), and on every row the number of
+mails from it you have not seen. Your own row, Your notes (`notes to self`),
+stands at the column's foot over the Yard log. A name of a linked yard that the operator trusts
 as a user of this yard (`yardr peer allow <peer> --trust <name>=<user>`)
 has no row of its own: its mail is in that user's row, and what you write
 there goes to whoever wrote last, as in `yardr chat`: one mail to one
@@ -119,12 +121,27 @@ to the one it is with. The empty line says where before you type
 (`Write to mckean@north`), or `Reading mckean` until all of the row is read,
 and Enter sends nothing until then. When the yard refuses it, the window
 says so with that address (`not sent to mckean@north: …`), keeps what you
-typed, and writes nothing to the user in this yard instead. Below them the `yard`
-row with the number of the yard's notices you have not read and of the mail
-it shows: the yard's own, and that of a sender who has no row. Right, what is open: a conversation, oldest at
+typed, and writes nothing to the user in this yard instead. At the column's
+foot, outside the list's scroll and under a hairline, the Yard log (`what
+happened in the yard`), with the number of the yard's notices you have not
+read and of the mail it shows: the yard's own, and that of a sender who has no
+row. It is the list's last row, so that the list opens on the first
+conversation. Right, what is open: a conversation, oldest at
 the top and the newest in view, an arrow at its bottom right back to the
-newest when scrolled up, with a line under your own mail that says
-where it stands (`read`, `sent; yardmaster is idle`, `queued for north:
+newest when scrolled up. It reads in turns and by day: a separator names
+each day, and no mail says its time until the pointer is on it, when the
+time shows beside it. Your own mail stands as a bubble at the column's
+right, on a soft ground, no wider than three quarters of it; another's
+stands as plain text across the column. A turn (another sender, or a new
+day) stands apart from the one before. Where one other writes in the row the
+conversation's head names them and no mail has a head; where several do,
+each turn of theirs is headed by the sender's name. What you write shows at
+once, faint and breathing (`sending…`), until the yard's own mail takes its
+place; one the yard refused goes, and its words come back to the line. While
+the crew member's session works, with your last mail read and not answered
+yet, a quiet breathing line under the mail says so (`mayor is working`): it
+works, which may or may not be on the answer. Under your last mail alone a
+line says where it stands (`read`, `sent; yardmaster is idle`, `queued for north:
 …`, or the yard's words for a crew member at its harness's login screen: it
 cannot read mail, and where the yard leads the login it waits for the
 operator at the asks) and the line to write in; the notices, oldest first, with a hook
@@ -135,27 +152,32 @@ a hook delivery's notice, which shows the delivery whole where the notice carrie
 500 characters (as a mapping card's held messages are, below); or a bead's open
 asks, each as its card.
 
-The line's frame ends in one button at its bottom right, beside the
-`? all keys` hint: Voice, Send or Stop, by what the line holds and whether
-a voice session stands ([Settings](#settings)). With nothing in the line
-(spaces are nothing) and no file attached it says Voice, where voice is on
+The line's frame ends in one button at its bottom right, an icon alone
+with its tooltip, as Claude's composer draws it (a mark chosen for the
+composer on footplate-ybr5, past yardr-design's rule that keeps icon-only
+buttons to the header): Voice (audio lines), Send (an arrow up, in the
+accent) or Stop (a square), by what the line holds and whether a voice
+session stands ([Settings](#settings)). With nothing in the line (spaces
+are nothing) and no file attached it is Voice, where voice is on
 and the conversation is with someone other than yourself: a tap starts a
-session. With words or a file it says Send, and a tap sends the draft
+session. With words or a file it is Send, and a tap sends the draft
 exactly as Enter does, with the same refusals and the same hold while the
 yard is away, when Send stands faint with its reason under the line. While
-a session stands, or is starting, it says Stop, whatever the line holds, so
+a session stands, or is starting, it is Stop, whatever the line holds, so
 that a tap never sends when you meant to end: it ends the session, sends
 nothing and leaves what you typed in the line, and Enter still sends it.
 Where voice is not on offer (voice off in the settings, your own row, or
 no target for the open conversation) it is Send alone, faint and without a
 tap while the line is empty. A card has no voice to offer either: the button
 that answers there is the card's own, faint until there is something to send.
-Left of it stands Attach, which opens the system's file picker: the files and
+At the frame's bottom left stands Attach, a plus, which opens the system's
+file picker: the files and
 folders picked are attached to the draft as a drop of them is, and a picker
 cancelled attaches nothing.
 
 Where the window runs as the yard's operator, a crew member's conversation
-carries a terminal icon at the right of its header, and a bead a session
+carries a Screen button (the terminal's mark and the word, as the Context
+button beside it is drawn) at the right of its header, and a bead a session
 works carries Screen where the window says so (its row of the arrivals, its
 details). Either opens what that session's pane shows over the window
 (`SessionScreen`), as the terminal draws it, with Refresh, and `esc` to
@@ -184,13 +206,11 @@ until it is shown, and a conversation that is not open keeps its count. A
 yard built before `Conversation` had pages answers the whole conversation
 at once.
 
-A mail that answers another says so on its head, after the sender's name:
-`re 12`, where 12 is the number the yard gives the mail it answers; the
-yard's `yardr inbox` and `yardr chat` carry the same mark. A reply heads a
-group of its own, since the head is where the mark stands, and the mails
-under that head answer the same mail. Mail that answers none has no mark,
-and neither has any mail of a yard from before it recorded the link. The
-line writes a new mail; it does not reply to one.
+A mail that answers another that is not the mail just above it quotes that
+mail's first words over its text, with a bar at their left; one that answers
+the mail just above it says nothing, as the order says it. Mail that answers
+none has no quote, and neither has any mail of a yard from before it
+recorded the link. The line writes a new mail; it does not reply to one.
 
 Above the cards the head names the yard, the bead and the topic once. A
 card shows, in this order: the question, the largest text, with how long it
@@ -418,11 +438,15 @@ replaces it.
 
 **A run ask** (`yardr bead ask --run`) proposes one yardr command that is
 the operator's to give, and approving it has the yard run that command. Its
-card has no options and no line for words. The asker's context lines each
-begin with who says them (`yardmaster says: …`) and are drawn as the text
-they are, with no block in them. Under them is the one block of the card,
-and all of it is the yard's: the command whole, in a code block that wraps
-where the window is narrower and is never cut; what the command does, in
+card has no options and no line for words. The asker's question and context
+stand in one frame under who says them (`yardmaster says`), a bar down the
+left of every line of them, and are drawn as the text they are, with no
+block in them: every line of the asker's is inside the bar. Under the frame,
+outside it, is the one block of the card, on the pane's ground with the
+strong hairline, and all of it is the yard's: what approving does; the
+command whole, after a quiet `$` that is no part of it, in a code block that
+wraps where the window is narrower and is never cut, with a Copy button
+beside it that copies the plain command; what the command does, in
 one line from its help; and the files the ask carries (each source's
 declaration, each command file, a role, flow, test, hook table or address
 the command would write) behind one tap in the block, each under its name,
@@ -430,8 +454,9 @@ whole, in the yard's order, in a block that copies it to the letter. The
 tap is for checking what the command will write; the approval is live
 whether or not it was opened. Every card's header leads
 with the name of the open yard, before the bead and how long it waits, and
-a run ask's block leads with it too, with the user the command runs as: "in
-plantime, when you approve, the yard runs this as mckean, and nothing else:".
+a run ask's block leads with it too, with the user the command runs as:
+"When you approve, the yard runs this as mckean on plantime, and nothing
+else:".
 A teammate invite or removal carries its own head above that lead: the
 address, the yard user and the role the command was given — an operator
 named as one that can approve and administer the yard — with the note that
@@ -485,7 +510,7 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | `shift+enter` | breaks the line where the cursor is; a text wider than the box goes on in the next row, and the box grows with its rows up to a third of the window, then scrolls |
 | `up`, `down` in a text of several rows | the row above, below, in the same column; `home` and `end` are the row's |
 | `cmd+v` (`ctrl+v` on Linux) | pastes text into the line, with its line breaks; a picture, or a file copied in the Finder or a file manager, is attached to the draft, never its name typed |
-| a drag over a message's text, a double click on a word | selects it; one selection at a time, within one message |
+| a drag over a message's text, a double click on a word, a triple click on a line | selects it; one selection at a time, within one message |
 | `cmd+c` (`ctrl+c` on Linux) | copies what is selected, as it was written: of a message, with the Markdown marks that are not drawn, or of the line while you type in it |
 | a file dropped on the window | is added to the draft; a zip drops to its files, a folder to the files one level deep |
 | a drag that starts in the window's top 32 pixels, a double-click there (macOS) | moves the window; the double-click zooms it, minimises it or does nothing, as the system's setting says of a title bar. On macOS the content reaches the top of the window and no title bar is drawn above it: the top 32 pixels are one band across the rail and the list's head, the traffic lights over it, with a hairline along its foot from the window's left edge, the rail's own line starting under it, and the list's status row centred on the lights and clear of the last; the settings' sheet stands under an empty band; on Linux the desktop draws the title bar, and these are its own |
@@ -514,7 +539,7 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | a click on a bead's chip in a mail | opens the bead in the drawer beside what is open, which stays as it was; the drawer's Open shows the bead whole, and `esc` shuts the drawer |
 | a click on an image in a mail or a note | shows it full size over the window; Save, beside the ×, writes it to your Downloads folder ([Saving an image](yards.md#what-it-talks-to)), and `esc`, the × or a click outside it shuts it |
 | a right-click on an image, small or full size | opens a menu with Save image, which does the same; `esc` or a click outside it shuts the menu, and that click does nothing more |
-| `?`, on a card, the yard row, Lines or the switcher; a click on "? all keys" | opens the cheatsheet of the open view's keys; `esc` closes it |
+| `?`, on a card, the yard row, Lines or the switcher; a click on "? all keys" where a view shows it (the composer does not) | opens the cheatsheet of the open view's keys; `esc` closes it |
 | a click on an option, on "decide this one" | chooses it; makes the ask current |
 | `cmd+[` · `cmd+]` (`ctrl` on Linux) | the modes back, forth |
 | `cmd+y` (`ctrl+y` on Linux), a click on the line under your name | lists the yards under the head: the arrows move, Enter opens the yard they are on, `esc` or a click outside the list leaves |

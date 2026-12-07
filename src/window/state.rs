@@ -111,16 +111,14 @@ pub(crate) struct MailSeen {
     pub(crate) rows: Rc<MailRows>,
 }
 
-/// A piece of a letter the pointer can stand on: its head, its body, or
-/// the bar of reactions floating over it. The head and the body stand
-/// touching, with no strip between them that is neither, so the letter
-/// is one hover target; each still tells the window of the pointer on
-/// its own: see [`Footplate::hover_react`].
+/// A piece of a letter the pointer can stand on: its head or its body.
+/// The two stand touching, with no strip between them that is neither, so
+/// the letter is one hover target; each still tells the window of the
+/// pointer on its own: see [`Footplate::hover_react`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Piece {
     Head,
     Body,
-    Bar,
 }
 
 /// Where a yard stood when it was left for another: each mode's open row

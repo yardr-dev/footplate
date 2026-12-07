@@ -5442,17 +5442,18 @@ fn decide_triage_shot(asks: bool) -> String {
     json!({"result": rows}).to_string()
 }
 
-/// The three asks b95y's frames drew waiting, as the queue lists them.
+/// The three asks b95y's frames drew waiting, as the queue lists them,
+/// oldest first: Decide stands the newest, the core question, first.
 fn decide_asks_shot() -> Vec<serde_json::Value> {
     vec![
-        json!({"bead": "yd-p1js", "bead_title": "The core's share", "topic": "", "ask": 31590,
-               "question": "The core is counted at 37% of yardr. Do we cut it out in place, or build a new core beside the old one?",
+        json!({"bead": "yardr-55a8", "bead_title": "Use a provider", "topic": "", "ask": 31600,
+               "question": "When you press \"Use\" on a provider's row, should the yard also send work to its new group?",
                "asker": "yardmaster", "since": days_ago(14)}),
         json!({"bead": "yardr-qbhp", "bead_title": "Security review for outside issues", "topic": "",
                "ask": 31081, "question": "The security review for outside issues has landed. Switch it on in this yard?",
                "asker": "yardmaster", "since": days_ago(8), "run": decide_run()}),
-        json!({"bead": "yardr-55a8", "bead_title": "Use a provider", "topic": "", "ask": 31600,
-               "question": "When you press \"Use\" on a provider's row, should the yard also send work to its new group?",
+        json!({"bead": "yd-p1js", "bead_title": "The core's share", "topic": "", "ask": 31590,
+               "question": "The core is counted at 37% of yardr. Do we cut it out in place, or build a new core beside the old one?",
                "asker": "yardmaster", "since": days_ago(2)}),
     ]
 }
@@ -5488,8 +5489,8 @@ fn decide_core_bead(long: bool) -> String {
         .take(if long { 16 } else { 4 })
         .copied()
         .collect();
-    json!({"result": {"id": "yd-p1js", "title": "The core's share", "body": "", "stage": "decide",
-        "labels": [], "notes": [],
+    json!({"result": {"id": "yd-p1js", "title": "The core's share", "body": decide_core_body(), "stage": "decide",
+        "labels": [], "notes": decide_core_notes(),
         "asks": [{"ask": 31590, "to": "jo", "asker": "yardmaster", "since": days_ago(14),
             "question": "The core is counted at 37% of yardr. Do we cut it out in place, or build a new core beside the old one?",
             "context": context,
@@ -5502,6 +5503,73 @@ fn decide_core_bead(long: bool) -> String {
             "why": "The foreign code is a small and separate part of the core's packages, so moving it out is cheaper and safer than writing the core again; the second reading can run beside the norm pages and need not hold them up.",
             "state": "open"}]}})
     .to_string()
+}
+
+/// yd-p1js's body as the yardmaster filed it: what is asked and how it is
+/// counted, in the Markdown a bead's body is written in.
+fn decide_core_body() -> &'static str {
+    "## Goal\n\nKnow how much of yardr is core by the design's rule, and decide from that whether the core is cut out in place or written again beside the old one.\n\n## How it is counted\n\n- Each package is read file by file against the rule in the design bead.\n- A mixed file is read twice, once each way, so the share is a range.\n- Record kinds the rule does not name are counted as core and listed apart.\n\n## Done when\n\nThe count is on this bead with the files marked unsure, and jo has picked a way."
+}
+
+/// yd-p1js's activity over the two weeks it was counted, as the yard serves
+/// notes, newest first: enough of it that Decide's card holds it short and
+/// fades it out under the card.
+fn decide_core_notes() -> Vec<serde_json::Value> {
+    let hours_ago = |hours: i64| (Local::now() - Duration::hours(hours)).to_rfc3339();
+    let told: [(&str, i64, &str); 9] = [
+        (
+            "yardmaster",
+            47,
+            "Asked jo: cut the core out in place, or build a new core beside the old one. Recommended cutting in place, with the second reading beside the norm pages.",
+        ),
+        (
+            "brakeman",
+            49,
+            "Read the count. Agree with cutting in place, on the condition that a second reader checks the 28 unsure rows before the first ceilings are fixed.",
+        ),
+        (
+            "counter",
+            52,
+            "Count done: 98,000 of 264,000 lines of Go are core by the rule, 37%. 28 files marked unsure; 8,200 lines of record kinds the rule does not name counted as core.",
+        ),
+        (
+            "counter",
+            70,
+            "store: 27,700 lines must leave the core's packages, 18,900 of them run-card rows in files of their own.",
+        ),
+        (
+            "counter",
+            94,
+            "dispatch and server read: 4,000 and 3,600 lines to move. Peering stays core: 11,000 lines.",
+        ),
+        (
+            "yardmaster",
+            120,
+            "The rule from the design bead is in the counter's prompt. It reads package by package and notes each as it goes.",
+        ),
+        (
+            "counter",
+            150,
+            "Started the count from the design's rule. Mixed files are read twice, once each way, so the share is a range and not one number.",
+        ),
+        (
+            "yardmaster",
+            300,
+            "Filed the count for the counter group: how much of yardr is core by the design's rule, and where the rest would have to go.",
+        ),
+        (
+            "jo",
+            330,
+            "How much of yardr is core today? Before we decide anything about a new core I want the number.",
+        ),
+    ];
+    told.iter()
+        .enumerate()
+        .map(|(n, (author, hours, text))| {
+            json!({"seq": 20 - n as u64, "kind": "note", "author": author,
+                   "text": text, "at": hours_ago(*hours)})
+        })
+        .collect()
 }
 
 /// yardr-qbhp with its run ask and the yardmaster's context.

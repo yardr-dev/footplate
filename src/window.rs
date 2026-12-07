@@ -578,14 +578,6 @@ pub struct Footplate {
     /// The mail the pointer stands on, by seq, and the piece of it, if
     /// any: its bar of reactions to tap floats over it.
     react_hover: Option<(u64, Piece)>,
-    /// Where the row that draws that mail's bar stands in the list, with
-    /// the top of the list's view, read at the start of the frame: the list
-    /// holds its state while it draws the rows, so a row cannot ask it.
-    react_place: Cell<Option<(usize, gpui::Bounds<Pixels>, Pixels)>>,
-    /// The bar's emoji the pointer stands on, by mail and emoji, if any:
-    /// it draws larger in its square. A piece left clears only its own
-    /// mark, as a letter's does.
-    emoji_hover: Option<(u64, String)>,
     /// The ask decline was pressed on with an empty line: the next Enter
     /// sends the typed words as the decline, and esc leaves it.
     declining: Option<(String, u64)>,
@@ -708,15 +700,19 @@ pub struct Footplate {
     open_picture_menu: Option<agents::OpenPictureMenu>,
     /// Which of Decide's column sections the pane shows.
     decide_section: decide::DecideSection,
-    /// Whether Decide's pane draws every parked bead, past the fold: set by
-    /// a press on its "N more" row, cleared as the Waiting section is shown.
-    decide_parked_all: bool,
-    /// The card whose band was last opened in Decide's pane, by its key:
-    /// a card opened since is scrolled to the pane's top.
+    /// Whether Decide's Parked beads section stands folded to its head: a
+    /// press on the head turns it, and a parked card opened opens it. Kept
+    /// for the run of the window.
+    decide_parked_folded: bool,
+    /// The card last opened in Decide's pane, by its key: a card opened
+    /// since is scrolled to the pane's top.
     decide_opened: std::cell::Cell<Option<String>>,
-    /// Whether that card's band stands at the pane's top once its bead is
-    /// read: until then it is stood there again at each frame.
-    decide_aligned: std::cell::Cell<bool>,
+    /// The card whose Activity Decide shows whole, by its key: "Show all"
+    /// pressed under it. Another card opened shows its latest alone.
+    decide_activity_all: Option<String>,
+    /// The groups of Crew's list folded to their heads, by title: a press
+    /// on a head turns it. Kept for the run of the window.
+    groups_folded: std::collections::HashSet<&'static str>,
     /// The parked bead whose note line `i` asked for in Decide: its band
     /// draws the line until another card opens. With none, and the line
     /// empty, the band draws no line, and the keys are the window's.
@@ -1343,8 +1339,6 @@ impl Footplate {
             feedback: None,
             rail_hover: None,
             react_hover: None,
-            react_place: Cell::new(None),
-            emoji_hover: None,
             declining: None,
             secret,
             filter,
@@ -1386,9 +1380,10 @@ impl Footplate {
             menu_select_first: false,
             open_picture_menu: None,
             decide_section: decide::DecideSection::default(),
-            decide_parked_all: false,
+            decide_parked_folded: false,
             decide_opened: std::cell::Cell::new(None),
-            decide_aligned: std::cell::Cell::new(false),
+            decide_activity_all: None,
+            groups_folded: std::collections::HashSet::new(),
             decide_note: None,
             last_answered: None,
             agents_pulled: None,
@@ -1944,7 +1939,7 @@ mod tests {
         words_send,
     };
     use super::asks::{dir_url, file_url};
-    use super::bead::{Button, ROWS_BEFORE_MAIL, bar_top, hover_clock};
+    use super::bead::{Button, ROWS_BEFORE_MAIL};
     use super::keys::{KeysView, SECONDARY, keys_for};
     use super::metrics::{
         BUILD_FOLD_LINES, DRAWER_WIDTH, IMAGE_HEIGHT, IMAGE_MARGIN, RAIL, TRACK_STATION,
@@ -1955,12 +1950,12 @@ mod tests {
     use super::state::{Counts, pairing_failure, rail_counts, waiting};
     use super::ui::measured_text;
     use super::words::{
-        LineCounts, answered_words, ask_words, bead_back_name, bead_sub, bead_words, chip_you,
-        decide_move_words, decide_words, decided_words, depot_lamp, flow_path, flow_status,
-        flow_words, footplate_words, headcode_color, lamp_color, line_counts, moving_quiet_words,
-        next_stage, on_you_words, panel_beads, remark_color, stage_group_words, stage_lamp,
-        stage_state, station_node, unread_words, waiting_words, waits_for_seat, with_beads_words,
-        worker_words, working_group_words, working_tip, working_words, yardr_place, yardr_words,
+        LineCounts, ask_words, bead_back_name, bead_sub, bead_words, chip_you, decide_move_words,
+        decide_words, decided_words, depot_lamp, flow_path, flow_status, flow_words,
+        footplate_words, headcode_color, lamp_color, line_counts, moving_quiet_words, next_stage,
+        on_you_words, panel_beads, remark_color, stage_group_words, stage_lamp, stage_state,
+        station_node, unread_words, waiting_words, waits_for_seat, with_beads_words, worker_words,
+        working_group_words, working_tip, working_words, yardr_place, yardr_words,
     };
     use super::*;
     use crate::api::{Flow, FlowBead, FlowDepot, FlowStage, Reach};
@@ -3729,12 +3724,24 @@ mod tests {
         assert!(!drawn(cx, "reactions 12"));
         assert!(!drawn(cx, "reactions 13"));
 
-        // Hovering the letter shows the six to tap.
+        // The row under each letter keeps its room, and shows nothing
+        // until the pointer is on the letter: then Copy, the two thumbs and
+        // the time.
+        assert!(drawn(cx, "actions 12"));
+        assert!(!drawn(cx, "copy 12"));
+        let rest = bounds_of(cx, "actions 12");
         hover_on(cx, "text 12");
-        assert!(drawn(cx, "react row 12"));
-        for emoji in ["👍", "👎", "❤️", "🎉", "👀", "✅"] {
-            assert!(drawn(cx, &format!("react 12 {emoji}")), "{emoji}");
+        for at in ["copy 12", "react 12 👍", "react 12 👎"] {
+            assert!(drawn(cx, at), "{at}");
         }
+        assert_eq!(
+            bounds_of(cx, "actions 12"),
+            rest,
+            "the row moved as it showed"
+        );
+        // Copy copies the letter's words.
+        click_on(cx, "copy 12");
+        assert_eq!(clipboard(cx).as_deref(), Some("Shall I land it?"));
 
         // A tap puts it, and the target mail is read again. The fake yard
         // returns the current state so this also covers a missed stream event.
@@ -3750,21 +3757,27 @@ mod tests {
         wait(cx, "the reaction under the letter", |cx| {
             reactions_of(&view, cx) == [(12, vec![("👍".into(), "jo".into())]), (13, vec![])]
         });
-        assert!(drawn(cx, "reactions 12"));
+        // With the pointer away, the thumb jo gave stays in the row, and no
+        // words say it: they are for the others' reactions.
+        hover_on(cx, "conversation top");
+        assert!(drawn(cx, "react 12 👍"));
+        assert!(!drawn(cx, "react 12 👎"));
+        assert!(!drawn(cx, "reactions 12"));
+        hover_on(cx, "text 12");
 
-        // A tap on another replaces it.
-        yard.converse("yardmaster", reaction_mails(Some("🎉")));
-        click_on(cx, "react 12 🎉");
+        // A tap on the other replaces it.
+        yard.converse("yardmaster", reaction_mails(Some("👎")));
+        click_on(cx, "react 12 👎");
         wait(cx, "the reaction replaced", |_| {
-            yard.asked("React").last() == Some(&json!({"seq": 12, "emoji": "🎉", "actor": "jo"}))
+            yard.asked("React").last() == Some(&json!({"seq": 12, "emoji": "👎", "actor": "jo"}))
         });
         wait(cx, "the replacement under the letter", |cx| {
-            reactions_of(&view, cx) == [(12, vec![("🎉".into(), "jo".into())]), (13, vec![])]
+            reactions_of(&view, cx) == [(12, vec![("👎".into(), "jo".into())]), (13, vec![])]
         });
 
         // A tap on the user's own current one takes it away.
         yard.converse("yardmaster", reaction_mails(None));
-        click_on(cx, "react 12 🎉");
+        click_on(cx, "react 12 👎");
         wait(cx, "the reaction taken away", |_| {
             yard.asked("React").last() == Some(&json!({"seq": 12, "emoji": "", "actor": "jo"}))
         });
@@ -3782,9 +3795,9 @@ mod tests {
         // React is none the yard answers: it has no such call.
         let (view, cx) = opened(&yard, &["Shall I land it?", "Land it."], cx);
 
-        // The row stands until the yard says it has no such call.
+        // The thumbs stand until the yard says it has no such call.
         hover_on(cx, "text 12");
-        assert!(drawn(cx, "react row 12"));
+        assert!(drawn(cx, "react 12 👍"));
         click_on(cx, "react 12 👍");
         wait(cx, "the reaction refused", |_| {
             yard.asked("React") == [json!({"seq": 12, "emoji": "👍", "actor": "jo"})]
@@ -3793,10 +3806,12 @@ mod tests {
             view.read_with(cx, |v, _| v.model.as_ref().unwrap().react_too_old())
         });
         assert_eq!(notice(&view, cx), "");
-        // Hovering another letter shows no row: the yard takes none.
+        // Hovering another letter shows no thumbs: the yard takes none.
+        // Copy and the time stand all the same.
         hover_on(cx, "text 13");
         cx.run_until_parked();
-        assert!(!drawn(cx, "react row 13"));
+        assert!(!drawn(cx, "react 13 👍"));
+        assert!(drawn(cx, "copy 13"));
     }
 
     /// The yardmaster's mails 12 and 13 form one group, the first with the
@@ -3822,427 +3837,17 @@ mod tests {
         view.read_with(cx, |v, _| v.react_hover)
     }
 
-    /// Where every row of the open conversation stands, and the head, the
-    /// text and the reactions of each mail: what a bar of reactions
-    /// floating over a letter must leave as it was.
-    fn letters_stand(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Vec<Bounds<Pixels>> {
-        frames(cx);
-        let (mut stand, mails, shown) = view.read_with(cx, |v, _| {
-            // A conversation's rows are the list's, drawn from the one at the
-            // top of its view, and no mail is drawn but those; the yard row's
-            // are a column's children, all drawn.
-            let shown = v.mail_open().then(|| shown_rows(v));
-            let rows: Vec<Bounds<Pixels>> = match v.mail_open() {
-                true => (v.mail.logical_scroll_top().item_ix..)
-                    .map_while(|ix| v.mail.bounds_for_item(ix))
-                    .collect(),
-                false => (0..)
-                    .map_while(|ix| v.conversation.bounds_for_item(ix))
-                    .collect(),
-            };
-            let mails: Vec<(u64, bool, bool)> = v
-                .model
-                .as_ref()
-                .map(|m| {
-                    m.entries()
-                        .into_iter()
-                        .map(|e| (e.seq, e.head, !e.reactions.is_empty()))
-                        .collect()
-                })
-                .unwrap_or_default();
-            (rows, mails, shown)
-        });
-        let has = |seq: u64, part| shown.as_ref().is_none_or(|s| s.contains(&(seq, part)));
-        for (seq, head, reacted) in mails {
-            if head && has(seq, crate::model::MailPart::Head) {
-                stand.push(bounds_now(cx, &format!("head {seq}")));
-            }
-            if has(seq, crate::model::MailPart::Body) {
-                stand.push(bounds_now(cx, &format!("text {seq}")));
-                if reacted {
-                    stand.push(bounds_now(cx, &format!("reactions {seq}")));
-                }
-            }
-        }
-        stand
-    }
-
     /// Whether two edges stand at one place, within a pixel.
     fn near(a: Pixels, b: Pixels) -> bool {
         f32::from(a - b).abs() < 1.
     }
 
-    /// The bar of reactions stands on the top edge of the head or body it
-    /// is raised from: its bottom is that edge, to a hundredth of a pixel,
-    /// so that no part of it is over the letter and no strip between the
-    /// two is neither (a pointer going up from the letter would land on
-    /// what is above it, and the bar would go).
-    fn assert_on_edge(bar: Bounds<Pixels>, edge: Pixels, of: &str) {
-        assert!(
-            f32::from(bar.bottom() - edge).abs() < 0.01,
-            "the bar does not stand on the top of {of}: {bar:?} over {edge:?}"
-        );
-    }
-
-    /// The bar of reactions floats at the top right of the letter, on its
-    /// top edge (36 pixels up at the usual text size, ask 13848): over
-    /// the blank the letter above leaves and the bottom of that letter's
-    /// last line, never over a line of this one, whether it has a head or
-    /// reads under another's. It takes no room: with the pointer on a
-    /// letter, every row and every mail stands where it stood with the
-    /// pointer elsewhere.
+    /// An overlay standing over the mail hides a letter's actions, and
+    /// they are back when the overlay shuts, the pointer unmoved. (Read at
+    /// `reacting`: the window's debug bounds keep every selector once it
+    /// was drawn.)
     #[gpui::test]
-    fn the_bar_of_reactions_floats_over_a_letter_and_moves_nothing(cx: &mut TestAppContext) {
-        let yard = Yard::start();
-        a_yard_of_jo(&yard);
-        grouped_letters(&yard);
-        let (view, cx) = opened(&yard, &["one", "two", "three"], cx);
-        let heads: Vec<bool> = view.read_with(cx, |v, _| {
-            let entries = v.model.as_ref().unwrap().entries();
-            entries.iter().map(|e| e.head).collect()
-        });
-        assert_eq!(heads, [true, false, true]);
-        let at_rest = letters_stand(&view, cx);
-        assert_eq!(pointer_on(&view, cx), None);
-        let second = local("2026-10-13T09:33:00Z", "%H:%M");
-        assert!(!drawn(cx, &format!("hover clock 13 {second}")));
-
-        // The pointer on a letter's head or on its text, a letter with a
-        // head or one without: the bar is over that letter, and no row,
-        // head, text or reaction stands anywhere else than at rest.
-        for (on, seq) in [
-            ("text 12", 12),
-            ("head 12", 12),
-            ("text 13", 13),
-            ("head 14", 14),
-            ("text 14", 14),
-        ] {
-            hover_on(cx, on);
-            assert_eq!(pointer_on(&view, cx).map(|(at, _)| at), Some(seq), "{on}");
-            assert!(drawn(cx, &format!("react row {seq}")), "{on}");
-            if seq == 13 {
-                assert!(drawn(cx, &format!("hover clock 13 {second}")), "{on}");
-            }
-            assert_eq!(
-                letters_stand(&view, cx),
-                at_rest,
-                "the pointer on {on} moved a letter"
-            );
-        }
-
-        // A letter with a head has the bar at the right of the head's
-        // line, at the column's right, on the head's top edge: the head's
-        // line and the text under it are clear of it. It floats, so it
-        // paints over what is above the head.
-        hover_on(cx, "text 12");
-        let bar = bounds_of(cx, "react row 12");
-        let (head, text) = (bounds_now(cx, "head 12"), bounds_now(cx, "text 12"));
-        assert!(
-            near(head.right(), text.right()),
-            "the head stands as wide as the column: {head:?} over {text:?}"
-        );
-        assert!(
-            near(bar.right(), head.right()),
-            "the bar is at the column's right: {bar:?} in {head:?}"
-        );
-        assert_on_edge(bar, head.top(), "the head");
-        // 36 pixels is the bar's height at the usual text size, and so
-        // as far up as it stands.
-        assert!(
-            near(head.top() - bar.top(), px(36.)),
-            "the bar is not 36 pixels over the top of the head: {bar:?} over {head:?}"
-        );
-        assert!(
-            bar.bottom() <= text.top(),
-            "the bar runs over the text under the head: {bar:?} over {text:?}"
-        );
-        // This is the first letter: the line above the oldest mail leaves
-        // room for its bar, which stands in the list and not over the
-        // pane's head.
-        let list = view.read_with(cx, |v, _| v.mail.viewport_bounds());
-        assert!(
-            bar.top() >= list.top(),
-            "the first letter's bar stands above the list: {bar:?} over {list:?}"
-        );
-
-        // One that reads under another's has it on the top edge of its
-        // body, so its first line is clear of the bar.
-        hover_on(cx, "text 13");
-        let bar = bounds_of(cx, "react row 13");
-        let (text, clock) = (
-            bounds_now(cx, "text 13"),
-            bounds_now(cx, &format!("hover clock 13 {second}")),
-        );
-        assert!(
-            near(bar.right(), text.right()),
-            "the bar is at the column's right: {bar:?} over {text:?}"
-        );
-        assert_on_edge(bar, text.top(), "the body");
-        assert!(
-            near(text.top() - bar.top(), px(36.)),
-            "the bar is not 36 pixels over the top of the body: {bar:?} over {text:?}"
-        );
-        let head = bounds_now(
-            cx,
-            &format!("clock 12 {}", local("2026-10-13T09:30:00Z", "%H:%M")),
-        );
-        assert!(
-            near(clock.left(), head.left()),
-            "the hover time stands off the head's clock: {clock:?} past {head:?}"
-        );
-        assert!(
-            clock.right() <= text.left(),
-            "the hover time runs over the text: {clock:?} over {text:?}"
-        );
-        let line = cx.update(|window, _| window.line_height());
-        assert!(
-            clock.size.height <= line,
-            "the hover time stands taller than one line: {clock:?}"
-        );
-
-        // Off the letters it is gone, and they stand as they stood.
-        hover_on(cx, "conversation top");
-        assert_eq!(pointer_on(&view, cx), None);
-        assert_eq!(letters_stand(&view, cx), at_rest);
-
-        // The bar is drawn in pixels and the letter in rems, which follow
-        // the text size: at the smallest and the largest the bar is still
-        // 36 pixels high and stands on the head's top edge, the head's
-        // line and the text under it clear of it. A bar with its padding
-        // in rems is shorter at the smallest, and leaves a strip between
-        // it and the letter, where the pointer going up from the letter
-        // lands on what is above and the bar goes: the pointer goes up
-        // through the edge in half-pixel steps, and every one stands on
-        // the letter.
-        for text in [settings::TEXT_MIN, settings::TEXT_MAX] {
-            view.update(cx, |v, cx| {
-                let set = Settings {
-                    text,
-                    ..v.settings.clone()
-                };
-                v.set(set, cx)
-            });
-            hover_on(cx, "text 12");
-            let bar = bounds_of(cx, "react row 12");
-            let (head, under) = (bounds_now(cx, "head 12"), bounds_now(cx, "text 12"));
-            assert_on_edge(bar, head.top(), &format!("the head at {text} px"));
-            assert!(
-                near(bar.size.height, px(36.)),
-                "at {text} px the bar is not 36 pixels high: {bar:?}"
-            );
-            assert!(
-                bar.bottom() <= under.top(),
-                "at {text} px the bar runs over the text under the head: {bar:?} over {under:?}"
-            );
-            let list = view.read_with(cx, |v, _| v.mail.viewport_bounds());
-            assert!(
-                bar.top() >= list.top(),
-                "at {text} px the first letter's bar stands above the list: {bar:?} over {list:?}"
-            );
-            let x = bar.center().x;
-            for step in 0..=16 {
-                let y = head.top() + px(4.) - px(step as f32 * 0.5);
-                cx.simulate_mouse_move(gpui::point(x, y), None, gpui::Modifiers::default());
-                assert_eq!(
-                    pointer_on(&view, cx).map(|(at, _)| at),
-                    Some(12),
-                    "at {text} px the pointer left the letter at {y:?}, going up through {head:?}"
-                );
-                assert!(
-                    view.read_with(cx, |v, _| v.reacting(12)),
-                    "{text} px, {y:?}"
-                );
-            }
-            assert_eq!(pointer_on(&view, cx), Some((12, Piece::Bar)), "{text} px");
-        }
-    }
-
-    /// The pointer goes from the letter onto the bar, along it, and back,
-    /// and the bar stays over the letter: the window tells of the piece
-    /// the pointer left and of the one it came to in no fixed order, and
-    /// each of the pieces (the head, the body, the bar) keeps only its own
-    /// mark.
-    #[gpui::test]
-    fn the_bar_stays_while_the_pointer_goes_from_the_letter_onto_it(cx: &mut TestAppContext) {
-        let yard = Yard::start();
-        a_yard_of_jo(&yard);
-        grouped_letters(&yard);
-        let (view, cx) = opened(&yard, &["one", "two", "three"], cx);
-
-        // A letter with a head has the bar on the head's top edge: the
-        // pointer goes up to it from the text.
-        hover_on(cx, "text 12");
-        assert_eq!(pointer_on(&view, cx), Some((12, Piece::Body)));
-        hover_on(cx, "react 12 👍");
-        assert_eq!(pointer_on(&view, cx), Some((12, Piece::Bar)));
-        hover_on(cx, "react 12 🎉");
-        assert_eq!(pointer_on(&view, cx), Some((12, Piece::Bar)));
-        // Back down onto the text, and up onto the head and the bar again.
-        hover_on(cx, "text 12");
-        assert_eq!(pointer_on(&view, cx), Some((12, Piece::Body)));
-        hover_on(cx, "head 12");
-        assert_eq!(pointer_on(&view, cx), Some((12, Piece::Head)));
-        hover_on(cx, "react 12 ✅");
-        assert_eq!(pointer_on(&view, cx), Some((12, Piece::Bar)));
-
-        // A tap on the bar reacts, and the bar is still there.
-        click_on(cx, "react 12 ✅");
-        wait(cx, "the reaction put", |_| {
-            yard.asked("React") == [json!({"seq": 12, "emoji": "✅", "actor": "jo"})]
-        });
-        assert_eq!(pointer_on(&view, cx), Some((12, Piece::Bar)));
-
-        // The letter that reads under another's has the bar over its text.
-        hover_on(cx, "text 13");
-        assert_eq!(pointer_on(&view, cx), Some((13, Piece::Body)));
-        hover_on(cx, "react 13 🎉");
-        assert_eq!(pointer_on(&view, cx), Some((13, Piece::Bar)));
-        hover_on(cx, "text 13");
-        assert_eq!(pointer_on(&view, cx), Some((13, Piece::Body)));
-
-        // The bar stands on the letter's top edge, and the bar is still
-        // the letter: the pointer goes straight up from the text, over the
-        // edge and up the bar to its top in steps, and the bar stays at
-        // every one. A step more, off the bar, it stands on what is above
-        // the letter: the letter above, whose bar comes instead, or none.
-        for (seq, edge, above) in [
-            (12, "head 12", None),
-            (13, "text 13", Some((12, Piece::Body))),
-        ] {
-            hover_on(cx, &format!("text {seq}"));
-            let bar = bounds_of(cx, &format!("react row {seq}"));
-            let (text, edge) = (bounds_now(cx, &format!("text {seq}")), bounds_now(cx, edge));
-            let x = bar.center().x;
-            let (from, to) = (f32::from(text.center().y), f32::from(bar.top()) + 1.);
-            for step in 0..=10 {
-                let y = px(from + (to - from) * (step as f32) / 10.);
-                cx.simulate_mouse_move(gpui::point(x, y), None, gpui::Modifiers::default());
-                assert_eq!(
-                    pointer_on(&view, cx).map(|(at, _)| at),
-                    Some(seq),
-                    "step {step} left the letter {seq}"
-                );
-                assert!(
-                    drawn(cx, &format!("react row {seq}")),
-                    "step {step} hid the bar {seq}"
-                );
-            }
-            // The last step stands on the bar's top, above the letter.
-            assert!(px(to) < edge.top(), "{seq}: not above the letter");
-            assert_eq!(pointer_on(&view, cx), Some((seq, Piece::Bar)));
-            cx.simulate_mouse_move(
-                gpui::point(x, bar.top() - px(2.)),
-                None,
-                gpui::Modifiers::default(),
-            );
-            assert_eq!(pointer_on(&view, cx), above, "off the bar of {seq}");
-            assert!(!view.read_with(cx, |v, _| v.reacting(seq)), "{seq}");
-        }
-
-        // Off the letter, the bar goes.
-        hover_on(cx, "conversation top");
-        assert_eq!(pointer_on(&view, cx), None);
-    }
-
-    /// The letter is one hover target: the pointer goes from its head to
-    /// its text, through the space between them, and the bar never hides
-    /// on the way. The head and the body touch, so every step stands on
-    /// one of the two.
-    #[gpui::test]
-    fn the_letter_is_one_hover_target_from_its_head_to_its_text(cx: &mut TestAppContext) {
-        let yard = Yard::start();
-        a_yard_of_jo(&yard);
-        grouped_letters(&yard);
-        let (view, cx) = opened(&yard, &["one", "two", "three"], cx);
-        hover_on(cx, "conversation top");
-        assert_eq!(pointer_on(&view, cx), None);
-        let at_rest = letters_stand(&view, cx);
-
-        // Down the middle of the column from the head's center to the
-        // text's: the head stands as wide as the column, so the line
-        // stays inside the letter the whole way.
-        let (head, text) = (bounds_of(cx, "head 12"), bounds_of(cx, "text 12"));
-        let x = text.center().x;
-        let (from, to) = (f32::from(head.center().y), f32::from(text.center().y));
-        for step in 0..=10 {
-            let y = px(from + (to - from) * (step as f32) / 10.);
-            cx.simulate_mouse_move(gpui::point(x, y), None, gpui::Modifiers::default());
-            assert_eq!(
-                pointer_on(&view, cx).map(|(at, _)| at),
-                Some(12),
-                "step {step} hid the bar"
-            );
-            assert!(drawn(cx, "react row 12"), "step {step} hid the bar");
-        }
-        // A letter with a head of its own shows no time on hover: its
-        // head already says it. Never drawn in this window, where only
-        // the headed letter was hovered.
-        assert!(!drawn(
-            cx,
-            &format!("hover clock 12 {}", local("2026-10-13T09:30:00Z", "%H:%M"))
-        ));
-        assert_eq!(
-            letters_stand(&view, cx),
-            at_rest,
-            "the bar moved its letter"
-        );
-    }
-
-    /// A letter under another's head shows its time while the pointer
-    /// stands on it, on its body or its bar; a letter with a head of
-    /// its own shows none, and neither does an unhovered one.
-    #[test]
-    fn hovering_a_letter_under_a_head_shows_its_time_and_a_headed_one_shows_none() {
-        assert!(hover_clock(false, Some((13, Piece::Body)), 13));
-        assert!(hover_clock(false, Some((13, Piece::Bar)), 13));
-        assert!(!hover_clock(true, Some((12, Piece::Body)), 12));
-        assert!(!hover_clock(true, Some((12, Piece::Head)), 12));
-        assert!(!hover_clock(false, None, 13));
-        assert!(!hover_clock(false, Some((12, Piece::Body)), 13));
-    }
-
-    /// The bar stands 36 pixels over its row's top edge, no higher than
-    /// the list's top (ask 13938), and a row that the scroll carried
-    /// wholly above the list has none.
-    #[test]
-    fn the_bar_stands_36_pixels_over_its_row_and_no_higher_than_the_list_s_top() {
-        // (how far the row's top is under the list's top, the row's
-        // height, the bar's top from the row's top)
-        for (below, height, top) in [
-            // Down the list: the whole 36 up.
-            (200., 24., Some(-36.)),
-            (36., 24., Some(-36.)),
-            // Near the top: as far up as the list leaves room.
-            (35., 24., Some(-35.)),
-            (16., 24., Some(-16.)),
-            (0., 24., Some(0.)),
-            // Partly above the top: at the list's top, under the row's own.
-            (-10., 24., Some(10.)),
-            (-23., 24., Some(23.)),
-            // Wholly above it: no bar for a row that is gone.
-            (-24., 24., None),
-            (-300., 24., None),
-            // A tall row, a long letter's body, goes on having its bar at
-            // the list's top while any of it is in view.
-            (-300., 800., Some(300.)),
-            (-799., 800., Some(799.)),
-            (-800., 800., None),
-        ] {
-            assert_eq!(
-                bar_top(px(below), px(height)),
-                top.map(px),
-                "a row {height} high, its top {below} pixels under the list's"
-            );
-        }
-    }
-
-    /// The bar paints after the whole window, so no line of the letter
-    /// or of the next one paints over it. An overlay standing over the
-    /// mail hides it instead, and it is back when the overlay shuts, the
-    /// pointer unmoved. (Read at `reacting`: the window's debug bounds
-    /// keep every selector once it was drawn.)
-    #[gpui::test]
-    fn the_bar_hides_while_an_overlay_stands_over_the_mail(cx: &mut TestAppContext) {
+    fn a_letter_s_actions_hide_while_an_overlay_stands_over_the_mail(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         grouped_letters(&yard);
@@ -4252,7 +3857,7 @@ mod tests {
         };
         hover_on(cx, "text 12");
         assert_eq!(pointer_on(&view, cx), Some((12, Piece::Body)));
-        assert!(drawn(cx, "react row 12"));
+        assert!(drawn(cx, "copy 12"));
         assert!(reacting(&view, cx));
 
         // The cheatsheet, the About card, the switcher and an image over
@@ -4285,103 +3890,6 @@ mod tests {
 
         // The pointer never moved: the bar is over the letter again.
         assert_eq!(pointer_on(&view, cx), Some((12, Piece::Body)));
-    }
-
-    /// The bar's emoji stand in fixed squares: the pointer on one draws
-    /// it larger, and no button's bounds nor the bar's move for it.
-    #[gpui::test]
-    fn hovering_an_emoji_moves_no_button_and_no_bar(cx: &mut TestAppContext) {
-        let yard = Yard::start();
-        a_yard_of_jo(&yard);
-        grouped_letters(&yard);
-        let (view, cx) = opened(&yard, &["one", "two", "three"], cx);
-        hover_on(cx, "text 12");
-        assert_eq!(pointer_on(&view, cx), Some((12, Piece::Body)));
-        let bar_rest = bounds_of(cx, "react row 12");
-        let buttons_rest: Vec<Bounds<Pixels>> = model::REACTIONS
-            .iter()
-            .map(|emoji| bounds_of(cx, &format!("react 12 {emoji}")))
-            .collect();
-        for (emoji, bounds) in model::REACTIONS.iter().zip(&buttons_rest) {
-            assert!(
-                near(bounds.size.width, px(26.)) && near(bounds.size.height, px(26.)),
-                "{emoji} is no 26-pixel square: {bounds:?}"
-            );
-        }
-
-        for emoji in model::REACTIONS {
-            hover_on(cx, &format!("react 12 {emoji}"));
-            assert_eq!(
-                pointer_on(&view, cx),
-                Some((12, Piece::Bar)),
-                "{emoji} lost the letter"
-            );
-            assert_eq!(
-                view.read_with(cx, |v, _| v.emoji_hover.clone()),
-                Some((12, emoji.to_string())),
-                "{emoji} drew no larger"
-            );
-            assert_eq!(
-                bounds_of(cx, "react row 12"),
-                bar_rest,
-                "{emoji} moved the bar"
-            );
-            for (other, stood) in model::REACTIONS.iter().zip(&buttons_rest) {
-                assert_eq!(
-                    bounds_of(cx, &format!("react 12 {other}")),
-                    *stood,
-                    "{emoji} moved {other}"
-                );
-            }
-        }
-
-        hover_on(cx, "text 12");
-        assert_eq!(view.read_with(cx, |v, _| v.emoji_hover.clone()), None);
-        assert_eq!(bounds_of(cx, "react row 12"), bar_rest);
-    }
-
-    /// A press on the bar is no press on the text under it, the bottom of
-    /// the last line of the letter above: it starts no selection there, as
-    /// a press beside the bar does.
-    #[gpui::test]
-    fn a_press_on_the_bar_is_no_press_on_the_text_under_it(cx: &mut TestAppContext) {
-        let yard = Yard::start();
-        a_yard_of_jo(&yard);
-        // One group, the yardmaster's minute by minute, no reactions and
-        // no day between the letters: 13 and 14 read under 12's head, and
-        // the bar of 14 stands over the bottom of 13's last line.
-        yard.answer("React", "{}");
-        yard.answer(
-            "Conversation",
-            &json!({"result": [
-                {"seq": 12, "at": "2026-10-13T09:30:00Z", "from": "yardmaster", "to": "jo", "text": "one", "read": true},
-                {"seq": 13, "at": "2026-10-13T09:31:00Z", "from": "yardmaster", "to": "jo", "text": "two", "read": true},
-                {"seq": 14, "at": "2026-10-13T09:32:00Z", "from": "yardmaster", "to": "jo", "text": "three", "read": true},
-            ]})
-            .to_string(),
-        );
-        let (view, cx) = opened(&yard, &["one", "two", "three"], cx);
-
-        // A drag along the text of 13 selects it.
-        let (from, to) = (place(cx, 13, "two", 0, 0.), place(cx, 13, "two", 3, 0.));
-        drag(cx, from, to);
-        assert_eq!(selected(&view, cx).as_deref(), Some("two"));
-
-        // The bar of the letter under it (14) stands on that letter's top
-        // edge, so its upper part is over the last line of this one, at
-        // its right: a drag from there to the start of the text starts no
-        // selection, and the press drops the one there was, as a press
-        // outside the text does.
-        hover_on(cx, "text 14");
-        let bar = bounds_of(cx, "react row 14");
-        let on_bar = gpui::point(bounds_now(cx, "react 14 🎉").center().x, bar.top() + px(8.));
-        let text = bounds_now(cx, "text 13");
-        assert!(bar.contains(&on_bar), "{on_bar:?} is no point of {bar:?}");
-        assert!(text.contains(&on_bar), "{on_bar:?} is no point of {text:?}");
-        drag(cx, on_bar, from);
-        assert_eq!(selected(&view, cx), None);
-        cx.run_until_parked();
-        assert_eq!(yard.asked("React"), Vec::<serde_json::Value>::new());
     }
 
     /// The pointer stands on a letter when another row is opened and
@@ -4447,9 +3955,8 @@ mod tests {
 
     /// The settings take the whole window while they show: no letter is
     /// drawn under them, and a pointer that leaves the one it stood on is
-    /// told of no leave. The bar of reactions does not wait over that letter
-    /// when the conversation shows again, nor does the zoom of the emoji the
-    /// pointer stood on. (Read at `reacting`, as above.)
+    /// told of no leave. The letter's actions do not wait over it when the
+    /// conversation shows again. (Read at `reacting`, as above.)
     #[gpui::test]
     fn the_bar_does_not_wait_over_a_letter_the_pointer_left_while_the_settings_were_open(
         cx: &mut TestAppContext,
@@ -4460,9 +3967,6 @@ mod tests {
         let (view, cx) = opened(&yard, &["one", "two", "three"], cx);
         let reacting = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
             view.read_with(cx, |v, _| v.reacting(12))
-        };
-        let emoji = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
-            view.read_with(cx, |v, _| v.emoji_hover.clone())
         };
 
         // The pointer on the letter, the settings open, the pointer to the
@@ -4482,23 +3986,6 @@ mod tests {
         frames(cx);
         assert_eq!(pointer_on(&view, cx), None, "on the letter");
         assert!(!reacting(&view, cx), "on the letter");
-
-        // The same from an emoji of the bar. The pointer on the letter puts
-        // the bar over it again, and nothing of the emoji stands.
-        hover_on(cx, "text 12");
-        assert_eq!(pointer_on(&view, cx), Some((12, Piece::Body)));
-        assert!(reacting(&view, cx));
-        assert_eq!(emoji(&view, cx), None);
-        hover_on(cx, "react 12 🎉");
-        assert_eq!(pointer_on(&view, cx), Some((12, Piece::Bar)));
-        assert_eq!(emoji(&view, cx), Some((12, "🎉".to_string())));
-        view.update_in(cx, |v, window, cx| v.toggle_settings(window, cx));
-        to_rows(cx);
-        view.update_in(cx, |v, window, cx| v.toggle_settings(window, cx));
-        frames(cx);
-        assert_eq!(pointer_on(&view, cx), None, "on the bar");
-        assert!(!reacting(&view, cx), "on the bar");
-        assert_eq!(emoji(&view, cx), None, "on the bar");
     }
 
     /// A switch of yard holds the yard aside and shows the other: the
@@ -4604,211 +4091,6 @@ mod tests {
         frames(cx);
         assert_eq!(pointer_on(&view, cx), None);
         assert!(!view.read_with(cx, |v, _| v.reacting(12)));
-    }
-
-    /// The yard row draws a mail's head and body in one element, with
-    /// nothing between them: the bar floats on the head's top edge there
-    /// too, and moves nothing. The list leaves 16 pixels above its first
-    /// mail, so the first mail's bar rises 16 and stops at the list's top,
-    /// clear of the pane's head.
-    #[gpui::test]
-    fn the_bar_of_reactions_floats_over_a_mail_on_the_yard_row_too(cx: &mut TestAppContext) {
-        let yard = Yard::start();
-        a_yard_of_jo(&yard);
-        yard.answer("React", "{}");
-        yard.converse(
-            "yard",
-            vec![
-                json!({"seq": 30, "at": "2026-10-08T09:31:00Z", "from": "yard", "to": "jo", "text": "not delivered: rate_limited", "read": true}),
-                json!({"seq": 31, "at": "2026-10-08T09:32:00Z", "from": "yard", "to": "jo", "text": "not delivered: rate_limited", "read": true}),
-            ],
-        );
-        mails(&yard, &["Hello."]);
-        let (view, cx) = opened(&yard, &["Hello."], cx);
-        view.update_in(cx, |v, window, cx| v.select(Selected::Yard, window, cx));
-        wait(cx, "the yard's mail on the yard row", |cx| {
-            view.read_with(cx, |v, _| {
-                v.model.as_ref().is_some_and(|m| {
-                    m.selected() == Some(&Selected::Yard) && m.yard_mail().len() == 2
-                })
-            })
-        });
-        frames(cx);
-        let stand = |cx: &mut VisualTestContext| {
-            ["head 30", "text 30", "head 31", "text 31"].map(|at| bounds_of(cx, at))
-        };
-        let at_rest = stand(cx);
-
-        hover_on(cx, "text 31");
-        assert_eq!(pointer_on(&view, cx), Some((31, Piece::Body)));
-        let bar = bounds_of(cx, "react row 31");
-        assert_eq!(stand(cx), at_rest, "the bar moved a mail");
-        let head = bounds_now(cx, "head 31");
-        assert!(
-            near(bar.right(), head.right()),
-            "the bar is at the list's right: {bar:?} in {head:?}"
-        );
-        assert_on_edge(bar, head.top(), "the head");
-
-        // The pointer goes up onto the bar, and the bar stays.
-        hover_on(cx, "react 31 👍");
-        assert_eq!(pointer_on(&view, cx), Some((31, Piece::Bar)));
-        assert_eq!(stand(cx), at_rest, "the bar moved a mail");
-
-        // The first mail of the list stands 16 pixels under its top, so
-        // its bar rises 16 pixels, to the list's top, and stops there: the
-        // pane's head and the strip at the window's top are clear of it,
-        // and no room is taken from either.
-        hover_on(cx, "text 30");
-        let bar = bounds_of(cx, "react row 30");
-        let head = bounds_now(cx, "head 30");
-        let list = view.read_with(cx, |v, _| v.conversation.bounds());
-        assert!(
-            near(bar.top(), list.top()) && near(head.top() - bar.top(), px(16.)),
-            "the first mail's bar does not stop 16 pixels up, at the list's top: {bar:?}, {head:?} in {list:?}"
-        );
-        assert!(
-            bar.top() >= px(titlebar::HEIGHT),
-            "the first mail's bar reaches the strip at the window's top: {bar:?}"
-        );
-        assert_eq!(stand(cx), at_rest, "the bar moved a mail");
-    }
-
-    /// The bar stands 36 pixels over its letter and no higher than the
-    /// list's top: a letter at or near the top keeps it over its own first
-    /// lines, not over the pane's head (mckean's pick, ask 13938). At the
-    /// default window the reading column reaches the head's right end,
-    /// where a crew member's conversation has its Screen control, so a bar
-    /// that rose over the head took the click meant for the screen and
-    /// tapped an emoji instead. It takes no room, and it goes with a head
-    /// that the scroll has carried out of the list.
-    #[gpui::test]
-    fn the_bar_of_reactions_stops_at_the_list_s_top_and_leaves_the_screen_control_clear(
-        cx: &mut TestAppContext,
-    ) {
-        let yard = Yard::start();
-        a_yard_of_jo(&yard);
-        yard.answer("React", "{}");
-        yard.answer(
-            "SessionScreen",
-            &json!({"result": {"screen": "\u{1b}[1myardmaster\u{1b}[0m\n❯ "}}).to_string(),
-        );
-        // The yardmaster's forty mails, seq 12 to 51: six minutes apart,
-        // so that each heads its own group, a head over a body.
-        let said: Vec<String> = (0..40).map(|n| format!("Mail {n}.")).collect();
-        let said: Vec<&str> = said.iter().map(String::as_str).collect();
-        mails(&yard, &said);
-        let (view, cx) = opened(&yard, &said, cx);
-        // The default window, as main.rs opens it.
-        cx.simulate_resize(gpui::size(px(960.), px(640.)));
-        frames(cx);
-        let list = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.mail.viewport_bounds());
-        // The head of the mail `seq` stands `under` pixels below the list's
-        // top, or above it where that is negative.
-        let stand = |cx: &mut VisualTestContext, seq: u64, under: f32| {
-            // The head is told to the top of the view, which the layout
-            // draws; then the view goes by what its element stands off
-            // where it is to stand (the row has a margin above it, which is
-            // the list item's), over rows that are measured by then.
-            view.read_with(cx, |v, _| {
-                let row = v
-                    .mail_seen
-                    .borrow()
-                    .as_ref()
-                    .and_then(|seen| seen.rows.row_of_key((seq, crate::model::MailPart::Head)))
-                    .expect("the head is a row of the conversation");
-                v.mail.scroll_to(gpui::ListOffset {
-                    item_ix: ROWS_BEFORE_MAIL + row,
-                    offset_in_item: px(0.),
-                });
-            });
-            frames(cx);
-            let head = bounds_of(cx, &format!("head {seq}"));
-            let top = list(cx).top();
-            view.read_with(cx, |v, _| v.mail.scroll_by(head.top() - top - px(under)));
-            frames(cx);
-        };
-
-        // A letter at the list's top: its bar stops there, over the
-        // letter's own head and first line, and the Screen control at the
-        // head's right is clear of it and takes a click.
-        stand(cx, 32, 0.);
-        let at_rest = letters_stand(&view, cx);
-        hover_on(cx, "text 32");
-        assert_eq!(pointer_on(&view, cx), Some((32, Piece::Body)));
-        let (bar, list_now) = (bounds_of(cx, "react row 32"), list(cx));
-        let icon = bounds_of(cx, "talk screen yardmaster");
-        assert!(
-            bar.left() < icon.right() && icon.left() < bar.right(),
-            "at the default window the bar stands in the Screen control's column: {bar:?}, {icon:?}"
-        );
-        assert!(
-            near(bar.top(), list_now.top()),
-            "the bar of the letter at the list's top does not stop there: {bar:?} in {list_now:?}"
-        );
-        assert!(
-            !bar.intersects(&icon),
-            "the bar covers the Screen control: {bar:?} over {icon:?}"
-        );
-        assert_eq!(letters_stand(&view, cx), at_rest, "the bar moved a letter");
-        click_on(cx, "talk screen yardmaster");
-        wait(cx, "the screen of the yardmaster", |cx| {
-            overlay_screen(&view, cx) == Some("yardmaster".to_string())
-        });
-        assert!(
-            yard.asked("React").is_empty(),
-            "the click on the Screen control tapped an emoji"
-        );
-        cx.simulate_keystrokes("escape");
-        cx.run_until_parked();
-
-        // A head nearer the list's top than 36 pixels has its bar rise as
-        // far as the list leaves room, which is how far under the top the
-        // head stands; from 36 pixels down it is the whole 36.
-        for (under, rise) in [(10., 10.), (20., 20.), (36., 36.), (100., 36.)] {
-            stand(cx, 32, under);
-            hover_on(cx, "text 32");
-            let (bar, head) = (bounds_of(cx, "react row 32"), bounds_now(cx, "head 32"));
-            let list_now = list(cx);
-            assert!(
-                near(head.top() - bar.top(), px(rise)),
-                "a head {under} pixels under the list's top has its bar {rise} pixels up: {bar:?} over {head:?}"
-            );
-            assert!(
-                bar.top() >= list_now.top() - px(0.01),
-                "a head {under} pixels under the list's top has its bar above the list: {bar:?} in {list_now:?}"
-            );
-            if rise == 36. {
-                assert_on_edge(bar, head.top(), "the head");
-            }
-        }
-
-        // A head partly above the list's top has its bar at the list's top
-        // all the same, over what is left of the head. One that is wholly
-        // above has none: a wheel moves no pointer, so the letter stays the
-        // pointer's, and a bar kept at the list's top would outlast it.
-        stand(cx, 32, -10.);
-        hover_on(cx, "text 32");
-        let (bar, head) = (bounds_of(cx, "react row 32"), bounds_now(cx, "head 32"));
-        let list_now = list(cx);
-        assert!(
-            near(bar.top(), list_now.top()) && head.top() < list_now.top(),
-            "the bar of a head partly above the list is not at the list's top: {bar:?}, {head:?} in {list_now:?}"
-        );
-        stand(cx, 32, -30.);
-        assert!(
-            view.read_with(cx, |v, _| v.reacting(32)),
-            "the letter is no longer the pointer's"
-        );
-        // (The debug bounds of a bar that was drawn stay, so the bar's
-        // absence is read from the pointer: where it stood the pointer
-        // finds the letter's body, a bar would be found instead.)
-        cx.simulate_mouse_move(bar.center(), None, gpui::Modifiers::default());
-        assert_eq!(
-            pointer_on(&view, cx),
-            Some((32, Piece::Body)),
-            "the bar stays over the list for a head that left it"
-        );
     }
 
     /// No separator names a day on the yard row, where a mail stands among
@@ -4950,6 +4232,16 @@ mod tests {
         assert_eq!(selected(&view, cx).as_deref(), Some("now"));
         cx.simulate_keystrokes("secondary-c");
         assert_eq!(clipboard(cx).as_deref(), Some("now"));
+        // A third selects the whole line.
+        cx.simulate_event(gpui::MouseDownEvent {
+            position: at,
+            modifiers: gpui::Modifiers::default(),
+            button: MouseButton::Left,
+            click_count: 3,
+            first_mouse: false,
+        });
+        cx.simulate_mouse_up(at, MouseButton::Left, gpui::Modifiers::default());
+        assert_eq!(selected(&view, cx).as_deref(), Some(LINK));
 
         // A press on the talk where no text is drops it, and the key then
         // copies nothing.
@@ -5618,8 +4910,13 @@ mod tests {
         cx.simulate_resize(gpui::size(px(1280.), px(800.)));
         assert!(drawn(cx, "text 12"));
 
-        // With no drawer the conversation names no esc.
-        click_on(cx, "keys hint line");
+        // With no drawer the conversation names no esc. Its composer has
+        // no hint of its own (the line has the focus, so `?` is its text):
+        // the cheatsheet opens as a hint's press opens it.
+        view.update(cx, |v, cx| {
+            v.show_keys = true;
+            cx.notify();
+        });
         wait(cx, "the cheatsheet", |cx| {
             view.read_with(cx, |v, _| v.show_keys)
         });
@@ -5867,11 +5164,14 @@ mod tests {
             v.select(Selected::Decision("bead-a".into()), window, cx)
         });
         assert_eq!(drawer_of(&view, cx), Some("bead-a".to_string()));
-        click_on(cx, "expand bead-a 3");
-        wait(cx, "the card expanded", |cx| {
-            expanded_of(&view, cx, "bead-a", 3)
+        // Its activity shown whole, as "Show all" under it does, below
+        // the pane's foot here.
+        view.update(cx, |v, cx| {
+            v.decide_activity_all = Some("bead-a 3".into());
+            cx.notify();
         });
-        scroll_on(cx, "expand bead-a 3", gpui::point(px(0.), px(-600.)));
+        cx.run_until_parked();
+        scroll_on(cx, "ask line bead-a 3", gpui::point(px(0.), px(-600.)));
         let (stood, moved) = offsets(&view, cx);
         assert!(moved < px(0.), "the card did not scroll: {moved:?}");
         assert_eq!(stood, drawer);
@@ -6064,25 +5364,16 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(copied(cx, 14), None);
 
-        // The last mail reads under 14's head and begins with a code
-        // block. Its bar leaves the line and copy control clear; clicking
-        // the control copies the report and taps no reaction.
+        // The last mail begins with a code block: clicking its copy control
+        // copies the report and taps no reaction, with the letter's own
+        // actions showing under it.
         hover_on(cx, "text 15");
         assert_eq!(pointer_on(&view, cx), Some((15, Piece::Body)));
-        let bar = bounds_of(cx, "react row 15");
         let text = bounds_now(cx, "text 15");
         let chip = view.read_with(cx, |v, cx| v.selection.read(cx).chips_in(15))[0].1;
         assert!(
             text.contains(&chip.origin) && text.contains(&chip.bottom_right()),
             "the control is not in the letter: {chip:?} in {text:?}"
-        );
-        assert!(
-            bar.bottom() <= text.top(),
-            "the bar covers the letter's first line: {bar:?} over {text:?}"
-        );
-        assert!(
-            !bar.intersects(&chip),
-            "the bar covers the copy control: {bar:?} over {chip:?}"
         );
         assert!(view.read_with(cx, |v, _| v.reacting(15)));
         cx.simulate_click(chip.center(), gpui::Modifiers::default());
@@ -8326,8 +7617,11 @@ yardr.dev
             run_answered(&view, cx) == Some(Reach::Down)
         });
         assert_eq!(bind_again(), Some(std::io::ErrorKind::AddrInUse));
-        // Both answer now, but no row is drawn: the timer ticks on, and
-        // nothing is asked again.
+        // Both answer now, but no row is drawn (Decide, whose card draws the
+        // note's page under it, is left): the timer ticks on, and nothing
+        // is asked again.
+        click_on(cx, "rail chat");
+        cx.run_until_parked();
         let hits = view_serve(&base);
         let run_hits = view_serve(&run);
         assert_eq!(bind_again(), Some(std::io::ErrorKind::AddrInUse));
@@ -8337,8 +7631,16 @@ yardr.dev
         assert_eq!(run_hits.load(Ordering::SeqCst), 0);
         assert_eq!(view_answered(&view, cx), Some(Reach::Down));
         assert_eq!(run_answered(&view, cx), Some(Reach::Down));
-        // One key expands the card: the page is a row with how to start
-        // the view, instead of opening nowhere.
+        // Back on the card, one key expands it: the page is a row with how
+        // to start the view, instead of opening nowhere.
+        wait(cx, "the decision again", |cx| {
+            to_decisions(&view, cx);
+            view.read_with(cx, |v, _| {
+                v.model
+                    .as_ref()
+                    .is_some_and(|m| m.selected() == Some(&Selected::Decision("bead-a".into())))
+            })
+        });
         view.update(cx, |v, cx| v.select_ask("bead-a".into(), 3, cx));
         cx.simulate_keystrokes("escape");
         cx.simulate_keystrokes("e");
@@ -9216,7 +8518,7 @@ yardr.dev
         view.update(cx, |v, _| {
             v.means.downloads = Some(home.path().to_path_buf())
         });
-        click_on(cx, &format!("image open {image}"));
+        click_on(cx, &format!("thread image {image}"));
         assert!(drawn(cx, "image overlay"));
         assert!(drawn(cx, &format!("image shown {image}")));
         let shown = bounds_of(cx, &format!("image shown {image}"));
@@ -9236,14 +8538,14 @@ yardr.dev
         click_on(cx, "image close");
         cx.run_until_parked();
         assert_eq!(overlay_image(&view, cx), None);
-        click_on(cx, &format!("image open {image}"));
+        click_on(cx, &format!("thread image {image}"));
         assert_eq!(overlay_image(&view, cx), Some(image.clone()));
         click_on(cx, "image close");
         cx.run_until_parked();
         // A right press on the thumbnail in the card offers the save as
         // well, and the card says where it went: the notice stands in its
         // pane.
-        right_click_on(cx, &format!("image open {image}"));
+        right_click_on(cx, &format!("thread image {image}"));
         assert_eq!(picture_menu_of(&view, cx), Some(image.clone()));
         click_on(cx, "image menu save");
         let again = home.path().join(format!("{image} (2).png"));
@@ -9256,7 +8558,7 @@ yardr.dev
         let blocked = home.path().join("blocked");
         std::fs::write(&blocked, b"in the way").unwrap();
         view.update(cx, |v, _| v.means.downloads = Some(blocked.clone()));
-        right_click_on(cx, &format!("image open {image}"));
+        right_click_on(cx, &format!("thread image {image}"));
         click_on(cx, "image menu save");
         wait(cx, "the refusal", |cx| {
             notice(&view, cx).starts_with(&format!("not saved to {}: ", blocked.display()))
@@ -9264,7 +8566,7 @@ yardr.dev
         assert_eq!(std::fs::read(&blocked).unwrap(), b"in the way");
         // And a machine that names no Downloads folder says so.
         view.update(cx, |v, _| v.means.downloads = None);
-        right_click_on(cx, &format!("image open {image}"));
+        right_click_on(cx, &format!("thread image {image}"));
         click_on(cx, "image menu save");
         wait(cx, "the word of no folder", |cx| {
             notice(&view, cx) == "not saved: this machine names no Downloads folder"
@@ -12439,8 +11741,9 @@ yardr.dev
 
         // With nothing chosen the recommendation stands preselected: the
         // button answers it, Later and Decline stand beside it, and no pick
-        // is in the model. The band's head line names the card once.
-        assert!(drawn(cx, "decide open head bead-a 3"));
+        // is in the model. The card names its bead once, on its own line.
+        assert!(!drawn(cx, "decide open head bead-a 3"));
+        assert!(drawn(cx, "ask line bead-a 3"));
         assert!(drawn(cx, "send bead-a 3"));
         assert!(drawn(cx, "later bead-a 3"));
         assert!(drawn(cx, "decline bead-a 3"));
@@ -12610,18 +11913,11 @@ yardr.dev
             Some("The sketch landed yesterday.")
         );
 
-        // The open card names its bead and its ask's number, on the
-        // disclosure's row over the question and to the left of it. A drag
-        // over the line selects them, the key copies them, and the press
-        // that selected opened no details.
+        // The open card names its bead and its ask's number on a line over
+        // the question. A drag over the line selects them, the key copies
+        // them, and the press that selected opened no details.
         assert!(drawn(cx, "ask line bead-a 3"));
         let line = bounds_of(cx, "ask line bead-a 3");
-        let disclosure = bounds_of(cx, "expand bead-a 3");
-        assert_eq!(line.top(), disclosure.top());
-        assert!(
-            line.right() <= disclosure.left(),
-            "the line is not to the left of the disclosure: {line:?} {disclosure:?}"
-        );
         drag(
             cx,
             gpui::point(line.left(), line.top() + px(2.)),
@@ -12631,10 +11927,11 @@ yardr.dev
         cx.simulate_keystrokes("secondary-c");
         assert_eq!(clipboard(cx).as_deref(), Some("bead-a · ask 3"));
         assert!(!expanded_of(&view, cx, "bead-a", 3));
-        // The disclosure still opens from its own row.
-        click_on(cx, "expand bead-a 3");
+        // The bead whole opens by its key, and folds.
+        cx.simulate_keystrokes("escape");
+        cx.simulate_keystrokes("e");
         assert!(expanded_of(&view, cx, "bead-a", 3));
-        click_on(cx, "expand bead-a 3");
+        cx.simulate_keystrokes("e");
         assert!(!expanded_of(&view, cx, "bead-a", 3));
 
         // Clicking an option still picks it.
@@ -12655,14 +11952,13 @@ yardr.dev
 
         // The same card path at the narrowest window keeps a long bead id
         // and ask number inside the card.
-        a_long_bead_id_s_line_wraps_over_the_disclosure_at_the_narrowest_window(cx);
+        a_long_bead_id_s_line_wraps_inside_the_card_at_the_narrowest_window(cx);
     }
 
     /// The line of a card that names the bead of another yard and an ask
     /// number as long as the yard counts them is too wide for the narrowest
-    /// window beside the disclosure: the disclosure drops under it, and the
-    /// line wraps inside the card instead of running past the pane.
-    fn a_long_bead_id_s_line_wraps_over_the_disclosure_at_the_narrowest_window(
+    /// window: it wraps inside the card instead of running past the pane.
+    fn a_long_bead_id_s_line_wraps_inside_the_card_at_the_narrowest_window(
         cx: &mut VisualTestContext,
     ) {
         let yard = Yard::start();
@@ -12713,14 +12009,9 @@ yardr.dev
         wait(cx, "the bead", |cx| has_bead(&view, cx, bead));
 
         let line = bounds_of(cx, &format!("ask line {bead} 14603"));
-        let disclosure = bounds_of(cx, &format!("expand {bead} 14603"));
         assert!(
             line.right() <= px(WINDOW_MIN),
             "the line runs past the pane: {line:?}"
-        );
-        assert!(
-            line.bottom() <= disclosure.top(),
-            "the disclosure is not under the line: {line:?} {disclosure:?}"
         );
         // Wrapped in the card, it still selects and copies whole.
         drag(
@@ -15622,11 +14913,11 @@ yardr.dev
         yard.answer(
             "UserAsks",
             &json!({"result": {"open": [
-                {"bead": "bead-a", "bead_title": "A deliberately long title that must be cut before the row's end", "topic": "topic:linear-out",
-                 "ask": 3, "question": "A deliberately long question that must be cut before the id", "asker": "yardmaster",
-                 "since": "2026-10-10T10:00:00Z"},
                 {"bead": "bead-b", "bead_title": "Short", "topic": "topic:linear-out",
                  "ask": 4, "question": "Name it?", "asker": "yardmaster",
+                 "since": "2026-10-10T10:00:00Z"},
+                {"bead": "bead-a", "bead_title": "A deliberately long title that must be cut before the row's end", "topic": "topic:linear-out",
+                 "ask": 3, "question": "A deliberately long question that must be cut before the id", "asker": "yardmaster",
                  "since": "2026-10-10T11:00:00Z"}
             ], "decided": []}})
             .to_string(),
@@ -15840,8 +15131,11 @@ yardr.dev
         assert!(!drawn(cx, "section Decisions count"));
         assert!(drawn(cx, "group This yard's crew"));
         assert!(drawn(cx, "group Linked yards"));
-        assert!(drawn(cx, "group People"));
-        assert!(drawn(cx, "group Yard"));
+        // jo, the one user, is the window's own: the notes to self at the
+        // foot, so no People head stands.
+        assert!(!drawn(cx, "group People"));
+        assert!(!drawn(cx, "group Yard"));
+        assert!(drawn(cx, "yard log foot"));
         assert!(drawn(cx, "row name yardmaster"));
         assert!(drawn(cx, "row yard"));
         assert!(!drawn(cx, "row arrivals"));
@@ -17324,7 +16618,8 @@ yardr.dev
     /// Chat's groups hold their rows in order, each under its head: the
     /// crew with their states as dots beside their names, the linked
     /// yards' people with their peer suffixes drawn apart, this yard's
-    /// people, and the yard row. Only the crew carries dots. The yard's
+    /// people; and the yard's log at the column's foot, under no head.
+    /// Only the crew carries dots. The yard's
     /// count is a badge; the rows' counts stay quiet words.
     #[gpui::test]
     fn the_chat_groups_hold_their_rows_with_dots_and_peers(cx: &mut TestAppContext) {
@@ -17343,9 +16638,11 @@ yardr.dev
         let master = bounds_of(cx, "row name yardmaster");
         let linked = bounds_of(cx, "group Linked yards");
         let clerk = bounds_of(cx, "row name clerk@north");
-        let people = bounds_of(cx, "group People");
+        // jo is the window's own: no one of the people, so no People head
+        // stands, and the row is the notes to self at the foot.
+        assert!(!drawn(cx, "group People"));
         let jo = bounds_of(cx, "row name jo");
-        let head = bounds_of(cx, "group Yard");
+        let foot = bounds_of(cx, "yard log foot");
         let yard_row = bounds_of(cx, "row yard");
         let mut last = crew.top();
         for (what, at) in [
@@ -17354,10 +16651,7 @@ yardr.dev
             ("yardmaster", &master),
             ("linked head", &linked),
             ("clerk", &clerk),
-            ("people head", &people),
-            ("jo", &jo),
-            ("yard head", &head),
-            ("yard row", &yard_row),
+            ("yard log", &foot),
         ] {
             assert!(
                 last <= at.top(),
@@ -17365,6 +16659,22 @@ yardr.dev
             );
             last = at.bottom();
         }
+        // The foot holds the notes to self, then the yard's log.
+        for (what, at) in [("jo", &jo), ("yard row", &yard_row)] {
+            assert!(
+                foot.top() <= at.top() && at.bottom() <= foot.bottom() + px(1.),
+                "{what} stands off the foot: {at:?} {foot:?}"
+            );
+        }
+        assert!(jo.bottom() <= yard_row.top(), "{jo:?} {yard_row:?}");
+        // A press on a head folds its group to it, and opens it again.
+        assert!(drawn(cx, "group Linked yards chevron true"));
+        click_on(cx, "group fold Linked yards");
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| assert!(v.groups_folded.contains("Linked yards")));
+        click_on(cx, "group fold Linked yards");
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| assert!(v.groups_folded.is_empty()));
         // The dots stand beside the crew's names, on their lines, and
         // nowhere else.
         for name in ["assembly", "yardmaster"] {
@@ -31462,13 +30772,14 @@ yardr.dev
         assert!(!drawn(cx, "bead open yd-zulu"));
     }
 
-    /// The conversation reads as a column: each mail's name stands over
-    /// its sender's group alone, a separator breaks over each day, and at
-    /// 1920 pixels the mail stands in the 880 column, centred in the pane,
-    /// its words in from the gutter, with the composer under it in the
-    /// same column.
+    /// The conversation reads as a column in turns: with one other in it no
+    /// mail has a head, a separator breaks over each day, and at 1920 pixels
+    /// the mail stands in the 880 column, centred in the pane: another's
+    /// words across it, the person's own in a bubble at its right, no wider
+    /// than three quarters of it, with the composer under it in the same
+    /// column.
     #[gpui::test]
-    fn the_conversation_reads_as_a_grouped_column_with_day_separators(cx: &mut TestAppContext) {
+    fn the_conversation_reads_as_a_column_in_turns_with_day_separators(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer(
@@ -31481,24 +30792,12 @@ yardr.dev
             .to_string(),
         );
         let (view, cx) = opened(&yard, &["one", "two\n\nmore", "three"], cx);
-        // The second mail joins the first's group where the two fall on
-        // the same day here; the third heads its own, past midnight. Each
-        // mail's name stands over it exactly where the model says.
+        // One other writes here: no mail has a head; the conversation's
+        // own names them.
         let entries = view.read_with(cx, |v, _| v.model.as_ref().unwrap().entries());
-        assert_eq!(
-            entries.iter().map(|entry| entry.head).collect::<Vec<_>>(),
-            [true, false, true]
-        );
-        for (seq, head) in [
-            (12, entries[0].head),
-            (13, entries[1].head),
-            (14, entries[2].head),
-        ] {
-            assert_eq!(
-                drawn(cx, &format!("head {seq}")),
-                head,
-                "the name over mail {seq}"
-            );
+        assert!(entries.iter().all(|entry| !entry.head));
+        for seq in [12, 13, 14] {
+            assert!(!drawn(cx, &format!("head {seq}")), "a name over mail {seq}");
         }
         // A separator breaks over each day the model names.
         for (seq, day) in [
@@ -31542,12 +30841,13 @@ yardr.dev
                 text.size.width <= px(880.),
                 "mail {seq} runs past the column: {text:?}"
             );
-            // The words stand in from the gutter, short of the column's
-            // 880: 880 less the 56-pixel gutter.
-            assert!(
-                text.size.width >= px(800.),
-                "mail {seq} stands off the column's width: {text:?}"
-            );
+            // Another's words run across the column.
+            if seq != 14 {
+                assert!(
+                    text.size.width >= px(800.),
+                    "mail {seq} stands off the column's width: {text:?}"
+                );
+            }
             assert!(
                 text.origin.x >= rows.right() + px(220.),
                 "mail {seq} stands off the column's left: {text:?} in {rows:?}"
@@ -31557,10 +30857,19 @@ yardr.dev
                 "mail {seq} stands off the column's right: {text:?}"
             );
         }
+        // The person's own stands in a bubble at the column's right, no
+        // wider than three quarters of it, its words inside.
+        let (bubble, text) = (bounds_of(cx, "bubble 14"), bounds_of(cx, "text 14"));
+        let column = bounds_of(cx, "text 12");
+        assert!(
+            (bubble.right() - column.right()).abs() <= px(1.),
+            "the bubble stands off the column's right: {bubble:?} {column:?}"
+        );
+        assert!(bubble.size.width <= column.size.width * 0.76, "{bubble:?}");
+        assert!(bubble.contains(&text.center()), "{text:?} in {bubble:?}");
         // The composer stands in the same column: capped at 880 and
         // centred in the pane as the mail is, so its edges meet the
-        // column's. (The mail's text keeps a gutter on its left, so its
-        // own middle is no measure.)
+        // column's.
         let frame = bounds_of(cx, "composer");
         assert!(
             frame.size.width <= px(880.),
@@ -31582,12 +30891,12 @@ yardr.dev
         );
     }
 
-    /// A head stands under the separator that names its day, so it says
-    /// the time alone: the first group of a day, and a later group of the
-    /// same day under the same separator. The mails are far enough apart
-    /// to fall on two days in any zone.
+    /// A day's separator names the day, and a mail says its time only
+    /// while the pointer is on it: the conversation reads by day, not by
+    /// minute. The mails are far enough apart to fall on two days in any
+    /// zone.
     #[gpui::test]
-    fn the_heads_under_a_day_s_separator_say_the_time_alone(cx: &mut TestAppContext) {
+    fn a_mail_says_its_time_only_under_the_pointer(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer(
@@ -31601,37 +30910,36 @@ yardr.dev
             .to_string(),
         );
         let (view, cx) = opened(&yard, &["one", "two", "three", "four"], cx);
-        // Two groups on the 13th, the second past the first's five minutes
-        // and under the one separator, and one on the 15th under its own.
+        // One separator over the 13th's three mails, one over the 15th's.
         let entries = view.read_with(cx, |v, _| v.model.as_ref().unwrap().entries());
-        let heads: Vec<bool> = entries.iter().map(|e| e.head).collect();
         let days: Vec<bool> = entries.iter().map(|e| e.day.is_some()).collect();
-        assert_eq!(heads, [true, false, true, true]);
         assert_eq!(days, [true, false, false, true]);
-
-        // Each head says the time of its group in the reader's zone, and
-        // no date: the separator above names it.
-        for (seq, at) in [
+        // No mail says its time until the pointer is on it.
+        let times = [
             (12, "2026-10-13T09:30:00Z"),
+            (13, "2026-10-13T09:33:00Z"),
             (14, "2026-10-13T09:41:00Z"),
             (15, "2026-10-15T08:05:00Z"),
-        ] {
+        ];
+        for (seq, at) in times {
             let time = local(at, "%H:%M");
-            let dated = local(at, "%m-%d %H:%M");
-            assert!(drawn(cx, &format!("clock {seq} {time}")), "mail {seq}");
-            assert!(!drawn(cx, &format!("clock {seq} {dated}")), "mail {seq}");
+            assert!(!drawn(cx, &format!("clock {seq} {time}")), "mail {seq}");
+            assert!(
+                !drawn(cx, &format!("hover clock {seq} {time}")),
+                "mail {seq}"
+            );
         }
-        // The mail that reads under the first head has none of its own.
-        assert!(!drawn(cx, "head 13"));
+        hover_on(cx, "text 14");
+        let time = local("2026-10-13T09:41:00Z", "%H:%M");
+        assert!(drawn(cx, &format!("hover clock 14 {time}")));
     }
 
-    /// A reply says which mail it answers on its head, after the name, as
-    /// the yard's inbox, chat and talk page say it: `re 13`. It heads a
-    /// group of its own, so that there is a head to say it on, and the
-    /// mails under that head answer the same mail. Mail that answers none,
-    /// as every mail of a yard from before the field does, says nothing.
+    /// A reply says which mail it answers where that is not the mail just
+    /// above it: a quote of that mail's first words over its text. Mail that
+    /// answers the one above, or none, as every mail of a yard from before
+    /// the field does, says nothing.
     #[gpui::test]
-    fn a_reply_s_head_says_which_mail_it_answers(cx: &mut TestAppContext) {
+    fn a_reply_quotes_the_mail_it_answers_where_it_is_not_just_above(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer(
@@ -31647,45 +30955,39 @@ yardr.dev
             .to_string(),
         );
         let (view, cx) = opened(&yard, &["one", "two", "three", "four", "five", "six"], cx);
-        assert_eq!(answered_words(13).as_deref(), Some("re 13"));
-        assert_eq!(answered_words(0), None);
 
-        // Mail 13 reads under 12's head: both answer none. Jo's 14 answers
-        // 13 and heads a group, 15 answers it too and reads under 14, 16
-        // answers another mail and heads its own, and 17 answers none.
+        // 14 answers 13, just above it: nothing is said. 15 answers 13 too,
+        // with 14 between: it quotes "two". 16 answers 12: it quotes "one".
+        // 17 answers none.
         let entries = view.read_with(cx, |v, _| v.model.as_ref().unwrap().entries());
-        let heads: Vec<bool> = entries.iter().map(|e| e.head).collect();
         let answered: Vec<u64> = entries.iter().map(|e| e.answered).collect();
-        assert_eq!(heads, [true, false, true, false, true, true]);
-        assert_eq!(answered, [0, 0, 13, 13, 12, 0]);
-
-        // The mark stands on the head of a mail that answers one, with the
-        // yard's words, and on no other: not on the head of mail that
-        // answers none, and not on a mail under a head, which says it for
-        // that mail too.
-        for entry in &entries {
-            for n in [12, 13] {
-                assert_eq!(
-                    drawn(cx, &format!("answers {} re {n}", entry.seq)),
-                    entry.head && entry.answered == n,
-                    "mail {} re {n}",
-                    entry.seq
-                );
-            }
-        }
-
-        // It stands on the head's line, after the time and the name.
-        let time = local("2026-10-13T09:32:00Z", "%H:%M");
-        let (head, clock, mark) = (
-            bounds_of(cx, "head 14"),
-            bounds_of(cx, &format!("clock 14 {time}")),
-            bounds_of(cx, "answers 14 re 13"),
+        assert_eq!(answered, [0, 0, 0, 13, 12, 0]);
+        let quotes: Vec<Option<String>> =
+            entries.iter().map(|e| e.answered_quote.clone()).collect();
+        assert_eq!(
+            quotes,
+            [
+                None,
+                None,
+                None,
+                Some("two".into()),
+                Some("one".into()),
+                None
+            ]
         );
-        assert!(head.contains(&mark.center()), "{mark:?} in {head:?}");
-        assert!(mark.left() > clock.right(), "{mark:?} after {clock:?}");
+        for entry in &entries {
+            assert_eq!(
+                drawn(cx, &format!("answers {}", entry.seq)),
+                entry.answered_quote.is_some(),
+                "mail {}",
+                entry.seq
+            );
+        }
+        // The quote stands over the text it answers with.
+        let (quote, text) = (bounds_of(cx, "answers 15"), bounds_of(cx, "text 15"));
         assert!(
-            near(mark.top(), clock.top()),
-            "{mark:?} on {clock:?}'s line"
+            quote.bottom() <= text.top() + px(1.),
+            "{quote:?} over {text:?}"
         );
     }
 
@@ -31709,7 +31011,7 @@ yardr.dev
             )
         });
 
-        // On a wide window the notice, the letters' heads and the frame
+        // On a wide window the notice, the letters' text and the frame
         // stand on one left edge, well in from the pane's, and the notice
         // is the one line.
         let mut line = px(0.);
@@ -31724,7 +31026,7 @@ yardr.dev
                 "{width} is no wide window: the pane is {pane:?}"
             );
             let (notice, frame) = (bounds_of(cx, "notice"), bounds_of(cx, "composer"));
-            let head = bounds_of(cx, "head 12");
+            let head = bounds_of(cx, "text 12");
             assert!(
                 near(notice.left(), frame.left()) && near(notice.left(), head.left()),
                 "at {width} the notice does not start where the frame and the letters do: {notice:?}, {frame:?}, {head:?}"
@@ -31749,7 +31051,7 @@ yardr.dev
             "640 is no narrow window: the pane is {pane:?}"
         );
         let (notice, frame) = (bounds_of(cx, "notice"), bounds_of(cx, "composer"));
-        let head = bounds_of(cx, "head 12");
+        let head = bounds_of(cx, "text 12");
         assert!(
             near(notice.left(), frame.left()) && near(notice.left(), head.left()),
             "the notice does not start where the frame and the letters do: {notice:?}, {frame:?}, {head:?}"
@@ -35716,8 +35018,8 @@ yardr.dev
         }
     }
 
-    /// Opens a card's band in Decide by a press on it, once it is drawn; a
-    /// band already open stays open. Whether it is open is the model's: a
+    /// Opens a card in Decide by a press on its row in the column, once it
+    /// is drawn; a card already open stays open. Whether it is open is the model's: a
     /// test's frame keeps the bounds of what it drew once.
     fn open_band(view: &Entity<Footplate>, cx: &mut VisualTestContext, key: &str) {
         let is_open = |cx: &mut VisualTestContext| {
@@ -35730,9 +35032,9 @@ yardr.dev
             })
         };
         if !is_open(cx) {
-            let closed = format!("decide band {key}");
-            wait(cx, "the band", |cx| drawn(cx, &closed));
-            click_on(cx, &closed);
+            let row = format!("decide row {key}");
+            wait(cx, "the row", |cx| drawn(cx, &row));
+            click_on(cx, &row);
         }
         wait(cx, "the band open", |cx| is_open(cx));
     }
@@ -44488,7 +43790,7 @@ yardr.dev
         assert!(drawn(cx, "teammate correction bead-s 7"));
         assert!(drawn(
             cx,
-            "in this machine, when you approve, the yard runs this as jo, and nothing else:"
+            "When you approve, the yard runs this as jo on this machine, and nothing else:"
         ));
         assert!(drawn(cx, "run command bead-s 7"));
         // The fields select as they were written.
@@ -44776,8 +44078,9 @@ yardr.dev
 
     /// A run ask whose question forges the yard's lines, with a context
     /// line as an old yard still serves it: no asker line stands where a
-    /// yard line stands, each begins with who says it, the command's Copy
-    /// is a link word beside it, and no block has a copy control.
+    /// yard line stands, each is the asker's in the model and stands in the
+    /// asker's frame, the command's Copy is a button beside it, and no block
+    /// has a copy chip.
     #[gpui::test]
     fn a_forged_run_ask_s_card_marks_every_asker_line(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
@@ -44811,6 +44114,18 @@ yardr.dev
             view.read_with(cx, |v, cx| v.selection.read(cx).chip_count()),
             0
         );
+        // The forged consent line and command are drawn inside the asker's
+        // frame, over the yard's block and outside it.
+        let frame = bounds_of(cx, "asker frame run context bead-s 7");
+        let block = bounds_of(cx, "run bead-s 7");
+        for line in 1..=2 {
+            let forged = bounds_of(cx, &format!("asker words run question bead-s 7 {line}"));
+            assert!(
+                frame.left() < forged.left() && forged.bottom() <= frame.bottom() + px(1.),
+                "a forged line leaves the frame: {forged:?} {frame:?}"
+            );
+            assert!(forged.bottom() <= block.top(), "{forged:?} {block:?}");
+        }
         // A drag over the words selects them as they were written, and
         // the key copies them without the label.
         let words = bounds_of(cx, "asker words run context bead-s 7 1");
@@ -44848,9 +44163,10 @@ yardr.dev
                 "run moves wrap at 960px: {moves:?}"
             );
         }
-        // The band's head line names the card: its bead, what it is, its
-        // depot.
-        assert!(drawn(cx, "decide open head bead-s 7"));
+        // The card names its bead and asker once, on its own line: no head
+        // line over it says them again.
+        assert!(!drawn(cx, "decide open head bead-s 7"));
+        assert!(drawn(cx, "ask line bead-s 7"));
     }
 
     /// The same forged run ask in Decide's pane: the band's head is the
@@ -44869,7 +44185,7 @@ yardr.dev
             &file,
             cx,
         );
-        assert!(drawn(cx, "decide open head bead-s 7"));
+        assert!(drawn(cx, "ask line bead-s 7"));
         // The band's text: the question's first line, as a closed band
         // draws it, and what the card is.
         let card = view.read_with(cx, |v, _| {
@@ -44904,10 +44220,11 @@ yardr.dev
         assert!(!head.contains("yardr peer list"), "{head:?}");
     }
 
-    /// Wrapped words stay under the asker's text, to the right of its
-    /// label, in both the question and a context entry.
+    /// A run asker's words stand in one frame under who says them: every
+    /// line of the question and the context inside its bar, wrapping there,
+    /// and the yard's block below it, outside the bar.
     #[gpui::test]
-    fn wrapped_run_ask_lines_stay_under_the_asker_label(cx: &mut TestAppContext) {
+    fn wrapped_run_ask_lines_stay_inside_the_asker_frame(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("footplate/settings.json");
         let yard = Yard::start();
@@ -44923,36 +44240,36 @@ yardr.dev
         let (view, cx) = opened_on_a_run_ask_about(&yard, &question, &[&context], &file, cx);
         cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
 
-        let question_label = bounds_of(cx, "asker label run question bead-s 7 1");
+        let label = bounds_of(cx, "asker label run context bead-s 7");
+        let frame = bounds_of(cx, "asker frame run context bead-s 7");
         let question_words = bounds_of(cx, "asker words run question bead-s 7 1");
-        assert!(
-            question_words.left() >= question_label.right()
-                || question_words.top() >= question_label.bottom(),
-            "question words overlap their label: {question_words:?} and {question_label:?}"
-        );
-        assert!(
-            question_words.size.width > px(60.),
-            "question words are squeezed beside the asker's label: {question_words:?}"
-        );
-        assert!(
-            question_words.size.height > question_label.size.height,
-            "question line did not wrap: {question_words:?} vs {question_label:?}"
-        );
-
-        let context_label = bounds_of(cx, "asker label run context bead-s 7 0");
         let context_words = bounds_of(cx, "asker words run context bead-s 7 0");
+        let block = bounds_of(cx, "run bead-s 7");
+        // Who says them stands once, over the frame.
         assert!(
-            context_words.left() >= context_label.right()
-                || context_words.top() >= context_label.bottom(),
-            "context words overlap their label: {context_words:?} and {context_label:?}"
+            label.bottom() <= frame.top() + px(1.),
+            "{label:?} {frame:?}"
         );
+        // Every line stands inside the bar, and wraps there.
+        for words in [question_words, context_words] {
+            assert!(
+                words.left() > frame.left() && words.right() <= frame.right() + px(1.),
+                "words leave the frame: {words:?} {frame:?}"
+            );
+            assert!(
+                frame.top() <= words.top() && words.bottom() <= frame.bottom() + px(1.),
+                "words leave the frame: {words:?} {frame:?}"
+            );
+        }
         assert!(
-            context_words.size.height > context_label.size.height,
-            "context line did not wrap: {context_words:?} vs {context_label:?}"
+            question_words.size.height > label.size.height * 2.,
+            "the question line did not wrap: {question_words:?}"
         );
+        // The yard's block stands below the frame, outside it.
+        assert!(frame.bottom() <= block.top(), "{frame:?} {block:?}");
 
-        // No copy control is left: the command's own Copy is a link word
-        // beside it.
+        // No copy chip is drawn: the command's own Copy is a button beside
+        // it.
         assert_eq!(
             view.read_with(cx, |v, cx| v.selection.read(cx).chip_count()),
             0
@@ -44972,7 +44289,7 @@ yardr.dev
         assert_eq!(card_head("plantime", "k3vd", "2h"), "plantime · k3vd · 2h");
         assert_eq!(
             run_runs("plantime", "mckean"),
-            "in plantime, when you approve, the yard runs this as mckean, and nothing else:"
+            "When you approve, the yard runs this as mckean on plantime, and nothing else:"
         );
         assert_eq!(
             approve_label("plantime"),
@@ -48196,11 +47513,10 @@ yardr.dev
         wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-a"));
         cx.run_until_parked();
 
-        // Expanded over sixty notes the card scrolls.
-        cx.simulate_keystrokes("escape");
-        cx.simulate_keystrokes("e");
+        // With all sixty notes of its activity shown the card scrolls.
+        click_on(cx, "decide activity all");
         cx.run_until_parked();
-        assert!(expanded_of(&view, cx, "bead-a", 3));
+        view.read_with(cx, |v, _| assert!(v.decide_activity_all.is_some()));
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
         let over = view.read_with(cx, |v, _| v.decision.max_offset().y);
@@ -48679,13 +47995,13 @@ yardr.dev
         );
     }
 
-    /// Decide stands the beads parked for the person's move as bands after
-    /// the open asks, under their head, each oldest first, above the dealt
-    /// with in the column's history; a bead the person has a question on
-    /// stands among the asks alone. A press on a parked bead's band opens it
-    /// and reads the bead whole. The column says what waits, by depot.
+    /// Decide's column stands the beads parked for the person's move as rows
+    /// after the open asks, under their head, each oldest first, above the
+    /// dealt with; a bead the person has a question on stands among the asks
+    /// alone. A press on a parked bead's row opens it and reads the bead
+    /// whole.
     #[gpui::test]
-    fn the_parked_beads_stand_as_bands_after_the_asks(cx: &mut TestAppContext) {
+    fn the_parked_beads_stand_as_rows_after_the_asks(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_with_parked_beads(&yard);
         let mut asks: Value = serde_json::from_str(&asks_three()).unwrap();
@@ -48699,41 +48015,78 @@ yardr.dev
         cx.simulate_resize(gpui::size(px(1280.), px(800.)));
         to_decisions(&view, cx);
         // The first ask stands open, though the parked beads are older, and
-        // they stand closed under their head after the asks.
-        wait(cx, "the bands", |cx| {
+        // they stand as rows under their head after the asks.
+        wait(cx, "the rows", |cx| {
             drawn(cx, "decide open bead-a 3")
-                && drawn(cx, "decide band bead-p")
-                && drawn(cx, "decide band bead-q")
+                && drawn(cx, "decide row bead-p")
+                && drawn(cx, "decide row bead-q")
         });
-        assert!(drawn(cx, "decide parked count 2"));
+        assert!(drawn(cx, "decide parked count"));
         assert!(drawn(cx, "decide waiting count"));
         // The bead with a question stands once, among the asks, though the
         // queue lists it too.
-        assert!(!drawn(cx, "decide band bead-a"));
+        assert!(!drawn(cx, "decide row bead-a"));
         view.read_with(cx, |v, _| {
             let m = v.model.as_ref().unwrap();
             assert_eq!((m.decisions_count(), m.parked_count()), (1, 2));
             let cards = m.decide_cards();
             assert_eq!(cards.iter().filter(|c| c.ask.is_none()).count(), 2);
         });
+        // The newest first: bead-q stands over bead-p.
         let (ask, head, first, second) = (
-            bounds_of(cx, "decide band bead-a 5"),
-            bounds_of(cx, "decide parked head"),
-            bounds_of(cx, "decide band bead-p"),
-            bounds_of(cx, "decide band bead-q"),
+            bounds_of(cx, "decide row bead-a 3"),
+            bounds_of(cx, "decide parked"),
+            bounds_of(cx, "decide row bead-q"),
+            bounds_of(cx, "decide row bead-p"),
         );
         assert!(ask.bottom() <= head.top(), "{ask:?} {head:?}");
         assert!(head.bottom() <= first.top(), "{head:?} {first:?}");
         assert!(first.bottom() <= second.top(), "{first:?} {second:?}");
 
-        // Opening one reads the bead whole, and its band stands open.
-        click_on(cx, "decide band bead-q");
+        // Opening one reads the bead whole, and its card stands in the pane.
+        click_on(cx, "decide row bead-q");
         assert_eq!(
             open_row(&view, cx),
             Some(Selected::Waiting("bead-q".into()))
         );
         wait(cx, "bead-q read whole", |cx| has_bead(&view, cx, "bead-q"));
         wait(cx, "its band open", |cx| drawn(cx, "decide open bead-q"));
+    }
+
+    /// An ask's row in Decide's column carries the rust lamp, and its head
+    /// stands semibold until the ask is opened; what was opened is kept in
+    /// the settings by yard, trimmed to the asks still open. A parked bead
+    /// has no lamp and is never new.
+    #[gpui::test]
+    fn an_ask_reads_new_until_it_is_opened_and_the_settings_keep_it(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_with_parked_beads(&yard);
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+        to_decisions(&view, cx);
+        wait(cx, "the rows", |cx| drawn(cx, "decide row bead-p"));
+        // The first ask opened is seen; the others are new.
+        wait(cx, "the open ask seen", |cx| {
+            drawn(cx, "decide row head bead-a 3") && drawn(cx, "decide row head bead-a 5 new")
+        });
+        assert!(drawn(cx, "decide row lamp bead-a 3"));
+        assert!(drawn(cx, "decide row lamp bead-a 5"));
+        assert!(!drawn(cx, "decide row lamp bead-p"));
+        assert!(drawn(cx, "decide row head bead-p"));
+        let seen = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                v.settings
+                    .asks_seen_of(&v.yard)
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(seen(&view, cx), ["bead-a 3"]);
+        click_on(cx, "decide row bead-a 5");
+        wait(cx, "both seen", |cx| drawn(cx, "decide row head bead-a 5"));
+        assert_eq!(seen(&view, cx), ["bead-a 3", "bead-a 5"]);
     }
 
     /// Thirty-six issues to triage in three depots, as the yard's own
@@ -48759,7 +48112,8 @@ yardr.dev
     }
 
     /// A yard whose jo has the first seven issues of `triage_board` parked,
-    /// and no questions, opened on Decide: the pane stands folded.
+    /// and no questions, opened on Decide: the parked section stands open
+    /// with all seven rows, and the first card open in the pane.
     fn opened_on_seven_parked<'a>(
         yard: &Yard,
         cx: &'a mut TestAppContext,
@@ -48772,79 +48126,79 @@ yardr.dev
         let (view, cx) = opened(yard, &["Shall I land it?"], cx);
         cx.simulate_resize(gpui::size(px(1280.), px(800.)));
         to_decisions(&view, cx);
-        wait(cx, "the parked head", |cx| drawn(cx, "decide parked head"));
-        assert!(drawn(cx, "decide parked count 7"));
-        wait(cx, "the first open", |cx| {
-            drawn(cx, "decide open signalbox-t000")
+        wait(cx, "the parked section", |cx| drawn(cx, "decide parked"));
+        wait(cx, "the newest open", |cx| {
+            drawn(cx, "decide open signalbox-t006")
         });
-        for i in 1..5 {
-            assert!(drawn(cx, &format!("decide band signalbox-t{i:03}")));
+        assert!(drawn(cx, "decide parked chevron true"));
+        for i in 0..7 {
+            assert!(drawn(cx, &format!("decide row signalbox-t{i:03}")));
         }
-        assert!(!drawn(cx, "decide band signalbox-t005"));
-        assert!(!drawn(cx, "decide band signalbox-t006"));
-        assert!(drawn(cx, "decide parked more"));
-        let head = bounds_of(cx, "decide parked head");
-        let first = bounds_of(cx, "decide open signalbox-t000");
+        // The section is the column's: its head and rows stand there, the
+        // open card alone in the pane.
+        let head = bounds_of(cx, "decide parked");
+        let first = bounds_of(cx, "decide row signalbox-t006");
+        let card = bounds_of(cx, "decide open signalbox-t006");
         assert!(head.bottom() <= first.top(), "{head:?} {first:?}");
+        assert!(first.right() <= card.left(), "{first:?} {card:?}");
         (view, cx)
     }
 
-    /// Decide stands the parked beads under a quiet head with their count,
-    /// and past five folds them behind an "N more" row: ↓ past the fifth
-    /// opens the sixth and draws them all, and showing the section again
-    /// folds them.
+    /// A press on Parked beads folds the section to its head, leaving the
+    /// open card's row, and a press again opens it; the fold stands while
+    /// the section is shown again.
     #[gpui::test]
-    fn decide_folds_the_parked_beads_past_five_and_down_walks_into_the_fold(
-        cx: &mut TestAppContext,
-    ) {
+    fn decide_folds_the_parked_beads_on_a_press_of_their_head(cx: &mut TestAppContext) {
         let yard = Yard::start();
         let (view, cx) = opened_on_seven_parked(&yard, cx);
-        for _ in 0..5 {
-            cx.simulate_keystrokes("down");
-            cx.run_until_parked();
-        }
+        assert!(drawn(cx, "decide parked count"));
+        assert_eq!(
+            model::decide_parked_line(
+                &view.read_with(cx, |v, _| v.model.as_ref().unwrap().decide_cards())
+            ),
+            "7 to triage"
+        );
+        click_on(cx, "decide parked");
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| assert!(v.decide_parked_folded));
+        wait(cx, "folded", |cx| {
+            drawn(cx, "decide parked chevron false") && !drawn(cx, "decide row signalbox-t005")
+        });
+        assert!(drawn(cx, "decide row signalbox-t006"));
+        view.update(cx, |v, cx| {
+            v.show_decide(decide::DecideSection::Waiting, cx)
+        });
+        view.read_with(cx, |v, _| assert!(v.decide_parked_folded));
+        click_on(cx, "decide parked");
+        cx.run_until_parked();
+        wait(cx, "open again", |cx| {
+            drawn(cx, "decide row signalbox-t006")
+        });
+    }
+
+    /// ↓ onto a parked card opens a folded section: the card opened by the
+    /// keys has its row.
+    #[gpui::test]
+    fn decide_opens_the_folded_parked_beads_as_down_walks_into_them(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = opened_on_seven_parked(&yard, cx);
+        click_on(cx, "decide parked");
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| assert!(v.decide_parked_folded));
+        cx.simulate_keystrokes("down");
+        cx.run_until_parked();
         assert_eq!(
             open_row(&view, cx),
             Some(Selected::Waiting("signalbox-t005".into()))
         );
-        wait(cx, "the sixth open", |cx| {
-            drawn(cx, "decide open signalbox-t005")
-        });
-        wait(cx, "the seventh drawn", |cx| {
-            drawn(cx, "decide band signalbox-t006")
-        });
-        view.read_with(cx, |v, _| assert!(!v.decide_parked_all));
+        view.read_with(cx, |v, _| assert!(!v.decide_parked_folded));
+        wait(cx, "the rows", |cx| drawn(cx, "decide row signalbox-t000"));
     }
 
-    /// A press on the parked beads' "N more" row draws them all, until the
-    /// section is shown again.
+    /// Decide's column lists the waiting cards, with no row per depot; a
+    /// press on a row shows that card alone in the pane, from its top.
     #[gpui::test]
-    fn decide_unfolds_the_parked_beads_on_a_press_of_n_more(cx: &mut TestAppContext) {
-        let yard = Yard::start();
-        let (view, cx) = opened_on_seven_parked(&yard, cx);
-        click_on(cx, "decide parked more");
-        cx.run_until_parked();
-        view.read_with(cx, |v, _| assert!(v.decide_parked_all));
-        wait(cx, "all seven", |cx| {
-            drawn(cx, "decide band signalbox-t005") && drawn(cx, "decide band signalbox-t006")
-        });
-        assert_eq!(
-            open_row(&view, cx),
-            Some(Selected::Waiting("signalbox-t000".into()))
-        );
-        view.update(cx, |v, cx| {
-            v.show_decide(decide::DecideSection::Waiting, cx)
-        });
-        view.read_with(cx, |v, _| assert!(!v.decide_parked_all));
-    }
-
-    /// Decide counts the waiting cards by depot in its column and by kind in
-    /// its head; a depot's row filters the pane to its bands, and the pills
-    /// add up to the bands shown.
-    #[gpui::test]
-    fn decide_counts_its_cards_by_depot_and_kind_and_a_depot_filters_the_pane(
-        cx: &mut TestAppContext,
-    ) {
+    fn decide_lists_its_cards_and_a_row_shows_its_card_alone(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
@@ -48852,32 +48206,35 @@ yardr.dev
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         cx.simulate_resize(gpui::size(px(1200.), px(800.)));
         to_decisions(&view, cx);
-        wait(cx, "the column", |cx| drawn(cx, "decide depot yardr count"));
-        let depots = view.read_with(cx, |v, _| v.model.as_ref().unwrap().decide_depots());
-        assert_eq!(
-            depots,
-            [
-                ("signalbox".to_string(), 19),
-                ("yardr".to_string(), 12),
-                ("footplate".to_string(), 5)
-            ]
-        );
-        let pills_add_up = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
-            view.read_with(cx, |v, _| {
-                let cards = v.model.as_ref().unwrap().decide_cards();
-                let pills: usize = model::decide_kinds(&cards).iter().map(|(_, n)| n).sum();
-                (pills, cards.len())
-            })
-        };
-        assert_eq!(pills_add_up(&view, cx), (36, 36));
-        assert!(drawn(cx, "decide pill triage"));
-        assert!(!drawn(cx, "decide pill question"));
+        wait(cx, "the column", |cx| drawn(cx, "decide waiting count"));
+        // No row per depot, and no pills: the column lists the cards.
+        assert!(!drawn(cx, "decide depot yardr"));
+        assert!(!drawn(cx, "decide pill triage"));
         assert_eq!(
             model::decide_line(
-                &view.read_with(cx, |v, _| v.model.as_ref().unwrap().decide_cards())
+                &view.read_with(cx, |v, _| v.model.as_ref().unwrap().decide_cards()),
+                0
             ),
-            "36 cards · all issues to triage"
+            "none"
         );
+        // A press on a row opens that card, alone in the pane, its top at
+        // the pane's top.
+        click_on(cx, "decide row footplate-t002");
+        cx.run_until_parked();
+        assert_eq!(
+            open_row(&view, cx),
+            Some(Selected::Waiting("footplate-t002".into()))
+        );
+        wait(cx, "its card", |cx| drawn(cx, "decide open footplate-t002"));
+        for other in ["footplate-t004", "footplate-t003", "footplate-t001"] {
+            assert!(!drawn(cx, &format!("decide open {other}")));
+            assert!(!drawn(cx, &format!("decide band {other}")));
+        }
+        let (card, bands) = (
+            bounds_of(cx, "decide open footplate-t002"),
+            bounds_of(cx, "decide bands"),
+        );
+        assert!((card.top() - bands.top()) < px(24.), "{card:?} {bands:?}");
         // The open triage card's answers are one row at its band's foot:
         // Accept to the backlog and Drop, which closes it, each with its key
         // on it, and no line for a note until `i` asks for one.
@@ -48937,31 +48294,18 @@ yardr.dev
         cx.simulate_keystrokes("enter");
         wait(cx, "the move", |_| !yard.asked("MoveBead").is_empty());
         assert_eq!(yard.asked("MoveBead")[0]["outcome"], json!("dropped"));
-        click_on(cx, "decide depot yardr");
-        cx.run_until_parked();
-        view.read_with(cx, |v, _| {
-            let m = v.model.as_ref().unwrap();
-            let cards = m.decide_cards();
-            assert_eq!(cards.len(), 12);
-            assert!(cards.iter().all(|c| c.depot == "yardr"));
-            assert!(m.open_card(&cards).is_some());
-        });
-        assert_eq!(pills_add_up(&view, cx), (12, 12));
-        assert!(drawn(cx, "decide band yardr-t001"));
-        // The row pressed again shows every card.
-        click_on(cx, "decide depot yardr");
-        assert_eq!(pills_add_up(&view, cx), (36, 36));
     }
 
     /// Two asks whose context runs past the fold, from the yard's own cards
-    /// of 3 Dec 2026, each told four times over to pass it.
+    /// of 3 Dec 2026, each told four times over to pass it: the core
+    /// question is the newer, so that Decide stands it first.
     fn long_asks() -> String {
         json!({"result": {"open": [
-            {"bead": "yd-p1js", "bead_title": "The core", "ask": 31590,
-             "question": "The core is counted at 37% of yardr. Do we cut it out in place, or build a new core beside the old one?",
-             "asker": "yardmaster", "since": "2026-11-19T09:00:00Z"},
             {"bead": "yardr-55a8", "bead_title": "Use a provider", "ask": 31600,
              "question": "When you press \"Use\" on a provider's row, should the yard also send work to its new group?",
+             "asker": "yardmaster", "since": "2026-11-19T09:00:00Z"},
+            {"bead": "yd-p1js", "bead_title": "The core", "ask": 31590,
+             "question": "The core is counted at 37% of yardr. Do we cut it out in place, or build a new core beside the old one?",
              "asker": "yardmaster", "since": "2026-12-01T09:00:00Z"},
         ], "decided": []}})
         .to_string()
@@ -49004,13 +48348,14 @@ yardr.dev
         view.read_with(cx, |v, _| {
             let m = v.model.as_ref().unwrap();
             let cards = m.decide_cards();
+            // The open card is the pane's one item.
             let Some(band) = m
                 .open_card(&cards)
-                .and_then(|at| v.decision.bounds_for_item(at))
+                .and_then(|_| v.decision.bounds_for_item(0))
             else {
                 return false;
             };
-            // The first card keeps the pane's inset of 16 over it.
+            // The card keeps the pane's inset of 16 over it.
             let gap = band.top() + v.decision.offset().y - v.decision.bounds().top();
             gap > px(-1.) && gap < px(17.)
         })
@@ -49140,7 +48485,7 @@ yardr.dev
             shown
         };
         assert!(whole(cx)[0]);
-        cx.simulate_resize(gpui::size(px(1320.), px(800.)));
+        cx.simulate_resize(gpui::size(px(1452.), px(800.)));
         cx.run_until_parked();
         cx.run_until_parked();
         assert!(whole(cx).iter().all(|&shown| shown));
@@ -49230,8 +48575,9 @@ yardr.dev
         assert_eq!(current_ask_of(&view, cx), 31590);
         assert_eq!(chosen_of(&view, cx, "yd-p1js", 31590), 3);
         let mut decided: Value = serde_json::from_str(&long_asks()).unwrap();
-        let answered = decided["result"]["open"][0].clone();
-        decided["result"]["open"].as_array_mut().unwrap().remove(0);
+        // The core question, served last as the newest.
+        let answered = decided["result"]["open"][1].clone();
+        decided["result"]["open"].as_array_mut().unwrap().remove(1);
         let mut done = answered.clone();
         done["state"] = json!("answered");
         done["option"] = json!(3);
@@ -49305,7 +48651,9 @@ yardr.dev
         let yard = Yard::start();
         a_yard_with_parked_beads(&yard);
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+        // Room for the list's 352 and both moves on one row, as the
+        // test platform's wide glyphs draw them.
+        cx.simulate_resize(gpui::size(px(1412.), px(800.)));
         to_decisions(&view, cx);
         open_band(&view, cx, "bead-p");
         wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-p"));
@@ -50574,10 +49922,9 @@ yardr.dev
         });
         wait(cx, "the bead", |cx| has_bead(&view, cx, "bead-a"));
         cx.run_until_parked();
-        // Expanded over sixty notes the card scrolls, further than it is
-        // long when folded.
-        cx.simulate_keystrokes("escape");
-        cx.simulate_keystrokes("e");
+        // With all sixty notes of its activity shown the card scrolls,
+        // further than it is long when folded.
+        click_on(cx, "decide activity all");
         cx.run_until_parked();
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
@@ -50604,7 +49951,7 @@ yardr.dev
                 && card_offset_of(&view, cx).y == px(-400.)
                 && view.read_with(cx, |v, _| v.returning.is_none())
         });
-        assert!(expanded_of(&view, cx, "bead-a", 3));
+        view.read_with(cx, |v, _| assert!(v.decide_activity_all.is_some()));
         view.read_with(cx, |v, _| assert!(v.returning.is_none()));
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
@@ -50945,11 +50292,11 @@ yardr.dev
         let (empty, _) = typed_in(cx, "clerk@north");
         let (long, made) = typed_in(cx, "yardmaster");
 
-        // The list holds every row of the conversation (each mail heads its
-        // own group here, a head and a body), and a frame made those of its
-        // view: a screenful, not four thousand.
+        // The list holds every row of the conversation (each mail a body,
+        // with a day's break over some), and a frame made those of its
+        // view: a screenful, not two thousand.
         let rows = view.read_with(cx, |v, _| v.mail.item_count());
-        assert!(rows > 2 * MAILS as usize, "the list holds {rows} items");
+        assert!(rows > MAILS as usize, "the list holds {rows} items");
         assert!(made <= 80, "a keystroke made {made} items of the {rows}");
         assert!(
             long <= empty * 4 + Duration::from_millis(20),

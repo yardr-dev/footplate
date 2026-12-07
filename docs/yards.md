@@ -65,7 +65,7 @@ never otherwise: the microphone is open only while a session stands.
 | `Mail` | Enter or the Send button, in a conversation with a crew member or a user of this yard, your own too; and the mails to the yardmaster that the Line window, the context drawer's Served-by picker and Build file their changes by. Each carries `on`, the line of what the window showed as it was written (below), except a spoken request |
 | `PutBlob` for each file, then `Mail` with their hashes and names; for a file over 384 KiB, `PutBlobPart` in place of its `PutBlob` | Enter or the Send button, when files are attached to the draft. A file over 384 KiB goes in parts of 384 KiB, in order, so that each call fits the 1 MiB a call through the edge is bounded to (a file is a third larger in base64). Each part names the file by the SHA-256 of the whole of it and says where it starts, and each starts where the last answer said the yard holds the file to; the last answer carries the file as `PutBlob` answers it. A part the yard refuses for starting past what it holds is sent again once, from where it says it holds the file to. A yard from before the call refuses the first part as `no such method PutBlobPart`, in those words and no others, and is sent the file whole as before, which the edge may refuse for its size (see the marked reasons below) |
 | `MailPeer` | Enter or the Send button, in a conversation with one of a linked yard, or in a user's row when a name trusted as them wrote last; after `PutBlob` for each file, with their hashes and names |
-| `React` | a tap on one of the bar of reactions floating over the hovered mail: the emoji, or nothing on the user's own current one, which takes it away |
+| `React` | a tap on the thumb up or down in the row under another's hovered mail: 👍 or 👎, or nothing on the user's own current one, which takes it away |
 | `AnswerAsk` | Enter, or the Answer button, on a card: the option chosen — the recommendation until another is picked — with the line's words in the one answer; an ask with no options is answered with words. A mapping pick sends `weighed` after the weighty gate |
 | `AddNote` | Enter, with words and no option chosen and none recommended: a plain note, the ask stays open |
 | `PutBlob` for each file, then `AddNote` with their hashes and names; `PutBlobPart` for each part of a file over 384 KiB in place of its `PutBlob` | Enter, on a card whose note has files attached; a large file goes as for a mail |
@@ -968,9 +968,10 @@ rm -rf "$scratch"
 Under the yard's line in the head, one status row (on macOS, in the band
 at the window's top, beside the traffic lights): a coloured dot, the
 yard's state, read from `yardr status --json`, and Start or Stop at its
-right end, which run `yardr up` and `yardr down`. The yard answers:
-Running. Nothing runs: Stopped. Between them, Starting while it is
-started, Stopping while it is stopped. Where a start could not start
+right end, which run `yardr up` and `yardr down`. Each state names the
+yard, so that the row is not read as a crew member's. The yard answers:
+Yard running. Nothing runs: Yard stopped. Between them, Yard starting
+while it is started, Yard stopping while it is stopped. Where a start could not start
 something, the head says that in yardr's words, with Start to try again.
 Start and Stop are safe to repeat, as `up` and `down` are. Where the home
 holds no yard, the head says No yard, and the first screen offers setting

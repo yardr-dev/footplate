@@ -408,13 +408,46 @@ pub struct Entry {
     /// The parties' emoji on the mail, by who put them, as the yard
     /// answered them: shown under its text.
     pub reactions: Vec<Reaction>,
-    /// The seq of the mail it answers, 0 when it answers none: its head
-    /// says `re <seq>`.
+    /// The seq of the mail it answers, 0 when it answers none or answers
+    /// the mail just above it.
     pub answered: u64,
+    /// The first words of the mail it answers, where `answered` is not 0
+    /// and the window holds that mail.
+    pub answered_quote: Option<String>,
+    /// Whether it begins a turn: its sender is not the mail's before, or a
+    /// day begins with it.
+    pub turn: bool,
+    /// A mail of the person's own that is on its way to the yard: shown at
+    /// once, faint, until the yard's own mail takes its place. It has no
+    /// seq of the yard's, so nothing is asked of the yard about it.
+    pub pending: bool,
+    /// The yard's mail that has just taken a pending mail's place: drawn
+    /// settling from faint to solid, once.
+    pub settled: bool,
 }
 
-/// The reactions a tap puts: the yard's fixed set, in its order.
-pub const REACTIONS: [&str; 6] = ["👍", "👎", "❤️", "🎉", "👀", "✅"];
+/// How long a mail that took a pending mail's place counts as just settled,
+/// in milliseconds: room for the frame that draws it to start its fade.
+pub const SETTLE_MS: u64 = 600;
+
+/// The seq a pending mail ([`Entry::pending`]) stands under: past any seq a
+/// yard gives, so that it stands last in its conversation, and never one a
+/// call names.
+pub const PENDING_SEQ: u64 = 1 << 62;
+
+/// Whether `seq` is a pending mail's, the window's own and not the yard's.
+pub fn is_pending(seq: u64) -> bool {
+    seq >= PENDING_SEQ
+}
+
+/// A mail of the person's on its way ([`Model::pending_mail`]).
+#[derive(Debug, Clone, PartialEq, Default)]
+struct Pending {
+    /// The row it was written in, and the conversation it stands in.
+    row: String,
+    /// Whether the yard took it: the next read of the conversation has it.
+    taken: bool,
+}
 
 /// An open ask a mail names, as the preview under it shows it: the
 /// question's first line, who asked and how long it waits. The card
@@ -463,6 +496,11 @@ impl MailKey {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MailPart {
     Day,
+    /// The room a turn stands apart by, where neither a day's separator nor
+    /// a head stands over it: a row of its own, so that a mail that comes to
+    /// join the turn above it loses the row, as it loses a head, and no body
+    /// changes its height under the list's measure.
+    Gap,
     Head,
     Body,
 }
@@ -475,10 +513,16 @@ struct MailAt {
     source: usize,
     index: usize,
     seq: u64,
-    /// Whether the name and the time stand above it: the first of its
-    /// sender's mails within five minutes that answer the same mail does,
-    /// and the rest read under it.
+    /// Whether its sender's name stands above it: the first of a turn's,
+    /// in a conversation where more than one other writes, and of no mail
+    /// of the person's own.
     head: bool,
+    /// Whether it begins a turn: its sender is not the mail's before, or a
+    /// day begins with it. A turn stands apart from the one before it.
+    turn: bool,
+    /// Whether a gap's row stands above it: it begins a turn with neither
+    /// a day's separator nor a head over it, and is not the first mail.
+    gap: bool,
     /// The day it begins, where a separator stands above it.
     day: Option<NaiveDate>,
 }
@@ -495,6 +539,9 @@ pub struct MailRows {
     /// How many rows stand before each mail's, and in the end how many
     /// there are.
     starts: Vec<usize>,
+    /// The last mail of the person's own, under which where it stands is
+    /// said: what became of the ones before it the answers under them say.
+    last_mine: Option<usize>,
 }
 
 impl MailRows {
@@ -527,6 +574,12 @@ impl MailRows {
             }
             part -= 1;
         }
+        if m.gap {
+            if part == 0 {
+                return Some((k, MailPart::Gap));
+            }
+            part -= 1;
+        }
         if m.head {
             if part == 0 {
                 return Some((k, MailPart::Head));
@@ -544,10 +597,12 @@ impl MailRows {
         let m = self.mails.get(k)?;
         let start = self.starts[k];
         let day = usize::from(m.day.is_some());
+        let gap = usize::from(m.gap);
         match part {
             MailPart::Day => m.day.map(|_| start),
-            MailPart::Head => m.head.then_some(start + day),
-            MailPart::Body => Some(start + day + usize::from(m.head)),
+            MailPart::Gap => m.gap.then_some(start + day),
+            MailPart::Head => m.head.then_some(start + day + gap),
+            MailPart::Body => Some(start + day + gap + usize::from(m.head)),
         }
     }
 
@@ -567,7 +622,7 @@ impl MailRows {
         if self.mails.get(k)?.seq != seq {
             return None;
         }
-        [MailPart::Day, MailPart::Head, MailPart::Body]
+        [MailPart::Day, MailPart::Gap, MailPart::Head, MailPart::Body]
             .into_iter()
             .skip_while(|candidate| *candidate != part)
             .find_map(|candidate| self.row_of(k, candidate))
@@ -767,14 +822,6 @@ pub enum CardKind {
 }
 
 impl CardKind {
-    /// The kinds in the order the head's pills stand.
-    pub const ALL: [CardKind; 4] = [
-        CardKind::Triage,
-        CardKind::Question,
-        CardKind::Run,
-        CardKind::Move,
-    ];
-
     /// The kind in an open band's head line.
     pub fn word(self) -> &'static str {
         match self {
@@ -782,17 +829,6 @@ impl CardKind {
             CardKind::Question => "question",
             CardKind::Run => "run",
             CardKind::Move => "to move",
-        }
-    }
-
-    /// The head's pill for `n` cards of the kind.
-    pub fn pill(self, n: usize) -> String {
-        match (self, n) {
-            (CardKind::Triage, n) => format!("{n} to triage"),
-            (CardKind::Question, 1) => "1 question".to_string(),
-            (CardKind::Question, n) => format!("{n} questions"),
-            (CardKind::Run, n) => format!("{n} to run"),
-            (CardKind::Move, n) => format!("{n} to move"),
         }
     }
 }
@@ -823,47 +859,33 @@ impl DecideCard {
     }
 }
 
-/// The head's pills for `cards`: each kind with its count, a kind with none
-/// left out, so that they add up to the cards shown.
-pub fn decide_kinds(cards: &[DecideCard]) -> Vec<(CardKind, usize)> {
-    CardKind::ALL
-        .into_iter()
-        .map(|kind| (kind, cards.iter().filter(|c| c.kind == kind).count()))
-        .filter(|(_, n)| *n > 0)
-        .collect()
+/// How many of `cards` are asks: they stand first, the parked beads after.
+pub fn decide_asks(cards: &[DecideCard]) -> usize {
+    cards.iter().take_while(|card| card.ask.is_some()).count()
 }
 
-/// The column's line under "Waiting for you": how many cards and what they
-/// are (`36 cards · all issues to triage`, `36 cards · 3 asks, 33 issues`).
-pub fn decide_line(cards: &[DecideCard]) -> String {
-    let asks = cards.iter().filter(|c| c.ask.is_some()).count();
+/// The count line under the column's "Waiting for you": the asks that need
+/// an answer, and how many of them are `new` where any are (`3 to answer`,
+/// `3 to answer, 1 new`), or `none`.
+pub fn decide_line(cards: &[DecideCard], new: usize) -> String {
+    match (decide_asks(cards), new) {
+        (0, _) => "none".to_string(),
+        (n, 0) => format!("{n} to answer"),
+        (n, new) => format!("{n} to answer, {new} new"),
+    }
+}
+
+/// The count line under the column's "Parked beads": how many wait at
+/// triage and how many at another stage (`33 to triage`, `8 to move`,
+/// `30 to triage, 3 to move`), or `none`.
+pub fn decide_parked_line(cards: &[DecideCard]) -> String {
     let triage = cards.iter().filter(|c| c.kind == CardKind::Triage).count();
     let moves = cards.iter().filter(|c| c.kind == CardKind::Move).count();
-    let count = match cards.len() {
-        0 => return "none".to_string(),
-        1 => "1 card".to_string(),
-        n => format!("{n} cards"),
-    };
-    let parts: Vec<(usize, &str, &str, &str)> = [
-        (asks, "ask", "asks", "all asks"),
-        (triage, "issue", "issues", "all issues to triage"),
-        (moves, "bead to move", "beads to move", "all beads to move"),
-    ]
-    .into_iter()
-    .filter(|(n, ..)| *n > 0)
-    .collect();
-    match parts.as_slice() {
-        [(_, _, _, all)] => format!("{count} · {all}"),
-        parts => {
-            let words: Vec<String> = parts
-                .iter()
-                .map(|(n, one, many, _)| match n {
-                    1 => format!("1 {one}"),
-                    n => format!("{n} {many}"),
-                })
-                .collect();
-            format!("{count} · {}", words.join(", "))
-        }
+    match (triage, moves) {
+        (0, 0) => "none".to_string(),
+        (t, 0) => format!("{t} to triage"),
+        (0, m) => format!("{m} to move"),
+        (t, m) => format!("{t} to triage, {m} to move"),
     }
 }
 
@@ -2250,6 +2272,17 @@ pub struct Model {
     /// conversation out as rows ([`MailKey`]) depends on the mails and on
     /// that alone.
     mail_gen: u64,
+    /// The person's mails on their way: each pending mail's seq, with the
+    /// row it was written in and whether the yard took it. It stands in that
+    /// conversation as a mail until the yard's mail takes its place, or the
+    /// yard refused it.
+    pending: HashMap<u64, Pending>,
+    /// The next pending mail's seq.
+    next_pending: u64,
+    /// The mails of the person's own that took a pending mail's place, by
+    /// seq, with when: drawn settling from faint to solid for a moment
+    /// ([`Entry::settled`]), and never again.
+    settled: HashMap<u64, std::time::Instant>,
     loaded: HashSet<String>,
     /// The conversations of which the yard has older mail than the window
     /// was given, and those an older page of which is asked for and not
@@ -2291,9 +2324,11 @@ pub struct Model {
     /// of its more row adds one. Closing or opening "Decided" and choosing
     /// another chip or filter start at the first page again.
     decided_more: usize,
-    /// The depot Decide's pane stands filtered to, by the column's depot
-    /// row: `None` shows every waiting card. Kept for the run of the window.
-    decide_depot: Option<String>,
+    /// Where Decide's open card stood among the cards when last seen there:
+    /// whether it was an ask, and its place in its group. An answer takes
+    /// the card from the queue, and the next one opened is the one that
+    /// stands in that place now.
+    decide_place: Option<(bool, usize)>,
     /// The history's chip: `None` shows every outcome.
     decided_chip: Option<Outcome>,
     /// The history's filter, as typed: matches question, asker and outcome.
@@ -2687,10 +2722,8 @@ impl Model {
         if m.bead_from.is_none() {
             m.bead_from = self.bead_from.clone();
         }
-        // A folded Waiting stays folded: a yard found again must not spring
-        // open the list the person tidied. Nor must the stage groups of a
-        // flow's list they folded.
-        m.decide_depot = self.decide_depot.clone();
+        // The stage groups of a flow's list the person folded stay folded: a
+        // yard found again must not spring open the list they tidied.
         m.folded_stages = self.folded_stages.clone();
         // A read made before the state was read again is older than it.
         m.reads = self.reads.clone();
@@ -2978,7 +3011,10 @@ impl Model {
                     .map(Party::address)
                     .filter(|a| self.folded(a).is_none()),
             )
-            .chain(self.people().cloned())
+            .chain(self.people().filter(|u| **u != self.me).cloned())
+            // The window's own, the notes to self, last: it stands at the
+            // column's foot with the yard's log, which follows it.
+            .chain(self.people().filter(|u| **u == self.me).cloned())
             .collect()
     }
 
@@ -3116,9 +3152,9 @@ impl Model {
                 out.push(Selected::Yard);
             }
             Mode::Decisions => {
-                // The waiting cards in the order Decide's pane stands them,
-                // oldest first, within the depot it is filtered to: a bead
-                // with several asks is one row, where its oldest stands.
+                // The waiting cards in the order Decide's column stands
+                // them: a bead with several asks is one row, where its
+                // first stands.
                 for card in self.decide_cards() {
                     let row = card.selected();
                     if !out.contains(&row) {
@@ -3254,6 +3290,7 @@ impl Model {
         let mut rows = self.crew_rows();
         rows.extend(self.linked_rows());
         rows.extend(self.people_rows());
+        rows.extend(self.notes_row());
         rows
     }
 
@@ -3287,18 +3324,20 @@ impl Model {
     }
 
     /// This yard's users who are no crew member, for the sidebar's third
-    /// group.
+    /// group: the window's own is not among them ([`Model::notes_row`]).
     pub fn people_rows(&self) -> Vec<Row> {
         self.people()
-            .map(|u| {
-                let line = if *u == self.me {
-                    "you, notes to self"
-                } else {
-                    "person"
-                };
-                self.conversation_row(u.clone(), line.to_string(), None)
-            })
+            .filter(|u| **u != self.me)
+            .map(|u| self.conversation_row(u.clone(), "person".to_string(), None))
             .collect()
+    }
+
+    /// The window's own row, the notes to self, where it has one: it stands
+    /// at the column's foot, apart from the people the person talks to.
+    pub fn notes_row(&self) -> Option<Row> {
+        self.people()
+            .find(|u| **u == self.me)
+            .map(|u| self.conversation_row(u.clone(), "notes to self".to_string(), None))
     }
 
     /// One conversation's row: its unread mail, whether it is open, and
@@ -3677,7 +3716,9 @@ impl Model {
     /// and an open bead detail re-reads its bead so its stage updates; the
     /// stream's `advanced` event reads the board and the flows.
     pub fn moved(&mut self, bead: &str) -> Vec<Effect> {
-        let before: Vec<String> = self.parked().map(|row| row.bead.clone()).collect();
+        // In the order Decide stands them, newest first.
+        let mut before: Vec<String> = self.parked().map(|row| row.bead.clone()).collect();
+        before.reverse();
         let parked_at = before.iter().position(|b| b == bead);
         let had_bead_moves = self.bead_moves.as_ref().is_some_and(|(b, _)| b == bead);
         if parked_at.is_none() && !had_bead_moves {
@@ -3716,12 +3757,26 @@ impl Model {
         effects
     }
 
-    /// Every card that waits on the person: each open ask first, oldest
-    /// first, then each bead parked for the person's move, oldest first,
-    /// so that no question stands behind the parked beads. A card's depot is the
+    /// Every card that waits on the person: each open ask first, the beads
+    /// newest first and each bead's asks in the order they were asked, then
+    /// each bead parked for the person's move, newest first, so that no
+    /// question stands behind the parked beads. A card's depot is the
     /// parked bead's own, or an ask's bead's by its id.
-    pub fn decide_all(&self) -> Vec<DecideCard> {
-        let asks = self.open.iter().map(|ask| DecideCard {
+    pub fn decide_cards(&self) -> Vec<DecideCard> {
+        // The beads by their newest ask, newest first; a bead's own asks
+        // oldest first, in the order they were asked, as its card reads
+        // them, so that the bead opens on its top card.
+        let mut beads: Vec<&str> = Vec::new();
+        for ask in self.open.iter().rev() {
+            if !beads.contains(&ask.bead.as_str()) {
+                beads.push(&ask.bead);
+            }
+        }
+        let open: Vec<&OpenAsk> = beads
+            .iter()
+            .flat_map(|bead| self.open.iter().filter(move |ask| ask.bead == *bead))
+            .collect();
+        let asks = open.into_iter().map(|ask| DecideCard {
             bead: ask.bead.clone(),
             ask: Some(ask.ask),
             kind: match ask.run {
@@ -3749,56 +3804,11 @@ impl Model {
             },
             since: row.since.clone(),
         });
-        // The yard serves each queue oldest first, and each keeps that order.
+        // The yard serves each queue oldest first; each stands newest first,
+        // so that what came in last is at the top of its group.
+        let mut parked: Vec<DecideCard> = parked.collect();
+        parked.reverse();
         asks.chain(parked).collect()
-    }
-
-    /// The cards Decide's pane shows: every waiting card, or the depot's
-    /// alone where its row filters the pane.
-    pub fn decide_cards(&self) -> Vec<DecideCard> {
-        let mut cards = self.decide_all();
-        if let Some(depot) = &self.decide_depot {
-            cards.retain(|card| &card.depot == depot);
-        }
-        cards
-    }
-
-    /// The column's depot rows: each depot a waiting card is of, with how
-    /// many, the most first, then by name.
-    pub fn decide_depots(&self) -> Vec<(String, usize)> {
-        let mut depots: Vec<(String, usize)> = Vec::new();
-        for card in self.decide_all() {
-            match depots.iter_mut().find(|(depot, _)| depot == &card.depot) {
-                Some((_, n)) => *n += 1,
-                None => depots.push((card.depot, 1)),
-            }
-        }
-        depots.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        depots
-    }
-
-    /// The depot the pane stands filtered to, if any.
-    pub fn decide_depot(&self) -> Option<&str> {
-        self.decide_depot.as_deref()
-    }
-
-    /// Filters the pane to `depot`, or shows every card for `None`; a
-    /// press on the filtering row again shows every card. The open card
-    /// goes where the filter leaves it out: the first card the pane shows
-    /// opens in its place.
-    pub fn set_decide_depot(&mut self, depot: Option<String>) -> Vec<Effect> {
-        self.decide_depot = match depot {
-            Some(depot) if self.decide_depot.as_ref() == Some(&depot) => None,
-            other => other,
-        };
-        let cards = self.decide_cards();
-        if self.open_card(&cards).is_some() {
-            return Vec::new();
-        }
-        match cards.first() {
-            Some(card) => self.open_decide_card(card),
-            None => Vec::new(),
-        }
     }
 
     /// Where the open card stands among `cards`: the open bead's current
@@ -7187,7 +7197,7 @@ impl Model {
     pub fn yard_row(&self) -> Row {
         Row {
             name: YARD.to_string(),
-            line: "notifications".to_string(),
+            line: "what happened in the yard".to_string(),
             unread: self.yard_unread(),
             selected: self.selected.as_ref() == Some(&Selected::Yard),
             dot: None,
@@ -8019,6 +8029,16 @@ impl Model {
             }
         }
         at.sort_by_key(|(seq, _, _)| *seq);
+        // A sender's name heads a turn only where more than one other
+        // writes in the conversation: with one, the conversation's own head
+        // names them.
+        let others: HashSet<&str> = at
+            .iter()
+            .map(|(_, source, index)| self.convo[&names[*source]][*index].from.as_str())
+            .filter(|from| !self.own(from, sel))
+            .collect();
+        let several = others.len() > 1;
+        let mut last_mine = None;
         let zone = chrono::Local;
         let mut mails: Vec<MailAt> = Vec::with_capacity(at.len());
         let mut starts: Vec<usize> = Vec::with_capacity(at.len() + 1);
@@ -8027,27 +8047,29 @@ impl Model {
         for (seq, source, index) in at {
             let l = &self.convo[&names[source]][index];
             let on = day_of(&l.at, &zone);
-            // A mail reads under the sender's name and time above it while
-            // it comes within five minutes on the same day and answers the
-            // same mail; every other one heads its own group, and a new day
-            // breaks above it.
-            let head = match before {
-                None => true,
-                Some((b, _)) => !grouped(b, l, &zone),
-            };
             let day = match (on, before) {
                 (Some(day), None) => Some(day),
                 (Some(day), Some((_, was))) if was != Some(day) => Some(day),
                 _ => None,
             };
+            // A turn begins where the sender changes, or a day does.
+            let turn = day.is_some() || before.is_none_or(|(b, _)| b.from != l.from);
+            let mine = self.own(&l.from, sel);
+            if mine {
+                last_mine = Some(mails.len());
+            }
+            let head = turn && several && !mine;
+            let gap = turn && day.is_none() && !head && before.is_some();
             before = Some((l, on));
             starts.push(rows);
-            rows += usize::from(day.is_some()) + usize::from(head) + 1;
+            rows += usize::from(day.is_some()) + usize::from(gap) + usize::from(head) + 1;
             mails.push(MailAt {
                 source,
                 index,
                 seq,
                 head,
+                turn,
+                gap,
                 day,
             });
         }
@@ -8057,6 +8079,7 @@ impl Model {
             names,
             mails,
             starts,
+            last_mine,
         }
     }
 
@@ -8079,17 +8102,18 @@ impl Model {
         let sel = &rows.sel;
         let l = rows.letter(self, k);
         let mine = self.own(&l.from, sel);
-        // The line of where a mail stands is under the last of those that
-        // stand alike.
-        let standing = mine
-            .then(|| self.standing(l))
-            .filter(|now| match rows.mails.get(k + 1) {
-                Some(_) => {
-                    let next = rows.letter(self, k + 1);
-                    !(self.own(&next.from, sel) && self.standing(next) == *now)
-                }
-                None => true,
-            });
+        // Where a mail stands is said under the person's last alone: the
+        // answers under the ones before say what became of them.
+        let standing = (mine && rows.last_mine == Some(k)).then(|| self.standing(l));
+        // What a reply answers is said only where it is not the mail just
+        // above it, and then in that mail's first words.
+        let answered = match k.checked_sub(1).map(|j| rows.letter(self, j).seq) {
+            Some(above) if above == l.answered => 0,
+            _ => l.answered,
+        };
+        let answered_quote = (answered != 0)
+            .then(|| self.quote_of(&rows.names, answered))
+            .flatten();
         let text = plain(&l.text);
         // A correction's label says its word: its text is what follows
         // it, and the references stand in that.
@@ -8112,8 +8136,53 @@ impl Model {
             refs,
             asks,
             reactions: l.reactions.clone(),
-            answered: l.answered,
+            answered,
+            answered_quote,
+            turn: m.turn,
+            pending: is_pending(l.seq),
+            settled: self
+                .settled
+                .get(&l.seq)
+                .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(SETTLE_MS)),
         }
+    }
+
+    /// The first words of the mail `seq` among the conversations `names`,
+    /// as a reply's head quotes it: its first line, cut at 48 characters.
+    fn quote_of(&self, names: &[String], seq: u64) -> Option<String> {
+        let l = names
+            .iter()
+            .filter_map(|name| self.convo.get(name))
+            .flat_map(|c| c.iter())
+            .find(|l| l.seq == seq)?;
+        let first = plain(&l.text)
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let cut: String = first.chars().take(48).collect();
+        Some(match cut.len() < first.len() {
+            true => format!("{}…", cut.trim_end()),
+            false => cut,
+        })
+    }
+
+    /// Who the person waits on in the open conversation: the crew member it
+    /// is with, while their session works and the last mail in it is the
+    /// person's own, read and not answered yet. Their session may work on
+    /// something else: the window says it works, not that it answers.
+    pub fn working_on_reply(&self) -> Option<String> {
+        let Some(Selected::Conversation(name)) = self.thread() else {
+            return None;
+        };
+        let member = self.member(&name)?;
+        if state_of(member) != "working" {
+            return None;
+        }
+        let sel = Selected::Conversation(name.clone());
+        let last = self.letters(&sel).into_iter().max_by_key(|l| l.seq)?;
+        (self.own(&last.from, &sel) && last.read && !is_pending(last.seq)).then_some(name)
     }
 
     /// The hash of every image shown, each once: the open conversation's
@@ -8169,6 +8238,9 @@ impl Model {
     /// and for one of a linked yard its delivery, since that yard does not
     /// say what was read.
     fn standing(&self, l: &Letter) -> String {
+        if is_pending(l.seq) {
+            return "sending…".to_string();
+        }
         if let Some((_, peer)) = l.to.split_once('@') {
             return match l.delivery.as_str() {
                 "queued" => format!("queued for {peer}: the daemon delivers it"),
@@ -8344,6 +8416,7 @@ impl Model {
     /// the one a travelling bead opened next comes back to.
     fn opened(&mut self) {
         self.see();
+        self.note_decide_place();
         // A sign-in code is held for the row that shows it alone.
         self.codes_held();
         if let Some(Selected::Conversation(sel)) = &self.selected {
@@ -9312,9 +9385,105 @@ impl Model {
                 }
             }
             Err(i) => {
+                let theirs = !is_pending(l.seq) && l.from == self.me;
+                let text = l.text.trim().to_string();
+                let seq = l.seq;
                 c.insert(i, l);
                 self.mail_gen = next_mail_gen();
+                // The person's own mail, come from the yard: the pending mail
+                // of the same words in that conversation is it, and it settles
+                // in its place.
+                if theirs && self.settle_pending(name, |held| held.text.trim() == text) {
+                    self.settled.insert(seq, std::time::Instant::now());
+                }
             }
+        }
+    }
+
+    /// Puts a mail of the person's, on its way to the yard, at the end of
+    /// the conversation of `row`, written to `to`, and answers its seq: it
+    /// shows at once, faint, until the yard's own mail takes its place
+    /// ([`Model::pending_taken`], [`Model::pending_refused`]).
+    pub fn pending_mail(&mut self, row: &str, to: &str, text: &str) -> u64 {
+        self.next_pending += 1;
+        let seq = PENDING_SEQ + self.next_pending;
+        let letter = Letter {
+            seq,
+            at: chrono::Utc::now().to_rfc3339(),
+            from: self.me.clone(),
+            to: to.to_string(),
+            text: text.to_string(),
+            read: true,
+            ..Letter::default()
+        };
+        self.pending.insert(
+            seq,
+            Pending {
+                row: row.to_string(),
+                taken: false,
+            },
+        );
+        self.convo.entry(row.to_string()).or_default().push(letter);
+        self.mail_gen = next_mail_gen();
+        seq
+    }
+
+    /// The yard took the pending mail `seq`: the conversation is read
+    /// again, and that read, or the stream's mail before it, puts the
+    /// yard's mail in its place.
+    pub fn pending_taken(&mut self, seq: u64) -> Vec<Effect> {
+        let Some(pending) = self.pending.get_mut(&seq) else {
+            return Vec::new();
+        };
+        pending.taken = true;
+        let row = pending.row.clone();
+        self.sent(&row)
+    }
+
+    /// The yard refused the pending mail `seq`, or did not answer: it goes
+    /// from the conversation (its words go back to the line, by the window).
+    pub fn pending_refused(&mut self, seq: u64) {
+        if let Some(pending) = self.pending.remove(&seq) {
+            self.drop_pending(&pending.row, seq);
+        }
+    }
+
+    /// Takes the first pending mail of a conversation `name` stands in for
+    /// that `matches` from the conversation: the yard's mail is its place.
+    fn settle_pending(&mut self, name: &str, matches: impl Fn(&Letter) -> bool) -> bool {
+        let rows: Vec<(u64, String)> = self
+            .pending
+            .iter()
+            .filter(|(_, p)| {
+                self.sources(&Selected::Conversation(p.row.clone()))
+                    .iter()
+                    .any(|n| n == name)
+            })
+            .map(|(seq, p)| (*seq, p.row.clone()))
+            .collect();
+        let mut found: Option<(u64, String)> = None;
+        for (seq, row) in rows {
+            let held = self
+                .convo
+                .get(&row)
+                .and_then(|c| c.iter().find(|l| l.seq == seq));
+            if held.is_some_and(&matches) && found.as_ref().is_none_or(|(at, _)| seq < *at) {
+                found = Some((seq, row));
+            }
+        }
+        let Some((seq, row)) = found else {
+            return false;
+        };
+        self.pending.remove(&seq);
+        self.drop_pending(&row, seq);
+        true
+    }
+
+    /// Takes the pending mail `seq` out of the conversation of `row`.
+    fn drop_pending(&mut self, row: &str, seq: u64) {
+        if let Some(c) = self.convo.get_mut(row) {
+            c.retain(|l| l.seq != seq);
+            self.mail_gen = next_mail_gen();
         }
     }
 
@@ -9323,6 +9492,25 @@ impl Model {
         self.loaded.insert(name.to_string());
         for l in letters {
             self.add(name, l, true);
+        }
+        // A pending mail the yard took that this read did not match (its
+        // words came back otherwise: a long text in numbered parts) is in
+        // the read all the same, under the yard's words.
+        let taken: Vec<u64> = self
+            .pending
+            .iter()
+            .filter(|(_, p)| p.taken)
+            .filter(|(_, p)| {
+                self.sources(&Selected::Conversation(p.row.clone()))
+                    .iter()
+                    .any(|n| n == name)
+            })
+            .map(|(seq, _)| *seq)
+            .collect();
+        for seq in taken {
+            if let Some(pending) = self.pending.remove(&seq) {
+                self.drop_pending(&pending.row, seq);
+            }
         }
         self.see();
         let mut effects = self.ack();
@@ -10322,6 +10510,9 @@ impl Model {
                 && matches!(s, Selected::Bead(_) | Selected::LineWindow(_)))
                 || self.stands(self.mode, &order, s)
         }) {
+            // Asks before it may have come or gone: its place is where it
+            // stands now.
+            self.note_decide_place();
             return Vec::new();
         }
         self.selected = match self.mode {
@@ -10339,12 +10530,48 @@ impl Model {
                 {
                     Some(Selected::Decision(bead.clone()))
                 }
+                Some(Selected::Waiting(_) | Selected::Decision(_)) => {
+                    self.decide_next().or_else(|| self.row_in(self.mode, None))
+                }
                 _ => self.row_in(self.mode, None),
             },
             Mode::Timetable => self.row_in(self.mode, None),
         };
         self.opened();
         self.open()
+    }
+
+    /// Keeps where Decide's open card stands among the cards, while it is
+    /// one of them.
+    fn note_decide_place(&mut self) {
+        let cards = self.decide_cards();
+        let Some(at) = self.open_card(&cards) else {
+            return;
+        };
+        let asks = decide_asks(&cards);
+        self.decide_place = Some(match at < asks {
+            true => (true, at),
+            false => (false, at - asks),
+        });
+    }
+
+    /// The card opened in place of a Decide card that went, answered or
+    /// moved on: the one that stands in its place in its group now, which
+    /// is the next one, or with none left after it, the first card, so that
+    /// the asks are seen to the end before the parked beads.
+    fn decide_next(&self) -> Option<Selected> {
+        let (ask, at) = self.decide_place?;
+        let cards = self.decide_cards();
+        let asks = decide_asks(&cards);
+        let (from, to) = match ask {
+            true => (0, asks),
+            false => (asks, cards.len()),
+        };
+        let card = match from + at < to {
+            true => &cards[from + at],
+            false => cards.first()?,
+        };
+        Some(card.selected())
     }
 }
 
@@ -10645,27 +10872,6 @@ where
         Ok(t) => t.with_timezone(zone).format("%H:%M").to_string(),
         Err(_) => String::new(),
     }
-}
-
-/// Whether the mail `after` reads under `before`'s name and time: from the
-/// same sender, within five minutes of it, on the same day in the zone of
-/// the person reading, and answering the same mail, or both none. The head
-/// says which mail a reply answers, so every mail under it answers that
-/// one. A time that cannot be read stands on its own.
-fn grouped<Tz: TimeZone>(before: &Letter, after: &Letter, zone: &Tz) -> bool {
-    if before.from != after.from || before.answered != after.answered {
-        return false;
-    }
-    let (Ok(first), Ok(next)) = (
-        DateTime::parse_from_rfc3339(&before.at),
-        DateTime::parse_from_rfc3339(&after.at),
-    ) else {
-        return false;
-    };
-    if (next.timestamp() - first.timestamp()).abs() > 5 * 60 {
-        return false;
-    }
-    first.with_timezone(zone).date_naive() == next.with_timezone(zone).date_naive()
 }
 
 /// What the mail says under its `correction` label, where it amends what
@@ -15513,10 +15719,13 @@ mod tests {
         let names: Vec<&str> = linked.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, ["clerk@north", "mckean@north"]);
         assert!(linked.iter().all(|r| r.dot.is_none()));
-        let people = m.people_rows();
-        let names: Vec<&str> = people.iter().map(|r| r.name.as_str()).collect();
-        assert_eq!(names, ["jo"]);
-        assert!(people.iter().all(|r| r.dot.is_none()));
+        // The window's own is no one of the people: it is the notes to
+        // self, a row of its own.
+        assert!(m.people_rows().is_empty());
+        let notes = m.notes_row().unwrap();
+        assert_eq!(notes.name, "jo");
+        assert_eq!(notes.line, "notes to self");
+        assert!(notes.dot.is_none());
         assert!(m.yard_row().dot.is_none());
     }
 
@@ -15749,7 +15958,7 @@ mod tests {
         assert_eq!(
             standing,
             [
-                Some("read".to_string()),
+                None,
                 Some("yardmaster is not logged in and cannot read mail: the yard leads its login, and waits for the operator at its asks (yardr asks)".to_string())
             ]
         );
@@ -16508,8 +16717,13 @@ mod tests {
         ));
         let seqs: Vec<u64> = m.entries().iter().map(|e| e.seq).collect();
         assert_eq!(seqs, [12, 21, 22]);
+        // 21 holds what it answers; it answers the mail just above it, so
+        // its entry says nothing of it.
+        let sel = Selected::Conversation("yardmaster".into());
+        let held = m.letters(&sel).into_iter().find(|l| l.seq == 21).unwrap();
+        assert_eq!(held.answered, 12);
         let answered: Vec<u64> = m.entries().iter().map(|e| e.answered).collect();
-        assert_eq!(answered, [0, 12, 0]);
+        assert_eq!(answered, [0, 0, 0]);
     }
 
     /// The mails `seqs` of `from` to jo, oldest first.
@@ -16947,8 +17161,13 @@ mod tests {
             "",
             json!({"reader": "yardmaster", "through": 12}),
         ));
+        // 12 is read; where the person's mails stand is said under their
+        // last alone.
+        let sel = Selected::Conversation("yardmaster".into());
+        let held = m.letters(&sel).into_iter().find(|l| l.seq == 12).unwrap();
+        assert!(held.read);
         let entries = m.entries();
-        assert_eq!(entries[0].standing.as_deref(), Some("read"));
+        assert_eq!(entries[0].standing, None);
         assert_eq!(entries[1].standing, None);
         assert_eq!(
             entries[2].standing.as_deref(),
@@ -16976,7 +17195,7 @@ mod tests {
     }
 
     #[test]
-    fn mails_of_one_sender_within_five_minutes_share_one_name_and_time() {
+    fn a_conversation_stands_in_turns_and_names_a_sender_where_several_write() {
         let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
         m.conversation(
             "yardmaster",
@@ -16990,12 +17209,16 @@ mod tests {
             ],
         );
         let entries = m.entries();
-        let heads: Vec<bool> = entries.iter().map(|e| e.head).collect();
-        // The second mail joins the first's group where the two fall on
-        // the same day here; past midnight between them it heads its own.
+        // One other writes here: the conversation's head names them, and
+        // no mail has a head of its own.
+        assert!(entries.iter().all(|e| !e.head));
+        // A turn begins where the sender changes or a day does: the second
+        // mail joins the first's turn where the two fall on the same day
+        // here; past midnight between them it begins its own.
         let zone = chrono::Local;
         let same = day_of("2026-10-08T12:00:00Z", &zone) == day_of("2026-10-08T12:03:00Z", &zone);
-        assert_eq!(heads, [true, !same, true, true, true, true]);
+        let turns: Vec<bool> = entries.iter().map(|e| e.turn).collect();
+        assert_eq!(turns, [true, !same, false, true, true, false]);
         // A new day breaks above the mail, and the first mail breaks too;
         // a mail with no time stands under nothing.
         let today = chrono::Local::now().date_naive();
@@ -17009,6 +17232,20 @@ mod tests {
         assert_eq!(entries[3].day, None);
         assert_eq!(entries[4].day, Some(words("2026-10-10T12:00:00Z")));
         assert_eq!(entries[5].day, None);
+        // Where several others write, each turn of theirs is headed by the
+        // sender's name, and the person's own never is.
+        let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
+        m.conversation(
+            "yardmaster",
+            vec![
+                letter(12, "yardmaster", "jo", "one"),
+                letter(13, "yardmaster", "jo", "two"),
+                letter(14, "assembly", "jo", "three"),
+                letter(15, "jo", "yardmaster", "four"),
+            ],
+        );
+        let heads: Vec<bool> = m.entries().iter().map(|e| e.head).collect();
+        assert_eq!(heads, [true, false, true, false]);
     }
 
     #[test]
@@ -17050,23 +17287,24 @@ mod tests {
             let (k, part) = rows.at(row).unwrap();
             assert_eq!(rows.row_of(k, part), Some(row));
         }
-        // Above 14 stand two mails, their heads and the earlier day's
-        // break (the first row of 14 is its own day's break); above 13 one
-        // mail, its head and its break; above the oldest mail nothing
-        // stands.
-        assert_eq!(rows.row_of(2, MailPart::Day), Some(5));
-        assert_eq!(rows.row_of(1, MailPart::Head), Some(3));
+        // Above 14 stand two mails and the earlier day's break (the first
+        // row of 14 is its own day's break); above 13 one mail and its
+        // break; above the oldest mail nothing stands. One other writes, so
+        // no mail has a head.
+        assert_eq!(rows.row_of(2, MailPart::Day), Some(3));
+        assert_eq!(rows.row_of(1, MailPart::Body), Some(2));
         assert_eq!(rows.row_of(0, MailPart::Day), Some(0));
         // A mail has no part it does not have, and a part that is gone is
         // answered by the next one of the mail.
         assert_eq!(rows.row_of(1, MailPart::Day), None);
+        assert_eq!(rows.row_of(1, MailPart::Head), None);
         assert_eq!(
             rows.row_of_key((13, MailPart::Day)),
-            rows.row_of(1, MailPart::Head)
+            rows.row_of(1, MailPart::Body)
         );
         assert_eq!(rows.row_of_key((15, MailPart::Body)), None);
-        // Where the oldest mail joins the group of one that comes above
-        // it, the head and the break it had move up with that one's.
+        // Where the oldest mail joins the turn of one that comes above it,
+        // the break it had moves up with that one's.
         let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
         m.conversation(
             "yardmaster",
@@ -17078,12 +17316,9 @@ mod tests {
         let zone = chrono::Local;
         let same = day_of("2026-10-08T12:00:00Z", &zone) == day_of("2026-10-08T12:03:00Z", &zone);
         let rows = m.mail_rows().unwrap();
-        assert_eq!(rows.rows(), if same { 4 } else { 6 });
-        assert_eq!(
-            rows.row_of(1, MailPart::Body),
-            Some(3 + usize::from(!same) * 2)
-        );
-        assert_eq!(rows.row_of(1, MailPart::Head).is_some(), !same);
+        assert_eq!(rows.rows(), if same { 3 } else { 4 });
+        assert_eq!(rows.row_of(1, MailPart::Body), Some(2 + usize::from(!same)));
+        assert_eq!(rows.row_of(1, MailPart::Day).is_some(), !same);
     }
 
     #[test]
@@ -17141,60 +17376,6 @@ mod tests {
         // The row open is part of it.
         m.select(Selected::Yard);
         assert_eq!(m.mail_key(), None);
-    }
-
-    #[test]
-    fn a_mail_joins_the_sender_s_group_within_five_minutes_on_the_day_answering_the_same_mail() {
-        let zone = chrono::FixedOffset::east_opt(2 * 3600).unwrap();
-        let mail = |from: &str, at: &str| letter_at(1, from, "jo", at, "x");
-        // Five minutes on the day, under the name above.
-        assert!(grouped(
-            &mail("ym", "2026-10-08T12:00:00Z"),
-            &mail("ym", "2026-10-08T12:05:00Z"),
-            &zone
-        ));
-        // A second past five minutes, another sender, or another day: its
-        // own head. Three minutes over midnight are another day here.
-        for (before, after) in [
-            ("2026-10-08T12:00:00Z", "2026-10-08T12:05:01Z"),
-            ("2026-10-08T21:59:00Z", "2026-10-08T22:02:00Z"),
-        ] {
-            assert!(
-                !grouped(&mail("ym", before), &mail("ym", after), &zone),
-                "{before} {after}"
-            );
-        }
-        assert!(!grouped(
-            &mail("ym", "2026-10-08T12:00:00Z"),
-            &mail("jo", "2026-10-08T12:01:00Z"),
-            &zone
-        ));
-        // A time that cannot be read stands on its own, either side.
-        assert!(!grouped(
-            &mail("ym", "2026-10-08T12:00:00Z"),
-            &mail("ym", "soon"),
-            &zone
-        ));
-        assert!(!grouped(
-            &mail("ym", ""),
-            &mail("ym", "2026-10-08T12:00:00Z"),
-            &zone
-        ));
-        // The head says which mail a reply answers, so a mail reads under
-        // it only while it answers the same one, or both answer none: any
-        // other number, or one beside none, heads a group of its own.
-        let reply = |answered: u64, at: &str| Letter {
-            answered,
-            ..mail("ym", at)
-        };
-        let (first, next) = ("2026-10-08T12:00:00Z", "2026-10-08T12:01:00Z");
-        assert!(grouped(&reply(12, first), &reply(12, next), &zone));
-        for (before, after) in [(0, 12), (12, 0), (12, 13)] {
-            assert!(
-                !grouped(&reply(before, first), &reply(after, next), &zone),
-                "{before} {after}"
-            );
-        }
     }
 
     #[test]
@@ -19818,7 +19999,7 @@ mod tests {
         assert_eq!((rows[4].line.as_str(), rows[4].unread), ("person", 1));
         assert_eq!(
             (rows[5].line.as_str(), rows[5].unread),
-            ("you, notes to self", 1)
+            ("notes to self", 1)
         );
 
         // Another user is read and written to as a crew member is.
@@ -19870,6 +20051,73 @@ mod tests {
                 "jo"
             ]
         );
+    }
+
+    /// A mail the person sends shows at once, pending, last in its
+    /// conversation and saying it is on its way; the yard's own mail of the
+    /// same words takes its place, the stream's or a read's. One the yard
+    /// refused goes; one the yard took whose words came back otherwise
+    /// goes with the read that follows.
+    #[test]
+    fn a_sent_mail_stands_pending_until_the_yard_s_own_takes_its_place() {
+        let (mut m, _) = Model::new(yard(&[]), Mode::Chat, None);
+        m.select(Selected::Conversation("yardmaster".into()));
+        let _ = m.conversation("yardmaster", vec![letter(5, "yardmaster", "jo", "Ready.")]);
+        let pending = m.pending_mail("yardmaster", "yardmaster", "Land it.");
+        assert!(is_pending(pending));
+        let texts = |m: &Model| -> Vec<(String, bool)> {
+            let rows = m.mail_rows().unwrap();
+            let ctx = m.entry_context();
+            (0..rows.mails.len())
+                .map(|k| {
+                    let e = m.entry(&rows, k, &ctx);
+                    (e.text, e.pending)
+                })
+                .collect()
+        };
+        assert_eq!(
+            texts(&m),
+            [
+                ("Ready.".to_string(), false),
+                ("Land it.".to_string(), true)
+            ]
+        );
+        let rows = m.mail_rows().unwrap();
+        let last = m.entry(&rows, 1, &m.entry_context());
+        assert_eq!(last.standing.as_deref(), Some("sending…"));
+        // The stream tells of the yard's mail: it takes the pending's place.
+        let effects = m.pending_taken(pending);
+        assert!(!effects.is_empty());
+        let _ = m.conversation(
+            "yardmaster",
+            vec![letter(6, "jo", "yardmaster", "Land it.")],
+        );
+        assert_eq!(
+            texts(&m),
+            [
+                ("Ready.".to_string(), false),
+                ("Land it.".to_string(), false)
+            ]
+        );
+        // The yard's mail that took its place has just settled; the mail
+        // that was there has not.
+        let rows = m.mail_rows().unwrap();
+        let ctx = m.entry_context();
+        assert!(m.entry(&rows, 1, &ctx).settled);
+        assert!(!m.entry(&rows, 0, &ctx).settled);
+        // A refusal takes it away.
+        let refused = m.pending_mail("yardmaster", "yardmaster", "Hold it.");
+        m.pending_refused(refused);
+        assert_eq!(texts(&m).len(), 2);
+        // Taken, and come back in other words (a long text in parts): the
+        // read after it settles it all the same.
+        let long = m.pending_mail("yardmaster", "yardmaster", "A long one.");
+        let _ = m.pending_taken(long);
+        let _ = m.conversation(
+            "yardmaster",
+            vec![letter(7, "jo", "yardmaster", "(1/2) A long")],
+        );
+        assert!(texts(&m).iter().all(|(_, pending)| !pending));
     }
 
     #[test]
@@ -20710,12 +20958,11 @@ mod tests {
     }
 
     /// Decide's pane stands every open ask first, oldest first, then every
-    /// parked bead, oldest first, each with its kind and depot; the column counts
-    /// them by depot, the head's pills by kind add up to what is shown, a
-    /// depot's row filters the pane (and a press on it again shows all),
-    /// and the arrows step the open card through them, stopping at the ends.
+    /// parked bead, oldest first, each with its kind and depot; the column's
+    /// head counts the asks, and the arrows step the open card through
+    /// them, stopping at the ends.
     #[test]
-    fn decide_stands_the_asks_then_the_parked_beads_oldest_first_by_depot_and_kind() {
+    fn decide_stands_the_asks_then_the_parked_beads_newest_first_by_depot_and_kind() {
         let mut state = yard(&[]);
         let mut triage = parked("signalbox-cw5t", "Wish: rings", "2026-11-19T09:00:00Z");
         triage.stage = "triage".into();
@@ -20757,88 +21004,92 @@ mod tests {
         assert_eq!(
             ids,
             [
-                "yd-p1js",
                 "yardr-qbhp",
-                "footplate-s5b9",
+                "yd-p1js",
+                "yardr-26fw",
                 "signalbox-cw5t",
-                "yardr-26fw"
+                "footplate-s5b9"
             ]
         );
         let kinds: Vec<_> = cards.iter().map(|c| c.kind).collect();
         assert_eq!(
             kinds,
             [
-                CardKind::Question,
                 CardKind::Run,
+                CardKind::Question,
+                CardKind::Move,
                 CardKind::Triage,
-                CardKind::Triage,
-                CardKind::Move
+                CardKind::Triage
             ]
         );
-        assert_eq!(cards[0].depot, "the yard");
-        assert_eq!(cards[1].depot, "yardr");
+        let depots: Vec<_> = cards.iter().map(|c| c.depot.as_str()).collect();
         assert_eq!(
-            decide_kinds(&cards),
-            [
-                (CardKind::Triage, 2),
-                (CardKind::Question, 1),
-                (CardKind::Run, 1),
-                (CardKind::Move, 1)
-            ]
+            depots,
+            ["yardr", "the yard", "yardr", "signalbox", "footplate"]
         );
-        let pills: usize = decide_kinds(&cards).iter().map(|(_, n)| n).sum();
-        assert_eq!(pills, cards.len());
-        assert_eq!(
-            decide_line(&cards),
-            "5 cards · 2 asks, 2 issues, 1 bead to move"
-        );
-        assert_eq!(CardKind::Question.pill(2), "2 questions");
-        assert_eq!(CardKind::Triage.pill(19), "19 to triage");
-        assert_eq!(
-            m.decide_depots(),
-            [
-                ("yardr".to_string(), 2),
-                ("footplate".to_string(), 1),
-                ("signalbox".to_string(), 1),
-                ("the yard".to_string(), 1)
-            ]
-        );
-        // The rows of the list follow the cards: the first ask opens.
-        assert_eq!(m.current_ask(), Some(("yd-p1js".into(), 31590)));
+        assert_eq!(decide_asks(&cards), 2);
+        assert_eq!(decide_line(&cards, 0), "2 to answer");
+        assert_eq!(decide_line(&cards, 1), "2 to answer, 1 new");
+        assert_eq!(decide_line(&cards[2..], 0), "none");
+        assert_eq!(decide_parked_line(&cards), "2 to triage, 1 to move");
+        assert_eq!(decide_parked_line(&cards[3..]), "2 to triage");
+        assert_eq!(decide_parked_line(&cards[2..3]), "1 to move");
+        assert_eq!(decide_parked_line(&cards[..2]), "none");
+        // The rows of the list follow the cards: the newest ask opens.
+        assert_eq!(m.current_ask(), Some(("yardr-qbhp".into(), 31081)));
 
         // The arrows step the open card and stop at the ends.
         let _ = m.step_card(1);
-        assert_eq!(m.current_ask(), Some(("yardr-qbhp".into(), 31081)));
+        assert_eq!(m.current_ask(), Some(("yd-p1js".into(), 31590)));
         let _ = m.step_card(1);
-        assert_eq!(
-            m.selected(),
-            Some(&Selected::Waiting("footplate-s5b9".into()))
-        );
+        assert_eq!(m.selected(), Some(&Selected::Waiting("yardr-26fw".into())));
         let _ = m.step_card(-5);
         assert_eq!(m.open_card(&m.decide_cards()), Some(0));
         let _ = m.step_card(9);
         assert_eq!(m.open_card(&m.decide_cards()), Some(4));
-
-        // A depot's row filters the pane; the open card goes where the
-        // filter leaves it out, and the row pressed again shows all.
-        let _ = m.set_decide_depot(Some("yardr".into()));
-        let ids: Vec<_> = m.decide_cards().into_iter().map(|c| c.bead).collect();
-        assert_eq!(ids, ["yardr-qbhp", "yardr-26fw"]);
-        assert_eq!(m.selected(), Some(&Selected::Waiting("yardr-26fw".into())));
-        let _ = m.set_decide_depot(Some("footplate".into()));
-        assert_eq!(
-            m.selected(),
-            Some(&Selected::Waiting("footplate-s5b9".into()))
-        );
-        let _ = m.set_decide_depot(Some("footplate".into()));
-        assert_eq!(m.decide_depot(), None);
-        assert_eq!(m.decide_cards().len(), 5);
 
         // A bead's depot by its id.
         assert_eq!(bead_depot("yardr-qbhp"), "yardr");
         assert_eq!(bead_depot("yd-p1js"), "the yard");
         assert_eq!(bead_depot("yardr-design-585f"), "yardr-design");
         assert_eq!(bead_depot("north-a1@north"), "north");
+    }
+
+    /// An answer takes its card away, and the card that stood after it in
+    /// its group opens in its place; with none after it, the first card, so
+    /// the asks are seen to the end before the parked beads.
+    #[test]
+    fn decide_opens_the_next_card_of_the_group_after_an_answer() {
+        let mut state = yard(&[]);
+        state.parked = vec![
+            parked("yardr-26fw", "Keep what was asked", "2026-12-01T09:00:00Z"),
+            parked("yardr-27fw", "Keep it too", "2026-12-02T09:00:00Z"),
+        ];
+        let ask = |bead: &str, seq: u64, at: &str| {
+            open_ask(bead, "Work", "", seq, "Go on?", "yardmaster", at)
+        };
+        let a = ask("yardr-a1", 1, "2026-11-01T09:00:00Z");
+        let b = ask("yardr-b2", 2, "2026-11-02T09:00:00Z");
+        let c = ask("yardr-c3", 3, "2026-11-03T09:00:00Z");
+        state.asks.open = vec![a.clone(), b.clone(), c.clone()];
+        let (mut m, _) = Model::new(state, Mode::Decisions, None);
+        // The newest stands first: c, b, a. The second answered: a opens.
+        assert_eq!(m.current_ask(), Some(("yardr-c3".into(), 3)));
+        let _ = m.step_card(1);
+        assert_eq!(m.current_ask(), Some(("yardr-b2".into(), 2)));
+        let _ = m.open_asks(vec![a.clone(), c.clone()]);
+        assert_eq!(m.current_ask(), Some(("yardr-a1".into(), 1)));
+        // The last ask answered with another before it: the first ask.
+        let _ = m.open_asks(vec![c.clone()]);
+        assert_eq!(m.current_ask(), Some(("yardr-c3".into(), 3)));
+        // The last ask of all answered: the first parked bead, the newest.
+        let _ = m.open_asks(Vec::new());
+        assert_eq!(m.selected(), Some(&Selected::Waiting("yardr-27fw".into())));
+        // An ask that comes in before the open card keeps it open.
+        let _ = m.step_card(1);
+        assert_eq!(m.selected(), Some(&Selected::Waiting("yardr-26fw".into())));
+        let _ = m.open_asks(vec![b.clone()]);
+        assert_eq!(m.selected(), Some(&Selected::Waiting("yardr-26fw".into())));
     }
 
     /// An ask stands before every parked bead however new it is, and
@@ -20863,7 +21114,7 @@ mod tests {
         )];
         let (m, _) = Model::new(state, Mode::Decisions, None);
         let ids: Vec<_> = m.decide_cards().into_iter().map(|c| c.bead).collect();
-        assert_eq!(ids, ["yd-p1js", "signalbox-cw5t", "yardr-26fw"]);
+        assert_eq!(ids, ["yd-p1js", "yardr-26fw", "signalbox-cw5t"]);
         assert_eq!(m.current_ask(), Some(("yd-p1js".into(), 31590)));
         assert_eq!(m.open_card(&m.decide_cards()), Some(0));
     }
@@ -20995,11 +21246,11 @@ mod tests {
             heads,
             [
                 "Which first?",
-                "Release the autumn timetable",
-                "Take the new fares live"
+                "Take the new fares live",
+                "Release the autumn timetable"
             ]
         );
-        // The oldest first, the dealt with last when it stands open.
+        // The newest first, the dealt with last when it stands open.
         assert_eq!(m.selected(), Some(&Selected::Decision("yd-ask".into())));
         m.toggle_decided();
         let walk = |m: &mut Model| {
@@ -21013,8 +21264,8 @@ mod tests {
         assert_eq!(
             walk(&mut m),
             [
-                Selected::Waiting("yd-old".into()),
                 Selected::Waiting("yd-new".into()),
+                Selected::Waiting("yd-old".into()),
                 Selected::Decided("yd-done".into(), 7),
                 Selected::Decision("yd-ask".into()),
             ]
@@ -21033,9 +21284,9 @@ mod tests {
         m.waiting(queue());
         assert_eq!(m.selected(), Some(&Selected::Waiting("yd-new".into())));
         // A queue that parks the open bead no more takes the card to the
-        // first that waits.
+        // one that stood after it.
         m.waiting(queue()[..1].to_vec());
-        assert_eq!(m.selected(), Some(&Selected::Decision("yd-ask".into())));
+        assert_eq!(m.selected(), Some(&Selected::Waiting("yd-old".into())));
         m.waiting(queue());
         // Opening a row reads the bead whole, once.
         assert_eq!(
@@ -21326,17 +21577,17 @@ mod tests {
             parked("yd-c", "C", "2026-11-03T09:00:00Z"),
         ];
         let (mut m, _) = Model::new(state, Mode::Decisions, None);
-        // With no ask the first parked bead is what opens.
-        assert_eq!(m.selected(), Some(&Selected::Waiting("yd-a".into())));
+        // With no ask the newest parked bead is what opens.
+        assert_eq!(m.selected(), Some(&Selected::Waiting("yd-c".into())));
         m.select(Selected::Waiting("yd-b".into()));
         m.choose_move("yd-b", 1);
         let effects = m.moved("yd-b");
         assert_eq!(rows(&m), ["yd-a", "yd-c"]);
         assert_eq!(m.parked_count(), 2);
-        assert_eq!(m.selected(), Some(&Selected::Waiting("yd-c".into())));
+        assert_eq!(m.selected(), Some(&Selected::Waiting("yd-a".into())));
         assert!(effects.contains(&Effect::Waiting));
         assert!(effects.contains(&Effect::Bead {
-            bead: "yd-c".into()
+            bead: "yd-a".into()
         }));
         // Its pick went with it: the bead, back in the queue, is unpicked.
         m.waiting(vec![
@@ -21444,11 +21695,11 @@ mod tests {
         );
         assert_eq!(m.selected(), Some(&Selected::Waiting("yd-b".into())));
         m.moved("yd-b");
-        assert_eq!(m.selected(), Some(&Selected::Waiting("yd-c".into())));
-        m.moved("yd-c");
         assert_eq!(m.selected(), Some(&Selected::Waiting("yd-a".into())));
-        // The last of them moved: no row is left to open, folded or not.
         m.moved("yd-a");
+        assert_eq!(m.selected(), Some(&Selected::Waiting("yd-c".into())));
+        // The last of them moved: no row is left to open, folded or not.
+        m.moved("yd-c");
         assert_eq!(m.selected(), None);
     }
 
@@ -21714,7 +21965,7 @@ mod tests {
         ];
         let (mut m, _) = Model::new(state, Mode::Timetable, None);
         assert_eq!(m.parked_count(), 1);
-        assert_eq!(m.decide_all().len(), 3);
+        assert_eq!(m.decide_cards().len(), 3);
 
         // Already parked: opening its detail does not ask `BeadMoves`.
         let effects = m.select(Selected::Bead("yd-parked".into()));
@@ -21736,7 +21987,7 @@ mod tests {
         assert!(m.has_moves("yd-triage"));
         assert!(!m.is_parked("yd-triage"));
         assert_eq!(m.parked_count(), 1);
-        assert_eq!(m.decide_all().len(), 3);
+        assert_eq!(m.decide_cards().len(), 3);
         let detail = m.waiting_detail("yd-triage", &now).unwrap();
         assert_eq!(detail.moves.len(), 2);
         assert_eq!(detail.moves[0].label, "accepted: move to backlog");
@@ -27978,7 +28229,7 @@ mod tests {
         let mut state = yard(&[]);
         state.asks.open = evening();
         let (m, _) = Model::new(state, Mode::Decisions, None);
-        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-n8ta".into())));
+        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-7h11".into())));
 
         let (m, _) = Model::new(yard(&[]), Mode::Chat, None);
         assert_eq!(m.selected_conversation(), Some("yardmaster"));
@@ -28065,7 +28316,8 @@ mod tests {
         ];
         let (m, _) = Model::new(state, Mode::Chat, None);
         assert_eq!(m.decisions_count(), 1);
-        // Each ask is a card of its own in Decide's pane, oldest first.
+        // Each ask is a card of its own in Decide's pane, in the order the
+        // bead's asks were asked.
         let cards: Vec<(Option<u64>, String)> = m
             .decide_cards()
             .into_iter()
@@ -28847,6 +29099,8 @@ mod tests {
         let mut state = yard(&[]);
         state.asks.open = evening();
         let (mut m, _) = Model::new(state, Mode::Decisions, None);
+        // The oldest bead open, as the person opened it.
+        m.select(Selected::Decision("yardr-n8ta".into()));
         let beads = |effects: Vec<Effect>| {
             effects
                 .into_iter()
@@ -29608,10 +29862,11 @@ mod tests {
         let state = |operator: &str| {
             let mut state = yard(&[]);
             state.operator = operator.into();
+            // Decide stands the newest first: yd-hi 7, yd-hi 8, yd-two 9.
             state.asks.open = vec![
-                code_card("yd-hi", 7),
-                plain("yd-hi", 8),
                 code_card("yd-two", 9),
+                plain("yd-hi", 8),
+                code_card("yd-hi", 7),
             ];
             state
         };
@@ -30455,8 +30710,8 @@ mod tests {
             open,
             decided: vec![],
         });
-        // The first row from the top, the next decision.
-        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-3msx".into())));
+        // None stands after it: the first row from the top.
+        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-7h11".into())));
         // All answered: decisions has no row to fall back to. It stays in
         // this mode instead of opening a chat conversation beside the
         // decisions list.
@@ -30527,7 +30782,7 @@ mod tests {
         m.select(Selected::Decision("yardr-n8ta".into()));
         // By click, then by key to the next: neither is a conversation.
         m.select(Selected::Decision("yardr-9f2c".into()));
-        m.step_in(Mode::Decisions, -1);
+        m.step_in(Mode::Decisions, 1);
         assert_eq!(m.selected(), Some(&Selected::Decision("yardr-3msx".into())));
         m.picked("yardr-3msx", 4, 1, "");
         assert_eq!(m.selected_conversation(), Some("yardmaster"));
@@ -30560,7 +30815,8 @@ mod tests {
         assert_eq!(m.selected(), Some(&Selected::Decision("yardr-n8ta".into())));
         m.picked("yardr-n8ta", 4, 1, "");
         assert_eq!(m.mode, Mode::Decisions);
-        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-9f2c".into())));
+        // The oldest answered, none stands after it: the newest opens.
+        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-7h11".into())));
     }
 
     #[test]
@@ -30569,9 +30825,9 @@ mod tests {
         let mut state = yard(&[]);
         state.asks.open = evening();
         let (mut m, _) = Model::new(state, Mode::Decisions, None);
-        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-n8ta".into())));
-        m.picked("yardr-n8ta", 3, 1, "");
-        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-3msx".into())));
+        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-7h11".into())));
+        m.picked("yardr-7h11", 6, 1, "");
+        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-9f2c".into())));
 
         // A conversation remembered by an earlier mode is gone, but it
         // does not pull the decisions pane out of its own list.
@@ -30582,7 +30838,7 @@ mod tests {
         );
         assert_eq!(m.linked(&[]), []);
         m.picked("yardr-n8ta", 3, 1, "");
-        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-3msx".into())));
+        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-7h11".into())));
     }
 
     #[test]
@@ -30598,6 +30854,7 @@ mod tests {
         assert_eq!(m.selected(), Some(&Selected::Decision("yardr-3msx".into())));
         m.picked("yardr-3msx", 4, 1, "");
         assert_eq!(m.mode, Mode::Decisions);
+        // The ask after it, older, opens in its place.
         assert_eq!(m.selected(), Some(&Selected::Decision("yardr-n8ta".into())));
     }
 
@@ -30902,8 +31159,8 @@ mod tests {
         );
         assert_eq!(rows[0].outcome, "approved");
         assert_eq!(rows[0].detail, "yardmaster · 10:00");
-        // The open bead is gone: the next decision is open.
-        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-3msx".into())));
+        // The open card, the newest, stays open.
+        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-7h11".into())));
 
         // A later pick on it from Decided replaces the earlier one.
         m.toggle_decided();
@@ -32233,11 +32490,11 @@ mod tests {
         state.asks.open = evening();
         let (mut m, effects) = Model::new(state, Mode::Decisions, None);
         let at = hold_clock(&mut m);
-        // The oldest decision opens, and its bead is read.
+        // The newest decision opens, and its bead is read.
         assert_eq!(
             effects,
             [Effect::Bead {
-                bead: "yardr-n8ta".into()
+                bead: "yardr-7h11".into()
             }]
         );
         m.bead_loaded(links_bead());
@@ -32305,26 +32562,26 @@ mod tests {
     #[test]
     fn mail_and_notices_arriving_never_move_the_open_card() {
         let mut m = evening_with_links();
-        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-n8ta".into())));
+        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-7h11".into())));
         m.event(&mail_to_jo(21, "assembly"));
-        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-n8ta".into())));
+        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-7h11".into())));
         m.event(&event(
             22,
             "created",
             "yard",
             json!({"notified": {"jo": "all"}}),
         ));
-        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-n8ta".into())));
+        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-7h11".into())));
         m.notifications(vec![notification(10, "yd-shed", "yd-shed created", false)]);
-        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-n8ta".into())));
+        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-7h11".into())));
         // The queue leaving its bead does: the next row opens.
         let mut open = evening();
-        open.remove(0);
+        open.pop();
         m.asks(Asks {
             open,
             decided: vec![],
         });
-        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-3msx".into())));
+        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-9f2c".into())));
     }
 
     fn mail_news(from: &str, text: &str, target: Selected, open: bool) -> News {
@@ -32434,9 +32691,11 @@ mod tests {
         let mut open = evening();
         let new = open.pop().unwrap();
         state.asks.open = open.clone();
-        // The window opens on the first bead's card.
+        // The window opens on the newest bead's card; the person opens
+        // the oldest.
         let (mut m, _) = Model::new(state, Mode::Decisions, None);
-        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-n8ta".into())));
+        assert_eq!(m.selected(), Some(&Selected::Decision("yardr-9f2c".into())));
+        m.select(Selected::Decision("yardr-n8ta".into()));
         assert_eq!(m.take_news(), []);
         // The queue read again as it was: nothing new.
         m.asks(Asks {

@@ -49,9 +49,8 @@ pub(crate) fn list_cap(window: Pixels, rem: f32) -> f32 {
 /// The Agents view's list column in pixels at the usual text size: the
 /// design's (yardr-design-8c80, direction 2) 220, which holds its three
 /// entries and the stages under Routing and leaves the pane the room its
-/// bands' one line wants. Decide's column has it too, as its held frame
-/// draws it, for the room its long cards and key hint bar want; every other
-/// list is [`LIST`]. Capped as the list is ([`list_cap`]).
+/// bands' one line wants; every other list, Decide's too, is [`LIST`].
+/// Capped as the list is ([`list_cap`]).
 pub(crate) const AGENTS_LIST: f32 = 220.;
 
 /// The reading pane's width after the list takes its capped width.
@@ -657,6 +656,10 @@ pub(crate) const MAIL_NEAR_TOP: usize = 12;
 /// under the sender's name. In rems because the clock in it is: a
 /// gutter in pixels cut the time at the larger text sizes.
 pub(crate) const LETTER_GUTTER: f32 = 3.5;
+
+/// The row of a letter's actions under it, in pixels: its room kept whether
+/// it shows or not, so that nothing moves as the pointer comes and goes.
+pub(crate) const LETTER_ACTIONS: f32 = 26.;
 
 /// A thread picture's frame, in pixels: the board's 156 by 96, with the
 /// control's radius and the strong border, the image scaled inside it.

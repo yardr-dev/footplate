@@ -32,7 +32,7 @@ use crate::api::{self, Address, Asks, Client, OpenQueue, Reach};
 use crate::draft;
 use crate::fetch::Seen;
 use crate::model::{
-    self, Effect, FlowView, Kind, MailPart, MailRows, Mode, Model, News, Read, Route, Row,
+    self, Dot, Effect, FlowView, Kind, MailPart, MailRows, Mode, Model, News, Read, Route, Row,
     Selected, Target, Top, Width,
 };
 use crate::notify::{self, Permission};
@@ -53,7 +53,8 @@ use super::firstrun::{Ended, FirstRun};
 use super::keys::{KeysView, SECONDARY, keys_for};
 use super::metrics::{
     BUILD_COLUMN, DRAWER_WIDTH, HEAD_INSET, LIST, MAIL_NEAR_TOP, RAIL, RAIL_LABEL, RAIL_TILE,
-    VOICE_LABEL, build_column_fits, build_pane, grown, list_cap, pane_width,
+    ROW_LAMP, ROW_LAMP_GAP, VOICE_LABEL, build_column_fits, build_pane, grown, list_cap,
+    pane_width,
 };
 use super::rail::{PROBE_AGAIN, Picture, Probe, Unsent, ViewUp, reaches, run_address_of};
 #[cfg(debug_assertions)]
@@ -111,6 +112,9 @@ pub(crate) fn row_shell(id: String, chosen: bool, palette: Palette) -> Stateful<
         .id(SharedString::from(id.clone()))
         .debug_selector(move || id.clone())
         .mx_1()
+        // A gap above and below, so that a chosen row's fill and a hovered
+        // row's edge stand apart from the rows beside them.
+        .my_0p5()
         .px_2()
         .py_1p5()
         .rounded_md()
@@ -149,6 +153,13 @@ fn mail_splice(old: &MailRows, new: &MailRows) -> (Range<usize>, usize) {
         now - front - back,
     )
 }
+
+/// The yard row's name in the list: what the yard did, one entry an event,
+/// and the mail of anyone with no row of their own.
+pub(crate) const YARD_LOG: &str = "Yard log";
+
+/// The window's own row's name in the list: mail to oneself.
+pub(crate) const YOUR_NOTES: &str = "Your notes";
 
 impl Footplate {
     /// As [`Footplate::opened`], with each yard's stream watched as
@@ -498,12 +509,11 @@ impl Footplate {
         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("column-top") {
             this.react_hover = Some((15, super::state::Piece::Head));
         }
-        // The reactions-zoom shot poses it on one emoji of that bar, so
-        // the emoji draws larger in its square.
+        // The reactions-zoom shot poses it on that letter's body, so its row
+        // of actions shows, the thumbs in it.
         #[cfg(debug_assertions)]
         if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("reactions-zoom") {
-            this.react_hover = Some((15, super::state::Piece::Bar));
-            this.emoji_hover = Some((15, "❤️".to_string()));
+            this.react_hover = Some((15, super::state::Piece::Body));
         }
         this
     }
@@ -961,7 +971,6 @@ impl Footplate {
         // context drawer shuts with it: its stage is a stage of the
         // yard that is left.
         self.react_hover = None;
-        self.emoji_hover = None;
         self.drawer = None;
         self.context = None;
         // The Line window's open chips are the left yard's: the next yard's
@@ -2162,7 +2171,6 @@ impl Footplate {
             // and the bar would be over that letter when the row is open
             // again. Its emoji's mark goes with it, for the same reason.
             self.react_hover = None;
-            self.emoji_hover = None;
             match &after_sel {
                 Some(Selected::Decision(_))
                 | Some(Selected::Decided(_, _))
@@ -2479,8 +2487,6 @@ impl Footplate {
             self.mail.scroll_by(px(0.) - off);
         }
         self.come_back(window);
-        self.react_place
-            .set(self.react_row_place(window.rem_size()));
         // A resize keeps a conversation that stood at its newest there:
         // the view is counted from the top, so a smaller one ends above
         // it. One scrolled up is not moved. A jump the layout has not
@@ -2554,35 +2560,6 @@ impl Footplate {
                 offset_in_item: px(0.),
             });
         }
-    }
-
-    /// Where the row stands that draws the bar of reactions of the mail the
-    /// pointer is on: its head, or its body where it has none. Asked of the
-    /// list before the frame draws the rows, which it cannot be then.
-    fn react_row_place(&self, rem: Pixels) -> Option<(usize, gpui::Bounds<Pixels>, Pixels)> {
-        let (seq, _) = self.react_hover?;
-        let (item, headed) = {
-            let seen = self.mail_seen.borrow();
-            let rows = &seen.as_ref()?.rows;
-            match rows
-                .row_of_key((seq, MailPart::Head))
-                .filter(|row| rows.key(*row) == Some((seq, MailPart::Head)))
-            {
-                Some(row) => (ROWS_BEFORE_MAIL + row, true),
-                None => (
-                    ROWS_BEFORE_MAIL + rows.row_of_key((seq, MailPart::Body))?,
-                    false,
-                ),
-            }
-        };
-        let mut row = self.mail.bounds_for_item(item)?;
-        // A head stands under a margin that is part of its item: the bar
-        // is raised from the head itself (`reading_row`: half a rem).
-        if headed {
-            row.origin.y += rem * 0.5;
-            row.size.height -= rem * 0.5;
-        }
-        Some((item, row, self.mail.viewport_bounds().top()))
     }
 
     /// Where the open yard stands, on `row`: what is kept of it when
@@ -4860,7 +4837,6 @@ impl Footplate {
         // stands in place of the reading pane it stands beside. The
         // context drawer shuts with it, here and in the model.
         self.react_hover = None;
-        self.emoji_hover = None;
         self.drawer = None;
         self.shut_context(cx);
         // A card under a sheet is not in view, and neither is its field:
@@ -5481,7 +5457,6 @@ impl Footplate {
                         // leaves one is told of no leave. The mark goes
                         // with it, as with the settings, and its emoji's.
                         this.react_hover = None;
-                        this.emoji_hover = None;
                         this.switch_question = Some(down);
                     }
                     Ok(down) => {
@@ -7704,7 +7679,7 @@ impl Footplate {
     }
 
     /// The left column at `list` pixels wide at the usual text size, which
-    /// is [`LIST`] for every view but the Agents view's and Decide's. The list is that
+    /// is [`LIST`] for every view but the Agents view's. The list is that
     /// wide, capped so the pane beside it keeps its 290 at the usual size
     /// (grown with the text as the list is): at the usual 960 the cap is 606
     /// and the list stands at its full 352; at the floor it narrows to 270 to
@@ -7885,16 +7860,57 @@ impl Footplate {
                 if rows.is_empty() {
                     continue;
                 }
-                body = body.child(group_head(title));
+                // A press on the head folds the group to it, and opens it
+                // again; folded, the open row still stands under it.
+                let folded = self.groups_folded.contains(title);
+                body = body.child(
+                    group_head(title, Some(rows.len()), Some(!folded), palette)
+                        .id(SharedString::from(format!("group fold {title}")))
+                        .debug_selector(move || format!("group fold {title}"))
+                        .cursor_pointer()
+                        .hover(|style| style.text_color(palette.text))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.groups_folded.remove(title) {
+                                this.groups_folded.insert(title);
+                            }
+                            cx.notify();
+                        })),
+                );
                 for row in rows {
+                    if folded && !row.selected {
+                        continue;
+                    }
                     let sel = Selected::Conversation(row.name.clone());
                     body = body.child(self.row(row, sel, palette, cx));
                 }
             }
         }
-        body = body.child(group_head("Yard"));
+        // The person's own notes and the yard's log at the column's foot,
+        // outside the list's scroll, on the side ground under a hairline
+        // across the column: neither is a conversation with someone else,
+        // and they stay in view however long the list. They are last in the
+        // list's order, so that the list opens on the first conversation.
         let yard = model.yard_row();
-        body = body.child(self.row(yard, Selected::Yard, palette, cx));
+        let notes = model.notes_row().map(|row| {
+            let sel = Selected::Conversation(row.name.clone());
+            self.row(row, sel, palette, cx)
+        });
+        let foot = div()
+            .debug_selector(|| "yard log foot".to_string())
+            .flex_none()
+            .border_t_1()
+            .border_color(palette.line)
+            .bg(palette.side)
+            .py_1()
+            .children(notes)
+            .child(self.row(yard, Selected::Yard, palette, cx));
+        let body = div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(body)
+            .child(foot);
         self.column(body, palette, top, window, cx)
     }
 
@@ -7985,8 +8001,8 @@ impl Footplate {
     }
 
     /// One conversation's row, or the yard's: the name with its state
-    /// as a dot beside it where it has one, the words under it, the
-    /// unread at the right. A linked name's peer suffix stands in its
+    /// as a lamp before it where it has one (every row keeps the lamp's
+    /// room), the words under it, the unread at the right. A linked name's peer suffix stands in its
     /// own colour, past a name that still ends in an ellipsis before it.
     /// The yard's notices are FYI, not waiting, so their count is a grey
     /// badge; every other count is quiet words, never a numeral badge.
@@ -8011,20 +8027,38 @@ impl Footplate {
         // A linked name's peer suffix, past the name: `@airy` in its own
         // colour, always shown whole, while the name ends in an ellipsis
         // before it.
+        let mine = !is_yard && self.model.as_ref().is_some_and(|m| m.me() == name);
         let (who, peer) = match name.split_once('@') {
+            _ if is_yard => (YARD_LOG.to_string(), None),
+            _ if mine => (YOUR_NOTES.to_string(), None),
             Some((who, peer)) => (who.to_string(), Some(format!("@{peer}"))),
             None => (name.clone(), None),
         };
+        // The lamp: a crew member's state, filled where its session runs
+        // and a hollow ring where none does, in the room every row keeps
+        // for one, so that all the names stand in one line.
         let dot = row.dot.map(|state| {
-            div()
+            let dot = div()
                 .debug_selector(|| format!("row dot {}", name))
-                .size(px(8.))
+                .size(px(ROW_LAMP))
                 .rounded_full()
-                .flex_none()
-                .bg(crew_dot(state, palette))
+                .flex_none();
+            match state {
+                Dot::Stopped => dot.border_1().border_color(crew_dot(state, palette)),
+                _ => dot.bg(crew_dot(state, palette)),
+            }
         });
+        let lamp = div()
+            .flex_none()
+            .w(px(ROW_LAMP + ROW_LAMP_GAP))
+            .h(rems(TYPE_LABEL * 1.5))
+            .flex()
+            .items_center()
+            .children(dot);
         row_shell(id, row.selected, palette)
+            .items_start()
             .on_click(cx.listener(move |this, _, window, cx| this.select(sel.clone(), window, cx)))
+            .child(lamp)
             .child(
                 div()
                     .flex()
@@ -8037,10 +8071,8 @@ impl Footplate {
                         div()
                             .flex()
                             .items_center()
-                            .gap_2()
                             .min_w_0()
                             .text_size(rems(TYPE_LABEL))
-                            .children(dot)
                             .child(
                                 div()
                                     .flex()
@@ -8063,8 +8095,6 @@ impl Footplate {
                             .text_xs()
                             .text_color(palette.faint)
                             .truncate()
-                            // Under the name, past the dot and its gap.
-                            .when(row.dot.is_some(), |el| el.ml(px(16.)))
                             .child(row.line),
                     ),
             )

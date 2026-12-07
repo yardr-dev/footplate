@@ -108,7 +108,8 @@ and the frame stay in pixels.
 - A thread picture stands in a 156 by 96 frame (`THREAD_PIC_W`,
   `THREAD_PIC_H`), the control's radius, the strong border, the side
   ground, the image scaled inside it.
-- Controls stand at least 32 high; a row's padding is 8 by 6; a
+- Controls stand at least 32 high; a row's padding is 8 by 6, with 2
+  above and below it, so that neighbouring rows' fills stand apart; a
   section head stands at least 32 high.
 - The conversation's reading column stands full width up to 880,
   centred in the pane.

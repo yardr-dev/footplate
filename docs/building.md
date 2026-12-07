@@ -342,13 +342,12 @@ the newest mail holding the whole-text Markdown sample, above one with an
 image), `column` (a long conversation over
 three days, grouped by sender, with short links, a correction and a
 code block of one line),
-`column-hover` (that conversation with the pointer on the code block, a
-letter under its head: its time in the gutter, its bar floating),
+`column-hover` (that conversation with the pointer on the code block's
+letter: its row of actions under it, Copy, the thumbs and its time),
 `column-copy` (that with the pointer on the block itself: its copy
-control shows at the block's top right, clear of the bar),
-`column-top` (that conversation scrolled to stand a letter's head at
-the top of the list, with the pointer on it: its bar of reactions stops
-at the list's top, clear of the Screen control in the header),
+control shows at the block's top right),
+`column-top` (that conversation scrolled to stand a letter at the top of
+the list, with the pointer on it: its row of actions under it),
 `older-unread` (the yardmaster's conversation of 120 mails, ninety of
 them unread and forty of those older than its newest fifty, opened: the
 window reads back to the oldest unread mail, so the yardmaster's row
@@ -665,11 +664,11 @@ Kimi's Remove sign-in… popover; shoot them at `SHOT_SIZE=1200x800` beside the
 frame),
 `reactions` (the conversation with
 the parties' reactions under three mails), `reactions-hover` (that
-conversation with the bar of reactions to tap floating over one
-mail), `reactions-zoom`
-(that bar with the pointer on one emoji), `reply` (the conversation
-with replies among its mails, each head saying which mail it
-answers), `notice` (the
+conversation with the row of actions under one mail: Copy, the thumb up
+and down, its time), `reactions-zoom`
+(that row with the pointer on a thumb), `reply` (the conversation
+with replies among its mails, each quoting the mail it answers where
+that is not the one just above), `notice` (the
 conversation with the notice a flows view that did not answer
 leaves under the mail), `drawer` (the conversation with the
 bead its chip names open in the drawer beside it), `delivery`

@@ -85,13 +85,7 @@ use crate::yard::Env;
 /// arrival's bead open from the panel, its body holding the whole-text
 /// Markdown sample, one
 /// depot's board open on its row with what landed under its landed
-/// station, the Line window open on yardr's depot with its flows
-/// named by their source, its first stage's detail and the crew
-/// below, that window on a yard-wide rule's stage with its serving
-/// picker and a group marked, with a removal refused where a bead stands in the
-/// stage, and on a pack's flow, its Stages row's controls under the
-/// card's own words for it, the Lines pane against a yard too old
-/// to serve it, saying so in plain words, the grants view open on its
+/// station, the Lines pane against a yard too old to serve it, saying so in plain words, the grants view open on its
 /// row with a read, an update and an `--as` grant, and a source's named
 /// read call and update call, the Pair a phone pane open on its row
 /// with a pairing's QR, code and minutes left, a pairing run ask's card
@@ -260,26 +254,9 @@ pub const STATES: &[&str] = &[
     "departures",
     "arrival",
     "flow",
-    "line-window",
-    "line-prompt-edit",
-    "line-prompt-review",
-    "line-role-review",
-    "line-role-filed",
-    "line-picker",
-    "line-refused",
-    "line-pack",
-    "line-closed",
     "line-stage-edit",
     "line-stage-review",
-    "line-stage-copy",
-    "line-stage-copying",
-    "line-stage-copy-review",
-    "line-stage-copied",
-    "line-stage-drift",
-    "line-stage-drift-flow",
     "line-stage-drift-drawer",
-    "line-chips",
-    "line-chip-open",
     "old-lines",
     "grants",
     "pairing",
@@ -1391,26 +1368,6 @@ pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
         let _ = TALKING.set(stand_voice());
     }
     let (env, shot) = start_for_state(env, &state);
-    if state == "line-picker"
-        && let Some(shot) = shot.as_ref()
-    {
-        // Let the window read its Line and open the stream before the
-        // picker shot's route change: the detail then shows the same
-        // change a person would see arrive while the Line is open.
-        let yard = shot.yard.clone();
-        std::thread::spawn(move || {
-            for _ in 0..200 {
-                if !yard.asked("Line").is_empty() && !yard.streams_asked().is_empty() {
-                    std::thread::sleep(std::time::Duration::from_millis(100));
-                    yard.answer("Head", r#"{"result": 21}"#);
-                    yard.emit(r#"{"seq": 21, "kind": "route_set", "actor": "mckean", "at": "2026-11-14T09:30:00Z", "data": {"was": {"id": "r-3", "group": "builders"}, "is": {"id": "r-3", "group": "assembly"}}}"#);
-                    std::thread::sleep(std::time::Duration::from_millis(250));
-                    return;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(25));
-            }
-        });
-    }
     (env, shot)
 }
 
@@ -2392,31 +2349,14 @@ fn populate(yard: &Yard, state: &str) {
                 r#"{"error": {"code": "not-found", "message": "an open device pairing: not found"}}"#,
             );
         }
-        // The line the Line window reads: yardr's flows named by
-        // their source — a store flow, a pack's, a repository's and
-        // a directory's — with an exec stage's cmd whole, a prompt
-        // as a chip and a labelled yard-wide rule under Other rules.
-        // The editor's shot reads the same line: the builders' prompt is a
-        // file the yard wrote, named by its digest.
-        // The pack's flow has three stages, so that its middle one has
-        // every control of the Stages row live.
+        // The line the drawer reads: yardr's flows named by their source —
+        // a store flow, a pack's, a repository's and a directory's — with an
+        // exec stage's cmd whole, a prompt and a labelled yard-wide rule
+        // under Other rules. The stage file shots open the drawer on the
+        // pack's flow, whose `new` file the yard warns of.
         if matches!(
             state,
-            "line-window"
-                | "line-prompt-edit"
-                | "line-prompt-review"
-                | "line-role-review"
-                | "line-role-filed"
-                | "line-picker"
-                | "line-refused"
-                | "line-pack"
-                | "line-closed"
-                | "line-stage-edit"
-                | "line-stage-review"
-                | "line-stage-copy"
-                | "line-stage-copying"
-                | "line-stage-copy-review"
-                | "lines-served"
+            "lines-served" | "line-stage-edit" | "line-stage-review"
         ) {
             // The stage files of the pack's flow and the repository's
             // stage: the yard's own copy, which the pack's `new` was
@@ -2427,7 +2367,7 @@ fn populate(yard: &Yard, state: &str) {
             let managed_new = "A builder implements the bead here, on branch `yard/<bead>` in the bead's own worktree.\n\nBefore the bead leaves as `done`:\n\n- the work is committed on the branch, and the depot's test command passes\n  on the last commit;\n- a note on the bead says what changed and what was verified.\n\nOutcomes: `done` → review · `question` → decide\n\n## Ask\n";
             let managed_prior = "A builder implements the bead here, on branch `yard/<bead>`.\n\nBefore the bead leaves as `done`:\n\n- the work is committed on the branch, and the depot's test command passes\n  on the last commit.\n\nOutcomes: `done` → review · `question` → decide\n";
             let repo_new = "A new bead waits here until someone has read it and shaped it.\n\nOutcomes: `done` → build\n";
-            let mut line = json!({"result": {"depot": "yardr", "kind": "git", "flows": [
+            let line = json!({"result": {"depot": "yardr", "kind": "git", "flows": [
                     {"name": "default", "type": "", "source": "store", "stages": [
                         {"stage": "new", "next": ["review"], "outcomes": [{"name": "done", "to": "review"}],
                          "route": {"id": "r-1", "scope": "this depot's own",
@@ -2476,103 +2416,16 @@ fn populate(yard: &Yard, state: &str) {
                               "source": "file", "found": "/home/jo/.yardr/roles/yardmaster.md",
                               "text": "Mind the yard.\n", "carriable": true}},
                             {"name": "signalman"}]}});
-            // The closed shot's line has a flow from a source this version
-            // does not know, whose Stages row files nothing and says why.
-            if state == "line-closed" {
-                line["result"]["flows"].as_array_mut().unwrap().push(json!(
-                    {"name": "later", "type": "", "source": "future source", "stages": [
-                        {"stage": "new", "next": ["merged"], "terminal": false, "other_routes": [], "open": 0},
-                        {"stage": "merged", "next": [], "terminal": true, "other_routes": [], "open": 0}]}));
-            }
-            // The role file shots read the builders' prompt as the depot's own
-            // role file, which the yard finds in the depot's repository at a
-            // commit and which no card carries; the filed shot has the yard
-            // answer the bead the window files for it.
-            if matches!(state, "line-role-review" | "line-role-filed") {
-                line["result"]["flows"][0]["stages"][0]["route"]["chain"][0]["prompt"] = json!({
-                    "path": "roles/builders.md", "source": "depot",
-                    "found": ".yardr/roles/builders.md",
-                    "commit": "9f1c2ab5d0e3a41b7c6d8e9f0a1b2c3d4e5f6071",
-                    "text": "Build the thing.\nRun the depot's test command before handing on.\n",
-                    "carriable": false,
-                    "why": "it is a relative path, read against each depot"});
-                yard.answer(
-                    "FileBead",
-                    &json!({"result": {"id": "yd-role",
-                        "title": ".yardr/roles/builders.md: update the role file",
-                        "type": "task", "stage": "new", "status": "open", "priority": 2,
-                        "depot": "yardr", "labels": [], "created_by": "jo",
-                        "originator": "jo"}})
-                    .to_string(),
-                );
-            }
             yard.answer_for("Line", "depot", "yardr", &line.to_string());
         }
-        // The editor of the builders' prompt says where else that file is
-        // read, from the line of each other depot the yard serves: the
-        // depot footplate has the same file read by its muse builders, on
-        // its default flow's first stage and on its task flow's, so that the
-        // list stands over two depots.
-        if matches!(state, "line-prompt-edit" | "line-prompt-review") {
-            let builders = "/home/jo/.yardr/roles/builders.c34328a2b18796ffa525e37ab5a91bb12a4c43108f583a5fce0e2a4a92f83be1.md";
-            let reads = json!({"path": builders, "source": "file", "found": builders,
-                "text": "Build the thing.\nRun the depot's test command before handing on.\n",
-                "digest": "c34328a2b18796ffa525e37ab5a91bb12a4c43108f583a5fce0e2a4a92f83be1",
-                "carriable": true});
-            let route = |id: &str, group: serde_json::Value| {
-                json!({"id": id, "scope": "this depot's own",
-                    "filters": {"type": "", "labels": [], "priority": "", "originator": ""},
-                    "chain": [group], "limit": 2})
-            };
-            let muse = json!({"name": "muse-builders", "runner": "herdr", "kind": "muse",
-                "model": "kimi", "prompt": reads});
-            let reviewers = json!({"name": "reviewers", "runner": "herdr", "kind": "claude",
-                "prompt": {"path": "/home/jo/.yardr/roles/reviewers.md", "source": "file",
-                           "found": "/home/jo/.yardr/roles/reviewers.md",
-                           "text": "Check the change against its bead.\n", "carriable": true}});
-            yard.answer_for(
-                "Line",
-                "depot",
-                "footplate",
-                &json!({"result": {"depot": "footplate", "kind": "git", "flows": [
-                    {"name": "default", "type": "", "source": "store", "stages": [
-                        {"stage": "new", "next": ["review"], "terminal": false,
-                         "route": route("r-6", muse.clone()), "other_routes": [], "open": 1},
-                        {"stage": "review", "next": [], "terminal": false,
-                         "route": route("r-7", reviewers), "other_routes": [], "open": 0}]},
-                    {"name": "default", "type": "task", "source": "store", "stages": [
-                        {"stage": "build", "next": [], "terminal": false,
-                         "route": route("r-8", muse), "other_routes": [], "open": 0}]},
-                ], "crew": []}})
-                .to_string(),
-            );
-        }
-        // The drift shots read yardr's depot as one store flow whose
-        // stage files the repository holds too: just as `yardr flow
-        // copy-repo` leaves it, or after a stage's file was edited.
-        if matches!(
-            state,
-            "line-stage-copied"
-                | "line-stage-drift"
-                | "line-stage-drift-flow"
-                | "line-stage-drift-drawer"
-        ) {
-            yard.answer_for(
-                "Line",
-                "depot",
-                "yardr",
-                &line_drift(state != "line-stage-copied"),
-            );
-        }
-        // The chip shots read yardr's default flow at its first stage: a
-        // stage file the yard warns of, two prompts and the crew's, each a
-        // text of several lines, which the Line window shows as chips.
-        if matches!(state, "line-chips" | "line-chip-open") {
-            yard.answer_for("Line", "depot", "yardr", &line_chips());
+        // The drift drawer's shot reads yardr's depot as one store flow whose
+        // stage files the repository holds too, after a stage's file was
+        // edited since `yardr flow copy-repo` left it.
+        if state == "line-stage-drift-drawer" {
+            yard.answer_for("Line", "depot", "yardr", &line_drift(true));
         }
         // The Build shots read yardr's line: its default flow, drawn as
-        // the track, and two more of the flows the timetable lists, which
-        // stand under it as route strips.
+        // the track, and two more of the flows the timetable lists.
         if builds(state) {
             yard.answer_for("Line", "depot", "yardr", &build_line(state).to_string());
             yard.answer("ReadyStages", &ready_stages().to_string());
@@ -2708,23 +2561,9 @@ fn populate(yard: &Yard, state: &str) {
         | "build-typed-added"
         | "crew-context"
         | "crew-prime"
-        | "line-window"
-        | "line-prompt-review"
-        | "line-picker"
-        | "line-refused"
-        | "line-pack"
-        | "line-closed"
         | "line-stage-edit"
         | "line-stage-review"
-        | "line-stage-copy"
-        | "line-stage-copying"
-        | "line-stage-copy-review"
-        | "line-stage-copied"
-        | "line-stage-drift"
-        | "line-stage-drift-flow"
         | "line-stage-drift-drawer"
-        | "line-chips"
-        | "line-chip-open"
         | "old-lines"
         | "switcher"
         | "switcher-shut"
@@ -4893,6 +4732,45 @@ pub(crate) fn ready_stages() -> serde_json::Value {
     ]})
 }
 
+/// The `Line` answer of the drift shots: yardr's depot as one store flow,
+/// `default`, whose stage files the repository's flow of that name holds
+/// too, in the shape the yard answers with. It carries `shadows`, as the yard
+/// says of any store flow in front of a repository file, so its top line says
+/// it is a copy whether or not it differs and with no copy made in this
+/// window, as after a restart. Right after `yardr flow copy-repo` (`edited`
+/// false) it has no `differs_from_repo` key, the files being the repository's
+/// as copied. After the first stage's file was edited (`edited`) the flow and
+/// that stage carry `differs_from_repo`, and its file has the text it was
+/// saved over beside the new one; `review` stays as the repository has it, so
+/// only the flow's key tells of it.
+fn line_drift(edited: bool) -> String {
+    let copied = "A new bead waits here until someone has read it and shaped it.\n\nOutcomes: `done` → review\n";
+    let saved = "A new bead waits here until someone has read it and shaped it.\n\nCheck that it names a depot and a goal before it moves on.\n\nOutcomes: `done` → review\n";
+    let review = "A reviewer reads the change against the bead's goal.\n\nOutcomes: `done` → merged · `changes` → new\n";
+    let mut flow = json!({"name": "default", "type": "", "source": "store",
+        "shadows": {"file": ".yardr/flows/default.flow", "source": "repo@abcdef0",
+                    "back": "yardr depot source yardr flow depot"},
+        "stages": [
+        {"stage": "new", "next": ["review"], "outcomes": [{"name": "done", "to": "review"}],
+         "terminal": false, "other_routes": [], "open": 0,
+         "stage_file": {"path": "/home/jo/.yardr/flows/default/new.md",
+           "text": copied, "digest": crate::fake::digest(copied)}},
+        {"stage": "review", "next": ["merged"], "outcomes": [{"name": "done", "to": "merged"}],
+         "terminal": false, "other_routes": [], "open": 0,
+         "stage_file": {"path": "/home/jo/.yardr/flows/default/review.md",
+           "text": review, "digest": crate::fake::digest(review)}},
+        {"stage": "merged", "next": [], "terminal": true, "other_routes": [], "open": 0}]});
+    if edited {
+        flow["differs_from_repo"] = json!(true);
+        let new = &mut flow["stages"][0];
+        new["differs_from_repo"] = json!(true);
+        new["stage_file"] = json!({"path": "/home/jo/.yardr/flows/default/new.md",
+            "text": saved, "digest": crate::fake::digest(saved),
+            "prior_text": copied, "prior_digest": crate::fake::digest(copied)});
+    }
+    json!({"result": {"depot": "yardr", "kind": "git", "flows": [flow], "crew": []}}).to_string()
+}
+
 /// The line the Build shots draw: yardr's default flow, and under it the
 /// other flows the timetable lists, as `Line` answers them. `build-rest` is
 /// five stages that fit the pane, with the way back from review to new and
@@ -5802,87 +5680,6 @@ fn crew_prime() -> String {
                 {"path": "/home/jo/projects/footplate/CLAUDE.md", "text": "@AGENTS.md\n"}]},
             {"name": "notes", "rules": []}],
     }})
-    .to_string()
-}
-
-/// The `Line` answer of the drift shots: yardr's depot as one store flow,
-/// `default`, whose stage files the repository's flow of that name holds
-/// too, in the shape the yard answers with. It carries `shadows`, as the yard
-/// says of any store flow in front of a repository file, so its top line says
-/// it is a copy whether or not it differs and with no copy made in this
-/// window, as after a restart. Right after `yardr flow copy-repo` (`edited`
-/// false) it has no `differs_from_repo` key, the files being the repository's
-/// as copied. After the first stage's file was edited (`edited`) the flow and
-/// that stage carry `differs_from_repo`, and its file has the text it was
-/// saved over beside the new one; `review` stays as the repository has it, so
-/// only the flow's key tells of it.
-fn line_drift(edited: bool) -> String {
-    let copied = "A new bead waits here until someone has read it and shaped it.\n\nOutcomes: `done` → review\n";
-    let saved = "A new bead waits here until someone has read it and shaped it.\n\nCheck that it names a depot and a goal before it moves on.\n\nOutcomes: `done` → review\n";
-    let review = "A reviewer reads the change against the bead's goal.\n\nOutcomes: `done` → merged · `changes` → new\n";
-    let mut flow = json!({"name": "default", "type": "", "source": "store",
-        "shadows": {"file": ".yardr/flows/default.flow", "source": "repo@abcdef0",
-                    "back": "yardr depot source yardr flow depot"},
-        "stages": [
-        {"stage": "new", "next": ["review"], "outcomes": [{"name": "done", "to": "review"}],
-         "terminal": false, "other_routes": [], "open": 0,
-         "stage_file": {"path": "/home/jo/.yardr/flows/default/new.md",
-           "text": copied, "digest": crate::fake::digest(copied)}},
-        {"stage": "review", "next": ["merged"], "outcomes": [{"name": "done", "to": "merged"}],
-         "terminal": false, "other_routes": [], "open": 0,
-         "stage_file": {"path": "/home/jo/.yardr/flows/default/review.md",
-           "text": review, "digest": crate::fake::digest(review)}},
-        {"stage": "merged", "next": [], "terminal": true, "other_routes": [], "open": 0}]});
-    if edited {
-        flow["differs_from_repo"] = json!(true);
-        let new = &mut flow["stages"][0];
-        new["differs_from_repo"] = json!(true);
-        new["stage_file"] = json!({"path": "/home/jo/.yardr/flows/default/new.md",
-            "text": saved, "digest": crate::fake::digest(saved),
-            "prior_text": copied, "prior_digest": crate::fake::digest(copied)});
-    }
-    json!({"result": {"depot": "yardr", "kind": "git", "flows": [flow], "crew": []}}).to_string()
-}
-
-/// The Line the chip shots read: yardr's default flow, whose first stage has
-/// a stage file of eleven lines with an empty `## Ask`, which the yard warns
-/// of, and a chain of two groups: the builders', a prompt a card can carry
-/// whose first line is longer than a chip holds, and the reviewers', one no
-/// card can carry. The crew's yardmaster has a prompt of three lines. A chip
-/// shows each text's first line and its lines counted; shut, only the
-/// warning stands under the stage file's, and open, the path, the text whole
-/// and its Edit or the reason none stands.
-fn line_chips() -> String {
-    let stage_file = "A builder implements the bead here, on branch `yard/<bead>` in the bead's own worktree.\n\nBefore the bead leaves as `done`:\n\n- the work is committed on the branch, and the depot's test command passes\n  on the last commit;\n- a note on the bead says what changed and what was verified.\n\nOutcomes: `done` → review · `question` → decide\n\n## Ask\n";
-    let builders = "You implement one bead, in its own worktree on a branch named for it, and hand it on once the depot's test command passes.\n\n1. Read the bead first: its goal, its notes and its edges.\n2. Write a plan note before you start.\n3. Run the depot's test command before you hand on.\n4. Commit as you go, each piece that builds.\n";
-    let reviewers = "You review the finished bead against its goal.\nWhat you can fix, fix; send nothing back for a typo.\n";
-    let builders_path = "/home/jo/.yardr/roles/builders.c34328a2b18796ffa525e37ab5a91bb12a4c43108f583a5fce0e2a4a92f83be1.md";
-    json!({"result": {"depot": "yardr", "kind": "git", "flows": [
-        {"name": "default", "type": "", "source": "store", "stages": [
-            {"stage": "new", "next": ["review"], "outcomes": [{"name": "done", "to": "review"}],
-             "route": {"id": "r-1", "scope": "this depot's own",
-               "filters": {"type": "", "labels": [], "priority": "", "originator": ""},
-               "chain": [
-                 {"name": "builders", "runner": "herdr", "kind": "claude", "model": "opus",
-                  "prompt": {"path": builders_path, "source": "file", "found": builders_path,
-                             "text": builders, "digest": crate::fake::digest(builders),
-                             "carriable": true}},
-                 {"name": "reviewers", "when": "Weekly<80", "runner": "herdr", "kind": "codex",
-                  "prompt": {"path": "/home/jo/.yardr/roles/reviewers.md", "source": "file",
-                             "found": "/home/jo/.yardr/roles/reviewers.md", "text": reviewers,
-                             "carriable": false,
-                             "why": "it does not stand as a regular file under the yard's home"}}],
-               "limit": 3},
-             "other_routes": [], "open": 1,
-             "stage_file": {"path": "/home/jo/.yardr/flows/default/new.md",
-               "text": stage_file, "digest": crate::fake::digest(stage_file),
-               "warning": "/home/jo/.yardr/flows/default/new.md: the ## Ask section is empty"}},
-            {"stage": "review", "next": ["merged"], "terminal": false, "other_routes": [], "open": 0},
-            {"stage": "merged", "next": [], "terminal": true, "other_routes": [], "open": 0}]}],
-      "crew": [{"name": "yardmaster", "prompt": {"path": "/home/jo/.yardr/roles/yardmaster.md",
-                  "source": "file", "found": "/home/jo/.yardr/roles/yardmaster.md",
-                  "text": "You are the yardmaster: you shape the yard's work and file its cards.\n\nTalk with the person in their own words.\n",
-                  "carriable": true}}]}})
     .to_string()
 }
 
@@ -6903,8 +6700,8 @@ mod tests {
                     // The pane's flow is yardr's default, which the rich
                     // flows list, and its line is read through `Line`:
                     // five stages that fit the pane, or twelve whose runs
-                    // fold in it. The other flows stand under it, each
-                    // one the timetable lists too.
+                    // fold in it. The other flows are ones the timetable
+                    // lists too.
                     assert!(
                         loaded.flows.depots[0]
                             .flows
@@ -7973,19 +7770,7 @@ mod tests {
                     );
                     assert!(!crate::model::screen_over_the_link(&err), "{state}");
                 }
-                "line-window"
-                | "line-prompt-edit"
-                | "line-prompt-review"
-                | "line-picker"
-                | "line-refused"
-                | "line-pack"
-                | "line-closed"
-                | "line-stage-edit"
-                | "line-stage-review"
-                | "line-stage-copy"
-                | "line-stage-copying"
-                | "line-stage-copy-review"
-                | "lines-served" => {
+                "lines-served" | "line-stage-edit" | "line-stage-review" => {
                     // The window's read of yardr's depot: its flows
                     // named by their source, an exec stage's cmd
                     // whole, a prompt's text and a labelled yard-wide
@@ -8006,16 +7791,7 @@ mod tests {
                     );
                     let sources: Vec<&str> =
                         line.flows.iter().map(|flow| flow.source.as_str()).collect();
-                    let mut known =
-                        vec!["store", "pack starter", "repo@abcdef0", "repo (directory)"];
-                    if *state == "line-closed" {
-                        known.push("future source");
-                        assert_eq!(
-                            crate::model::line_flow_door(&line.flows[4]),
-                            crate::model::FlowDoor::Closed,
-                            "{state}"
-                        );
-                    }
+                    let known = vec!["store", "pack starter", "repo@abcdef0", "repo (directory)"];
                     assert_eq!(sources, known, "{state}");
                     assert_eq!(line.flows[3].directory, "/home/jo/notes", "{state}");
                     let first = &line.flows[0].stages[0];
@@ -8043,32 +7819,6 @@ mod tests {
                         .unwrap();
                     assert!(prompt.carriable, "{state}");
                     assert_eq!(prompt.digest.len(), 64, "{state}");
-                    // The editor of that prompt lists where its file is
-                    // read: the stage here and, in footplate's line, the
-                    // muse builders of two stages of two flows, the depots
-                    // in order. Without that line the other states list the
-                    // one stage.
-                    let other = yard.client().line("footplate");
-                    if matches!(*state, "line-prompt-edit" | "line-prompt-review") {
-                        let other = other.unwrap();
-                        let uses = crate::model::prompt_uses(
-                            prompt,
-                            "yardr",
-                            &[("yardr", &line), ("footplate", &other)],
-                        );
-                        assert_eq!(
-                            uses.rows(),
-                            [
-                                "footplate · default · new — muse-builders",
-                                "footplate · task · default · build — muse-builders",
-                                "yardr · default · new — builders",
-                            ],
-                            "{state}"
-                        );
-                        assert_eq!((uses.stage_count(), uses.depot_count()), (3, 2), "{state}");
-                    } else {
-                        assert!(other.is_err(), "{state}");
-                    }
                     // The pack's `new` stage file is the yard's copy, saved
                     // over once: the text it replaced stands in the read, so
                     // that Restore prior text… is offered, and the digest a
@@ -8090,43 +7840,12 @@ mod tests {
                         "{state}"
                     );
                 }
-                "line-role-review" | "line-role-filed" => {
-                    // The builders' prompt of the first stage is the depot's
-                    // own role file: a relative path found in the repository
-                    // at a commit, which no card carries and which the
-                    // window edits all the same, and the yard answers the
-                    // bead its save files.
-                    let line = yard.client().line("yardr").unwrap();
-                    let prompt = line.flows[0].stages[0].route.as_ref().unwrap().chain[0]
-                        .prompt
-                        .as_ref()
-                        .unwrap();
-                    assert!(!prompt.carriable, "{state}");
-                    assert!(crate::model::prompt_is_role_file(prompt), "{state}");
-                    assert_eq!(prompt.found, ".yardr/roles/builders.md", "{state}");
-                    assert_eq!(
-                        prompt.text,
-                        "Build the thing.\nRun the depot's test command before handing on.\n",
-                        "{state}"
-                    );
-                    let bead = yard
-                        .client()
-                        .file_bead("title", "body", "yardr", "jo")
-                        .unwrap();
-                    assert_eq!((bead.id.as_str(), bead.stage.as_str()), ("yd-role", "new"));
-                }
-                "line-stage-copied"
-                | "line-stage-drift"
-                | "line-stage-drift-flow"
-                | "line-stage-drift-drawer" => {
-                    // One store flow, read as the yard answers just after
-                    // `flow copy-repo` (no `differs_from_repo` anywhere) or
-                    // after its first stage's file was edited: the key stands
-                    // on the flow and on that stage alone, so the section says
-                    // it of the stage there and of the flow on `review`, and
-                    // nothing on the flow just copied. Either way the flow
-                    // says which file it stands in front of, and its top line
-                    // says it is a copy with no copy made in this window.
+                "line-stage-drift-drawer" => {
+                    // One store flow, read as the yard answers after its first
+                    // stage's file was edited since `flow copy-repo`: the key
+                    // stands on the flow and on that stage alone, so the
+                    // section says it of the stage there and of the flow on
+                    // `review`. The flow says which file it stands in front of.
                     let line = yard.client().line("yardr").unwrap();
                     assert_eq!(line.flows.len(), 1, "{state}");
                     let flow = &line.flows[0];
@@ -8138,7 +7857,7 @@ mod tests {
                         ("repo@abcdef0", "yardr depot source yardr flow depot"),
                         "{state}"
                     );
-                    let edited = *state != "line-stage-copied";
+                    let edited = true;
                     assert_eq!(flow.differs_from_repo, edited, "{state}");
                     assert_eq!(flow.stages[0].differs_from_repo, edited, "{state}");
                     assert!(!flow.stages[1].differs_from_repo, "{state}");
@@ -8159,29 +7878,6 @@ mod tests {
                         64,
                         "{state}"
                     );
-                }
-                "line-chips" | "line-chip-open" => {
-                    // The line the chips are of: the first stage's file
-                    // with the warning the yard sends, the builders' prompt
-                    // a card can carry and a first line a chip cuts, the
-                    // reviewers' that none can, and the crew's.
-                    let line = yard.client().line("yardr").unwrap();
-                    let stage = &line.flows[0].stages[0];
-                    let file = stage.stage_file.as_ref().unwrap();
-                    assert!(
-                        file.warning.ends_with("the ## Ask section is empty"),
-                        "{state}"
-                    );
-                    assert_eq!(crate::model::line_text_glance(&file.text).1, 11, "{state}");
-                    let chain = &stage.route.as_ref().unwrap().chain;
-                    let builders = chain[0].prompt.as_ref().unwrap();
-                    assert!(builders.carriable, "{state}");
-                    let (first, lines) = crate::model::line_text_glance(&builders.text);
-                    assert_eq!((lines, first.chars().count() > 100), (6, true), "{state}");
-                    let reviewers = chain[1].prompt.as_ref().unwrap();
-                    assert!(!reviewers.carriable && !reviewers.why.is_empty(), "{state}");
-                    let crew = line.crew[0].prompt.as_ref().unwrap();
-                    assert_eq!(crate::model::line_text_glance(&crew.text).1, 3, "{state}");
                 }
                 _ => unreachable!("a state with no coverage: {state}"),
             }

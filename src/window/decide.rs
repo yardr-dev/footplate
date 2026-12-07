@@ -214,6 +214,83 @@ fn quiet_toggle(
         .child(text)
 }
 
+/// The head over the asks, which a press folds.
+const WAITING: &str = "Waiting for you";
+/// The head over what was put aside and answered.
+const DONE: &str = "Done";
+
+/// A head of Decide's column, in the shape every list's group head has
+/// ([`super::ask::group_head`]): its title and count quiet at the meta size,
+/// the fold's chevron at its right end. `id` is its element id and debug
+/// selector, its count's selector after it.
+fn decide_head(
+    id: &'static str,
+    title: &'static str,
+    count: String,
+    open: bool,
+    palette: Palette,
+) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .debug_selector(move || id.to_string())
+        .px_3()
+        .pt_3()
+        .pb_1()
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_size(rems(TYPE_META))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(palette.faint)
+        .hover(|style| style.text_color(palette.text))
+        .child(title)
+        .child(
+            div()
+                .debug_selector(move || format!("{id} count"))
+                .font_weight(FontWeight::NORMAL)
+                .child(count),
+        )
+        .child(div().flex_1())
+        .child(
+            div()
+                .debug_selector(move || format!("{id} chevron {open}"))
+                .flex_none()
+                .child(fold_chevron(open, palette.faint)),
+        )
+}
+
+/// A row of Decide's column that opens a section in the pane, in the
+/// shape of the card rows over it: its name, and what it holds under it,
+/// quiet, in the lamp's room left empty.
+fn section_row(
+    id: &'static str,
+    name: &'static str,
+    line: String,
+    chosen: bool,
+    palette: Palette,
+) -> gpui::Stateful<Div> {
+    row_shell(id.to_string(), chosen, palette)
+        .items_start()
+        .pl(px(SUB_ROW_INDENT))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(div().text_size(rems(TYPE_META)).child(name))
+                .child(
+                    div()
+                        .debug_selector(move || format!("{id} count"))
+                        .truncate()
+                        .text_size(rems(TYPE_META))
+                        .text_color(palette.faint)
+                        .child(line),
+                ),
+        )
+}
+
 /// The key hint bar's keys for the open card (b95y's S3): the picks, as
 /// many as the card has options (up to nine) in one cap, and what Enter or ⌘Enter
 /// sends, then put aside and decline on an ask, then the keys of the pane.
@@ -261,8 +338,12 @@ pub(crate) fn foot_below(top: f32, bottom: f32, offset: f32, pane_bottom: f32) -
 }
 
 impl Footplate {
-    /// The column's rows in Decide: Waiting for you with what waits and a
-    /// row per depot, Put aside and Answered, each with its count line.
+    /// The column's rows in Decide, in the one shape every list has: quiet
+    /// heads with their counts, each folding the rows under it, and rows
+    /// under them. Waiting for you heads the asks, Parked beads the beads
+    /// parked for the person's move, and Done its two rows, Put aside and
+    /// Answered today. A press on Waiting for you from Done's rows goes back
+    /// to the waiting cards; on it there, it folds.
     pub(crate) fn decide_column(
         &self,
         model: &Model,
@@ -277,105 +358,109 @@ impl Footplate {
         let aside = model.put_aside().len();
         let answered = model.answered_today(&now).len();
         let section = self.decide_section;
-        let entry = |id: &'static str, name: &'static str, line: String, chosen: bool| {
-            row_shell(id.to_string(), chosen, palette).child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .text_size(rems(TYPE_LABEL))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(name),
-                    )
-                    .child(
-                        div()
-                            .debug_selector(move || format!("{id} count"))
-                            .truncate()
-                            .text_size(rems(TYPE_META))
-                            .text_color(palette.faint)
-                            .child(line),
-                    ),
-            )
-        };
         let waiting = section == DecideSection::Waiting;
+        let asks = decide_asks(&cards);
         let mut rows: Vec<AnyElement> = Vec::new();
+        // Waiting for you: the asks.
+        let asks_open = !self.groups_folded.contains(WAITING);
         rows.push(
-            entry(
+            decide_head(
                 "decide waiting",
-                "Waiting for you",
+                WAITING,
                 decide_line(&cards, cards.iter().filter(|c| new(c)).count()),
-                waiting && open.is_none(),
+                asks_open,
+                palette,
             )
-            .on_click(cx.listener(|this, _, _, cx| this.show_decide(DecideSection::Waiting, cx)))
+            .on_click(cx.listener(|this, _, _, cx| {
+                match this.decide_section == DecideSection::Waiting {
+                    true => {
+                        if !this.groups_folded.remove(WAITING) {
+                            this.groups_folded.insert(WAITING);
+                        }
+                        cx.notify();
+                    }
+                    false => {
+                        this.groups_folded.remove(WAITING);
+                        this.show_decide(DecideSection::Waiting, cx);
+                    }
+                }
+            }))
             .into_any_element(),
         );
-        // The asks, each a row, then the parked beads under a section of
-        // their own, which a press on its head folds to the head and opens
-        // again.
-        let asks = decide_asks(&cards);
         for (at, card) in cards.iter().enumerate().take(asks) {
-            let chosen = waiting && open == Some(at);
-            rows.push(self.card_row(card, chosen, new(card), &now, palette, cx));
+            if asks_open || open == Some(at) {
+                let chosen = waiting && open == Some(at);
+                rows.push(self.card_row(card, chosen, new(card), &now, palette, cx));
+            }
         }
+        // Parked beads. Folded, the open card's row still stands: the model
+        // opens a parked card itself once the last ask is answered.
         let folded = self.decide_parked_folded;
         rows.push(
-            entry(
+            decide_head(
                 "decide parked",
                 "Parked beads",
                 decide_parked_line(&cards[asks..]),
-                false,
+                !folded,
+                palette,
             )
-            .mt_2()
             .on_click(cx.listener(|this, _, _, cx| {
                 this.decide_parked_folded = !this.decide_parked_folded;
                 cx.notify();
             }))
-            .child(
-                div()
-                    .debug_selector(move || format!("decide parked chevron {}", !folded))
-                    .flex_none()
-                    .child(fold_chevron(!folded, palette.faint)),
-            )
             .into_any_element(),
         );
-        // Folded, the open card's row still stands: the model opens a parked
-        // card itself once the last ask is answered.
         for (at, card) in cards.iter().enumerate().skip(asks) {
             if !folded || open == Some(at) {
                 let chosen = waiting && open == Some(at);
                 rows.push(self.card_row(card, chosen, false, &now, palette, cx));
             }
         }
+        // Done: what was put aside, and today's answers.
+        let done_open = !self.groups_folded.contains(DONE);
         rows.push(
-            entry(
-                "decide aside",
-                "Put aside",
-                match aside {
-                    0 => "none".to_string(),
-                    n => format!("{n} put aside"),
-                },
-                section == DecideSection::Aside,
-            )
-            .mt_2()
-            .on_click(cx.listener(|this, _, _, cx| this.show_decide(DecideSection::Aside, cx)))
-            .into_any_element(),
+            decide_head("decide done", DONE, String::new(), done_open, palette)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if !this.groups_folded.remove(DONE) {
+                        this.groups_folded.insert(DONE);
+                    }
+                    cx.notify();
+                }))
+                .into_any_element(),
         );
-        rows.push(
-            entry(
-                "decide answered",
-                "Answered",
-                match answered {
-                    0 => "none today".to_string(),
-                    n => format!("{n} today"),
-                },
-                section == DecideSection::Answered,
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.show_decide(DecideSection::Answered, cx)))
-            .into_any_element(),
-        );
+        if done_open || section != DecideSection::Waiting {
+            rows.push(
+                section_row(
+                    "decide aside",
+                    "Put aside",
+                    match aside {
+                        0 => "none".to_string(),
+                        n => format!("{n} put aside"),
+                    },
+                    section == DecideSection::Aside,
+                    palette,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.show_decide(DecideSection::Aside, cx)))
+                .into_any_element(),
+            );
+            rows.push(
+                section_row(
+                    "decide answered",
+                    "Answered today",
+                    match answered {
+                        0 => "none".to_string(),
+                        1 => "1 answer".to_string(),
+                        n => format!("{n} answers"),
+                    },
+                    section == DecideSection::Answered,
+                    palette,
+                )
+                .on_click(
+                    cx.listener(|this, _, _, cx| this.show_decide(DecideSection::Answered, cx)),
+                )
+                .into_any_element(),
+            );
+        }
         rows
     }
 

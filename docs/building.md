@@ -444,31 +444,11 @@ screen of a yard at an address that no longer lets the device in,
 with a way's fields open), `arrivals` (the
 arrivals panel open on the arrivals row, with its tracks, chips,
 a flow with two beads being worked and two waiting for a slot, and the quiet
-depots folded), `departures` (the departures board open under the toggle, with its
+depots folded), `departures` (the Arrivals board, the beads by when each is expected, open from its row, with its
 banner), `arrival` (one
 arrival's bead open from the panel, its body holding the whole-text
 Markdown sample), `flow` (yardr's line open on
-its flow), `line-window` (the Line window open on yardr's depot, with
-its flows named by their source and its first stage's detail),
-`line-prompt-edit` (that window with the editor open on the builders'
-prompt, a file the yard wrote named by its digest, over its text: over the
-field, the group the prompt is of with what runs it, and where the file is
-read, `Used by: 3 stages in 2 depots` with a row for each, from yardr's line
-and footplate's, the yard's other depot, whose muse builders read the same
-file on two stages), `line-prompt-review` (that window with a change typed in
-it and Save… pressed: the review with the change line by line, the prompt's
-weight and the same list under it), `line-role-review` (that window where the
-builders' prompt is the depot's own role file, which no card carries, at its
-review: the change line by line, in the weight's place `Files a bead in yardr:
-applies after a builder commits it and it lands`, the list of what reads the
-file, and no unlock or name to type back), `line-role-filed` (the same with
-Confirm save pressed against a yard that files the bead: the editor gone, the
-prompt's chip open with the text that stands, and under it `Filed yd-role in
-yardr: the new text applies once it lands.` with the bead's id as a link), `line-picker` (that window on a yard-wide rule's stage, with
-its serving picker under the Rule line, a group marked with Send live, and the route change the stream
-gave its Last change line), `line-refused` (that window
-with a stage removal refused where a bead stands in the stage), `line-pack` (that window on a line's flow, at its
-middle stage: the Stages row's controls with the flow card's own words for a line's flow under them), `line-closed` (that window on a flow from a source this version does not know: the Stages row has no controls, only the line saying it files no change to it here), `line-stage-edit` (the context drawer's Stage tab on that line's flow before any edit: the yard's warning of an empty `## Ask` in red, where the text comes from, Edit and Restore prior text…, and the text), `line-stage-review` (that drawer with the stage file editor at its review: the change line by line, the weight, and Confirm save), `line-stage-copy` (the Line window on the repository's flow, whose top line under the flow picker says it is shared from the repository and offers Copy flows into yard…, and whose stage file's chip is open, with its Edit), `line-stage-copying` (that window with the copy's confirmation open under the top line), `line-stage-copy-review` (that window with the stage file's editor at its review: the change, the sentence that the save copies the depot's flows first, and the save's weight and the copy's), `line-stage-copied` (the Line window on a store flow the yard's read says stands in front of the repository's file, as it reads after a restart with no copy made in the window: the top line says the depot's flows are copied into the yard from that file, with the file and the yard's command back in the code face and the source between them), `line-stage-drift` (that window once the stage's file was edited, its chip open: the line in the accent text in the open view that says the file differs from the repository's), `line-stage-drift-flow` (that window at the stage whose file was not edited: the same line says the flow differs) and `line-stage-drift-drawer` (the context drawer's Stage tab on the edited stage, with that line), `line-chips` (the Line window on yardr's default flow at its first stage with its texts shut as chips: the stage file's, whose first line is cut by the chip's width and which has the yard's red warning of its empty `## Ask` under it, the builders' prompt with its first line cut and the reviewers', and the crew's yardmaster's below), `line-chip-open` (that stage with the stage file's chip and the builders' prompt's open: the path, the text whole, and the Edit; the reviewers' stays shut; `SHOT_SIZE=1280x1080` shows both open views whole, from the line under the stage's rule to the crew), `old-lines` (the Lines pane against a yard too old to
+its flow), `line-stage-edit` (the context drawer's Stage tab over yardr's depot page, on a line's flow before any edit: the yard's warning of an empty `## Ask` in red, where the text comes from, Edit and Restore prior text…, and the text), `line-stage-review` (that drawer with the stage file editor at its review: the change line by line, the weight, and Confirm save), `line-stage-drift-drawer` (the context drawer's Stage tab on a store flow's stage whose file was edited since the depot's flows were copied into the yard, with the line in the accent text that says the file differs from the repository's), `old-lines` (the Lines pane against a yard too old to
 serve it, saying so in plain words), `grants` (the grants view open on
 its row, with a read, an update and an `--as` grant, and a source's named
 read call and update call), `pairing` (the Pair a phone pane open on
@@ -538,8 +518,8 @@ context drawer open on footplate's default flow at new, over the pane),
 `lines-served` (that pane with the drawer's Group tab open on yardr's
 default flow at new, its serving picker open with a group marked),
 `build-rest` (yardr's default flow open from that tree in Build: its line of
-five stages as a track of discs, the way back from review to new, and the
-depot's other flows under it as route strips, with the yardmaster's
+five stages as a track of discs and the way back from review to new, with
+the yardmaster's
 conversation in the list's column; `SHOT_SIZE=624x389` shoots it without the
 column, which the floor has no room for), `build-depots` (that pane with
 Build's depot picker list open under its field), `build-twelve` (that pane

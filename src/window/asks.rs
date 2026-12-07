@@ -18,6 +18,7 @@ use gpui_kit::component::{
 
 use super::Expanded;
 use super::Footplate;
+use super::ask::group_head;
 use super::ask::{
     ANSWER_WORDS, APPROVE_ELSEWHERE, Approval, CODE_COPY, CODE_HEAD, CODE_READING,
     DECLINE_IS_NO_PICK, OutsideKind, RECOMMENDED, RUN_PROPOSED, RunText, SEND_WORDS,
@@ -68,6 +69,10 @@ pub(crate) fn feed_order(notes: &[model::CardNote]) -> Vec<usize> {
     order.sort_by_key(|ix| std::cmp::Reverse(at(*ix)));
     order
 }
+
+/// The head over Decide's rows of the yard's own: grants, teammates and
+/// the pairing.
+const YARD_GROUP: &str = "Yard";
 
 impl Footplate {
     /// The line says whom it writes to, or what words on a card do.
@@ -2592,8 +2597,8 @@ impl Footplate {
     ) -> impl IntoElement {
         let mut body = self.list_body();
         let decided = model.decided_count();
-        // Decide's three sections: Waiting for you with a row per depot,
-        // Put aside and Answered.
+        // Decide's heads and their rows: the asks, the parked beads, and
+        // what is done.
         body = body.children(self.decide_column(model, palette, cx));
         // A yard from before the parked queue says so, faint and in no red.
         if model.waiting_too_old() {
@@ -2669,12 +2674,33 @@ impl Footplate {
                 }
             }
         }
-        if model.is_operator() {
-            body = body.child(self.grants_row(model, palette, cx));
-            body = body.child(self.teammates_row(model, palette, cx));
-        }
-        if model.pair_offered() {
-            body = body.child(self.pairing_row(model, palette, cx));
+        // The yard's own rows, under a head of their own that folds them:
+        // the grants and teammates for its operator, the pairing where the
+        // window may open one.
+        if model.is_operator() || model.pair_offered() {
+            let open = !self.groups_folded.contains(YARD_GROUP);
+            body = body.child(
+                group_head(YARD_GROUP, None, Some(open), palette)
+                    .id("group fold Yard")
+                    .debug_selector(|| "group fold Yard".to_string())
+                    .cursor_pointer()
+                    .hover(|style| style.text_color(palette.text))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if !this.groups_folded.remove(YARD_GROUP) {
+                            this.groups_folded.insert(YARD_GROUP);
+                        }
+                        cx.notify();
+                    })),
+            );
+            if open {
+                if model.is_operator() {
+                    body = body.child(self.grants_row(model, palette, cx));
+                    body = body.child(self.teammates_row(model, palette, cx));
+                }
+                if model.pair_offered() {
+                    body = body.child(self.pairing_row(model, palette, cx));
+                }
+            }
         }
         // The list's own width, as Crew's and Lines' are: the card stands
         // centred in the pane at a width of its own, so the pane needs no

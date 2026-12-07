@@ -371,8 +371,8 @@ pub(crate) fn next_stage(flow: &Flow) -> Option<&str> {
 pub(crate) fn bead_back_name(back: &Selected, departures: bool) -> String {
     match back {
         Selected::Arrivals => match departures {
-            true => "departures".to_string(),
-            false => "panel".to_string(),
+            true => "arrivals".to_string(),
+            false => "overview".to_string(),
         },
         Selected::Line(line) => line.clone(),
         Selected::Flow(_, name, _) => name.clone(),

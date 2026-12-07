@@ -144,8 +144,6 @@ pub(crate) struct Place {
     pub(crate) departures: bool,
     /// Which flow view stood, as the head's segmented sets it.
     pub(crate) flow_view: FlowView,
-    /// The depots whose quiet flows stood unfolded in the list.
-    pub(crate) quiet_flows: HashSet<String>,
     /// The flows whose empty stages stood unfolded in their list.
     pub(crate) empty_open: HashSet<(String, String, String)>,
     /// The stage groups that stood folded to their heads in a flow's list.

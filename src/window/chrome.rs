@@ -973,9 +973,6 @@ impl Footplate {
         self.react_hover = None;
         self.drawer = None;
         self.context = None;
-        // The Line window's open chips are the left yard's: the next yard's
-        // stage files and prompts are other texts, and stand shut.
-        self.line_reads.clear();
         let words = std::mem::take(&mut self.ask_words);
         if !words.is_empty() {
             self.kept_words.insert(self.yard.clone(), words);
@@ -1037,7 +1034,8 @@ impl Footplate {
         self.switching = None;
         self.away_details = false;
         self.images.clear();
-        // The Line window's editor names a prompt of the yard that is left.
+        // An open editor names a stage file or a prompt of the yard that is
+        // left.
         self.build_cmd = None;
         self.build_plus = None;
         self.build_cards = None;
@@ -1049,9 +1047,6 @@ impl Footplate {
         self.line_served_marks.clear();
         self.line_served_sending = None;
         self.line_filed = None;
-        self.line_refused = None;
-        self.line_new_stage = None;
-        self.line_new_group = None;
         self.declining = None;
         self.back_position = None;
         // The row kept in place for older mail, and the view that moves back
@@ -1105,7 +1100,6 @@ impl Footplate {
         );
         model.expand(&kept.expanded);
         model.show_texts(&kept.texts);
-        model.show_quiet_flows(&kept.quiet_flows);
         model.show_empty_open(&kept.empty_open);
         model.fold_stages(&kept.folded_stages);
         model.set_decided_chip(kept.decided_chip);
@@ -1576,7 +1570,7 @@ impl Footplate {
                         effects.extend(model.open_context("footplate", "default", "task", "new"));
                     }
                     // The stage file's shots open the drawer on the pack's
-                    // flow at new, on its Stage tab, over the Line window;
+                    // flow at new, on its Stage tab, over the depot's page;
                     // the review's opens the editor over it once the line
                     // is read (`shot_line_window`). A debug build's alone,
                     // as above.
@@ -1992,8 +1986,8 @@ impl Footplate {
                 // A voice session in the conversation is given the other
                 // side's mail as it arrives.
                 self.voice_hears(&event);
-                // The Line window's last prompt edit is given the
-                // yardmaster's answer the same way.
+                // The last filing mailed is given the yardmaster's answer
+                // the same way.
                 self.line_hears(&event);
                 self.change(cx, |m| m.event(&event))
             }
@@ -2587,7 +2581,6 @@ impl Footplate {
             | Selected::Arrivals
             | Selected::Line(_)
             | Selected::Flow(_, _, _)
-            | Selected::LineWindow(_)
             | Selected::NoLine
             | Selected::Bead(_) => px(0.) - self.decision.offset().y,
         };
@@ -2601,9 +2594,6 @@ impl Footplate {
         kept.quiet_expanded = model.is_some_and(Model::quiet_expanded);
         kept.departures = model.is_some_and(Model::departures);
         kept.flow_view = model.map(Model::flow_view).unwrap_or_default();
-        kept.quiet_flows = model
-            .map(|m| m.quiet_flows_open().clone())
-            .unwrap_or_default();
         kept.empty_open = model.map(|m| m.empty_open().clone()).unwrap_or_default();
         kept.folded_stages = model.map(|m| m.folded_stages().clone()).unwrap_or_default();
         kept.decided_chip = model.and_then(|m| m.decided_chip());
@@ -2636,7 +2626,6 @@ impl Footplate {
             Selected::Arrivals
             | Selected::Line(_)
             | Selected::Flow(_, _, _)
-            | Selected::LineWindow(_)
             | Selected::NoLine
             | Selected::Grants
             | Selected::Teammates
@@ -2695,7 +2684,6 @@ impl Footplate {
             | Selected::Arrivals
             | Selected::Line(_)
             | Selected::Flow(_, _, _)
-            | Selected::LineWindow(_)
             | Selected::NoLine
             | Selected::Bead(_) => {
                 let mut at = self.decision.offset();
@@ -2799,7 +2787,6 @@ impl Footplate {
                 | Selected::Arrivals
                 | Selected::Line(_)
                 | Selected::Flow(_, _, _)
-                | Selected::LineWindow(_)
                 | Selected::NoLine
                 | Selected::Bead(_),
             ) => Some(&self.decision),
@@ -3212,7 +3199,6 @@ impl Footplate {
             | Selected::Arrivals
             | Selected::Line(_)
             | Selected::Flow(_, _, _)
-            | Selected::LineWindow(_)
             | Selected::NoLine => {}
         }
     }
@@ -4008,10 +3994,8 @@ impl Footplate {
                     })
                     .detach();
                 }
-                // Made when the Line window opens or its depot changes,
-                // and again after a save or a copy; only the opening folds
-                // the texts (`select`), so that the row a save was made in
-                // still says what the save left.
+                // Made when the drawer or Build stands on a depot anew,
+                // and again after a save or a copy.
                 Effect::Line { depot, generation } => {
                     self.ask_in(
                         session,
@@ -4459,17 +4443,6 @@ impl Footplate {
 
     pub(crate) fn select(&mut self, sel: Selected, window: &mut Window, cx: &mut Context<Self>) {
         self.shut_sheets();
-        // Opening the Line window, or changing its depot, folds every text
-        // until its chip is pressed open again; reading the depot it stands
-        // on again (Read again) leaves them as they stand.
-        if let Selected::LineWindow(depot) = &sel
-            && !matches!(
-                self.model.as_ref().and_then(|m| m.selected()),
-                Some(Selected::LineWindow(open)) if open == depot
-            )
-        {
-            self.line_reads.clear();
-        }
         self.change_in_window(Some(window), cx, |m| m.select(sel));
         // What is typed goes to a conversation; elsewhere the window holds
         // the keys, and `x` marks a notice read.
@@ -4636,9 +4609,10 @@ impl Footplate {
     }
 
     /// Esc leaves what it can: the cheatsheet, the About card, the Feedback
-    /// form, a picture's menu, the image over the window, a decline asked for words, the
-    /// Line window's prompt editor (its field, with the text kept), the
-    /// words for the card's keys, the pick, then the words.
+    /// form, a picture's menu, the image over the window, a decline asked
+    /// for words, the field of a stage file's or a prompt's editor (with
+    /// the text kept), the words for the card's keys, the pick, then the
+    /// words.
     pub(crate) fn leave(&mut self, _: &Leave, window: &mut Window, cx: &mut Context<Self>) {
         if self.show_keys {
             self.show_keys = false;
@@ -7682,8 +7656,8 @@ impl Footplate {
     /// is [`LIST`] for every view but the Agents view's. The list is that
     /// wide, capped so the pane beside it keeps its 290 at the usual size
     /// (grown with the text as the list is): at the usual 960 the cap is 606
-    /// and the list stands at its full 352; at the floor it narrows to 270 to
-    /// keep the pane. metrics::LIST says why 352.
+    /// and the list stands at its full 288; at the floor it narrows to 270 to
+    /// keep the pane. metrics::LIST says why 288.
     pub(crate) fn column_sized(
         &self,
         list: f32,
@@ -8154,9 +8128,16 @@ impl Footplate {
                     cx,
                 )
                 .into_any_element(),
-            Some(Selected::Line(line)) => {
-                self.talk_flow(model, line, palette, cx).into_any_element()
-            }
+            Some(Selected::Line(line)) => self
+                .talk_flow(
+                    model,
+                    line,
+                    pane_width(window.viewport_size().width, f32::from(window.rem_size())),
+                    f32::from(window.rem_size()),
+                    palette,
+                    cx,
+                )
+                .into_any_element(),
             Some(Selected::Flow(depot, name, flow_type)) => self
                 .talk_flow_list(
                     model,
@@ -8164,16 +8145,6 @@ impl Footplate {
                     name,
                     flow_type,
                     Self::flow_pane(model, window),
-                    f32::from(window.rem_size()),
-                    palette,
-                    cx,
-                )
-                .into_any_element(),
-            Some(Selected::LineWindow(depot)) => self
-                .talk_line_window(
-                    model,
-                    depot,
-                    pane_width(window.viewport_size().width, f32::from(window.rem_size())),
                     f32::from(window.rem_size()),
                     palette,
                     cx,
@@ -8503,27 +8474,9 @@ fn shot_selected() -> Option<Selected> {
         Ok(shot) if crate::shot::builds(shot) => {
             return Some(Selected::Flow("yardr".into(), "default".into(), "".into()));
         }
-        Ok("line-window")
-        | Ok("line-prompt-edit")
-        | Ok("line-prompt-review")
-        | Ok("line-role-review")
-        | Ok("line-role-filed")
-        | Ok("line-picker")
-        | Ok("line-refused")
-        | Ok("line-pack")
-        | Ok("line-closed")
-        | Ok("line-stage-edit")
-        | Ok("line-stage-review")
-        | Ok("line-stage-copy")
-        | Ok("line-stage-copying")
-        | Ok("line-stage-copy-review")
-        | Ok("line-stage-copied")
-        | Ok("line-stage-drift")
-        | Ok("line-stage-drift-flow")
-        | Ok("line-stage-drift-drawer")
-        | Ok("line-chips")
-        | Ok("line-chip-open") => {
-            return Some(Selected::LineWindow("yardr".into()));
+        // The drawer's stage file shots stand over yardr's depot page.
+        Ok("line-stage-edit") | Ok("line-stage-review") | Ok("line-stage-drift-drawer") => {
+            return Some(Selected::Line("yardr".into()));
         }
         Ok("grants") => return Some(Selected::Grants),
         Ok("teammates-list") => return Some(Selected::Teammates),

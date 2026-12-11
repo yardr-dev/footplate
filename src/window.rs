@@ -18037,8 +18037,9 @@ yardr.dev
     /// send nothing. On, a press turns it off at once with no `weighed`.
     /// The switch stands as the yard answers, and as a `setting_changed`
     /// says; a refusal and a yard from before the call are said under the
-    /// row. A member's window is offered no row, and the row is not drawn
-    /// while the yard is away.
+    /// row. A yard at an address turns it the same way for its operator's
+    /// window, its style still read-only. A member's window is offered no
+    /// row, near or far, and the row is not drawn while the yard is away.
     #[gpui::test]
     fn shell_cards_switch_asks_before_on_and_turns_off_at_once(cx: &mut TestAppContext) {
         let yard = Yard::start();
@@ -18054,7 +18055,6 @@ yardr.dev
         assert!(drawn(cx, "shell cards"));
         assert!(drawn(cx, "shell cards sentence"));
         assert!(drawn(cx, "shell cards switch off"));
-        assert!(!drawn(cx, "shell cards far"));
         // The style (asked of yardr, which this test has none of) and the
         // switch stand as bands; the Shell cards sentence stands on its
         // band, as the switch's consent.
@@ -18155,6 +18155,122 @@ yardr.dev
                 Some(model::SHELL_CARDS_TOO_OLD)
             );
         });
+        // A yard at an address, the operator's window: the same switch,
+        // the same confirm, Turn on with `weighed` and off at once without
+        // it, a refusal under the row; the style stays read-only.
+        let far_window = |operator: &str, shell_cards: Option<&str>| {
+            let dir = tempfile::tempdir().unwrap();
+            let far = Yard::start_tcp();
+            a_far_yard_of_jo(&far);
+            let mut settings = json!({"operator": operator});
+            if let Some(value) = shell_cards {
+                settings["shell_cards"] = json!(value);
+            }
+            far.answer("Settings", &json!({"result": settings}).to_string());
+            let file = dir.path().join("footplate/settings.json");
+            Settings {
+                yards: vec![settings::Yard::far("far", far.address(), "yard-far.token")],
+                open: "far".to_string(),
+                ..Settings::default()
+            }
+            .write(&file)
+            .unwrap();
+            yard::keep_token(
+                &dir.path().join("footplate/yard-far.token"),
+                crate::fake::TOKEN,
+            )
+            .unwrap();
+            let env = Env {
+                socket: dir.path().join("yard.sock"),
+                ..Env::default()
+            };
+            (dir, far, env, file)
+        };
+        let (_dir, far, env, file) = far_window("jo", Some("false"));
+        let (view, cx) = opened_at(env, &file, cx);
+        wait(cx, "the far yard's conversation", |cx| {
+            texts(&view, cx) == ["From afar."]
+        });
+        assert!(view.read_with(cx, |v, _| matches!(v.switch_for(), SwitchFor::Far)));
+        cx.simulate_keystrokes("secondary-shift-y");
+        click_on(cx, "agents entry agents-you");
+        assert!(drawn(cx, "agents read only"));
+        assert!(!drawn(cx, "agents save"));
+        assert!(drawn(cx, "shell cards sentence"));
+        assert!(drawn(cx, "shell cards switch off"));
+        click_on(cx, "shell cards switch");
+        wait(cx, "the far confirm", |cx| drawn(cx, "shell cards confirm"));
+        assert!(far.asked("SetSwitch").is_empty());
+        far.answer(
+            "SetSwitch",
+            r#"{"result": {"key": "shell_cards", "was": false, "is": true}}"#,
+        );
+        click_on(cx, "shell cards confirm turn on");
+        wait(cx, "the far switch on", |cx| {
+            drawn(cx, "shell cards switch on")
+        });
+        assert_eq!(
+            far.asked("SetSwitch"),
+            vec![json!({"key": "shell_cards", "on": true, "actor": "jo", "weighed": true})]
+        );
+        far.answer(
+            "SetSwitch",
+            r#"{"result": {"key": "shell_cards", "was": true, "is": false}}"#,
+        );
+        click_on(cx, "shell cards switch");
+        assert!(!drawn(cx, "shell cards confirm"));
+        wait(cx, "the far switch off", |cx| {
+            drawn(cx, "shell cards switch off")
+        });
+        assert_eq!(
+            far.asked("SetSwitch").last(),
+            Some(&json!({"key": "shell_cards", "on": false, "actor": "jo"}))
+        );
+        far.answer(
+            "SetSwitch",
+            r#"{"error": {"code": "error", "message": "shell_cards is the operator's to change"}}"#,
+        );
+        click_on(cx, "shell cards switch");
+        wait(cx, "the far confirm once more", |cx| {
+            drawn(cx, "shell cards confirm turn on")
+        });
+        click_on(cx, "shell cards confirm turn on");
+        wait(cx, "the far refusal", |cx| drawn(cx, "shell cards said"));
+        assert!(drawn(cx, "shell cards switch off"));
+        assert_eq!(
+            view.read_with(cx, |v, _| v
+                .model
+                .as_ref()
+                .unwrap()
+                .shell_cards_said()
+                .map(str::to_string)),
+            Some("shell_cards is the operator's to change".to_string())
+        );
+        // A member's window of a yard at an address: no switch, and
+        // nothing sent.
+        let (_dir, far, env, file) = far_window("mckean", None);
+        let (view, cx) = opened_at(env, &file, cx);
+        wait(cx, "the far member's conversation", |cx| {
+            texts(&view, cx) == ["From afar."]
+        });
+        cx.simulate_keystrokes("secondary-shift-y");
+        click_on(cx, "agents entry agents-you");
+        assert!(drawn(cx, "agents read only"));
+        assert!(!drawn(cx, "shell cards"));
+        assert!(!drawn(cx, "shell cards switch off"));
+        assert!(far.asked("SetSwitch").is_empty());
+        // An operator's far yard that does not tell the shell_cards setting
+        // keeps the earlier read-only state, with no SetSwitch control.
+        let (_dir, old_far, env, file) = far_window("jo", None);
+        let (view, cx) = opened_at(env, &file, cx);
+        wait(cx, "the old far yard's conversation", |cx| {
+            texts(&view, cx) == ["From afar."]
+        });
+        cx.simulate_keystrokes("secondary-shift-y");
+        click_on(cx, "agents entry agents-you");
+        assert!(drawn(cx, "shell cards state"));
+        assert!(!drawn(cx, "shell cards switch off"));
+        assert!(old_far.asked("SetSwitch").is_empty());
         // A member's window: no row, and nothing sent.
         let yard = Yard::start();
         a_yard_of_jo(&yard);

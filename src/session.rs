@@ -401,6 +401,11 @@ pub fn load(client: &Client, name: &str) -> Result<State, Trouble> {
     let settings = client.settings().unwrap_or_default();
     let operator = settings.operator.clone();
     let is_operator = !operator.is_empty() && operator == user.name;
+    let shell_cards = if is_operator {
+        settings.shell_cards.as_deref().map(|value| value == "true")
+    } else {
+        None
+    };
     // Who sees the Yard view's Telemetry entry: the yard's operator, and
     // no one else, on a yard that serves the calls to such a window. The
     // yard serves neither call to a device that comes down the link from
@@ -512,7 +517,7 @@ pub fn load(client: &Client, name: &str) -> Result<State, Trouble> {
         telemetry,
         telemetry_notice,
         telemetry_unserved,
-        shell_cards: is_operator && settings.shell_cards == "true",
+        shell_cards,
         yard,
     })
 }

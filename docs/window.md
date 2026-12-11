@@ -1429,8 +1429,8 @@ and the line they know about you, both read through the yardr of the yard's
 home when the entry shows (`asking yardr how agents work with you…` while it
 reads, and what came instead, with try again, where it could not be read) and
 saved by Save or Enter in the line, for the next session. On a yard at an
-address, and for a window that is not the operator's, they are the
-operator's there, read-only: `Set by the operator on {yard}.`, and that they
+address, and for a window that is not the operator's, the style and line are
+the operator's there, read-only: `Set by the operator on {yard}.`, and they
 are changed on that machine. Under them, on the operator's window alone and
 not while the yard is away, the Shell cards switch: whether the yardmaster
 may ask you to run a shell command on the yard's machine, with the sentence
@@ -1439,11 +1439,15 @@ cannot check what it does. It stands as the yard tells it. Turning it on
 asks first, in a popover at the switch with the same sentence, Cancel and
 Turn on, and only Turn on changes it (esc or a press outside sends nothing,
 and the view stays); turning it off goes at once. What the yard refused is
-said under it in its words, and a yard from before the switch is said to be
-so, with `yardr settings set shell_cards true` to run on its machine. On a
-yard at an address the row says where the switch stands and that it is
-changed on that machine. The page's keys are its line's: a letter typed
-there is text.
+said under it in its words; a yard from before `SetSwitch` says so there,
+with `yardr settings set shell_cards true` to run on its machine. A far
+yard's live switch appears when its Settings read includes `shell_cards`; a
+yard from before that key keeps the read-only state and its `Changed on …`
+tip. On a yard at an address, over
+the edge or paired direct, the live switch turns the same way for the
+operator's window, with the same confirm before on, since the yard serves
+the change to a device of its operator; the style and line above it stay
+read-only there. The page's keys are its line's: a letter typed there is text.
 
 "Providers" is what is available, as the yard last answered `Providers` and
 `ProviderStatus`, drawn as yardr-design's held Providers frame (585f,

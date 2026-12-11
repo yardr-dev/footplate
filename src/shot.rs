@@ -249,6 +249,9 @@ pub const STATES: &[&str] = &[
     "yard-shell-cards-confirm",
     "yard-shell-cards-on",
     "yard-shell-cards-old",
+    "yard-shell-cards-far",
+    "yard-shell-cards-far-confirm",
+    "yard-shell-cards-far-on",
     "voice",
     "voice-ready",
     "voice-draft",
@@ -1692,7 +1695,13 @@ fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
     }
     if matches!(
         state,
-        "page-unset" | "page-unset-many" | "mail-edge" | "yard-connection-edge"
+        "page-unset"
+            | "page-unset-many"
+            | "mail-edge"
+            | "yard-connection-edge"
+            | "yard-shell-cards-far"
+            | "yard-shell-cards-far-confirm"
+            | "yard-shell-cards-far-on"
     ) {
         // The window opens far at its address, as the away shot has it:
         // the token stands in its file, and the yard knows the device,
@@ -2677,6 +2686,9 @@ fn populate(yard: &Yard, state: &str) {
         | "yard-shell-cards-confirm"
         | "yard-shell-cards-on"
         | "yard-shell-cards-old"
+        | "yard-shell-cards-far"
+        | "yard-shell-cards-far-confirm"
+        | "yard-shell-cards-far-on"
         | "voice"
         | "voice-ready"
         | "voice-draft"
@@ -2934,13 +2946,17 @@ fn populate(yard: &Yard, state: &str) {
                 );
             }
             // The Shell cards shots: the switch off (and its confirm), on,
-            // and on a yard from before the switch, which tells none.
+            // and on a yard from before the switch, which tells none; and
+            // the same off, confirm and on of a yard at an address.
             match state {
-                "yard-shell-cards" | "yard-shell-cards-confirm" => yard.answer(
+                "yard-shell-cards"
+                | "yard-shell-cards-confirm"
+                | "yard-shell-cards-far"
+                | "yard-shell-cards-far-confirm" => yard.answer(
                     "Settings",
                     r#"{"result": {"operator": "jo", "shell_cards": "false"}}"#,
                 ),
-                "yard-shell-cards-on" => yard.answer(
+                "yard-shell-cards-on" | "yard-shell-cards-far-on" => yard.answer(
                     "Settings",
                     r#"{"result": {"operator": "jo", "shell_cards": "true"}}"#,
                 ),
@@ -7134,6 +7150,9 @@ mod tests {
                 | "yard-shell-cards-confirm"
                 | "yard-shell-cards-on"
                 | "yard-shell-cards-old"
+                | "yard-shell-cards-far"
+                | "yard-shell-cards-far-confirm"
+                | "yard-shell-cards-far-on"
                 | "voice"
                 | "voice-ready"
                 | "voice-draft"
@@ -7188,8 +7207,8 @@ mod tests {
                     // The switch the Shell cards shots stand on.
                     if state.starts_with("yard-shell-cards") {
                         assert_eq!(
-                            loaded.shell_cards,
-                            *state == "yard-shell-cards-on",
+                            loaded.shell_cards.unwrap_or(false),
+                            state.ends_with("-on"),
                             "{state}"
                         );
                     }

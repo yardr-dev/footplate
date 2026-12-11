@@ -702,10 +702,10 @@ impl Footplate {
     /// Agents & you's page: how the yard's agents work with its operator,
     /// and the line they know about them, each a band, with the Shell cards
     /// band under them. A yard of this machine is read and set through the
-    /// yardr of its home; one at an address keeps its operator's settings
-    /// where it runs, and the page says whose they are, read-only, with
-    /// where they are changed under the pointer. The page's help line is
-    /// under the pointer on the first band's name.
+    /// yardr of its home; one at an address keeps its style and about line
+    /// where it runs, and the page says whose they are, read-only. The Shell
+    /// cards row is live there only where Settings told the key. The page's
+    /// help line is under the pointer on the first band's name.
     pub(crate) fn agents_you_page(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<Div> {
         let help = "how this yard's agents work with you, and the line they know about you";
         let mono = select::mono(cx);
@@ -713,12 +713,12 @@ impl Footplate {
         let operator = self.model.as_ref().is_some_and(Model::is_operator);
         let names = page_names([STYLE, ABOUT, super::shellcards::NAME], mono.as_ref(), cx);
         // The Shell cards band stands under the page's own, for the
-        // operator's window: it turns on a yard of this machine, and a yard
-        // at an address says where it stands. An entry that names no yard
-        // home changes nothing.
+        // operator's window: it turns by the yard's call, so on a yard at
+        // an address when Settings told the key, as on one of this machine,
+        // where the page's own bands are read-only. An entry that names no
+        // yard home changes nothing.
         let shell_cards = match &switch_for {
-            SwitchFor::Near(_) => self.shell_cards_row(true, names, palette, cx),
-            SwitchFor::Far => self.shell_cards_row(false, names, palette, cx),
+            SwitchFor::Near(_) | SwitchFor::Far => self.shell_cards_row(names, palette, cx),
             SwitchFor::NoHome => None,
         };
         let band = |thing: Thing| thing_band(thing, names, mono.as_ref(), palette);

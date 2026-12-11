@@ -165,9 +165,8 @@ pub struct State {
     pub telemetry_unserved: bool,
     /// Whether the yardmaster may file a shell card, as the settings read:
     /// `true` alone is on. The yard tells it to a device of the operator
-    /// alone, and to any other it reads off, which the window offers no
-    /// switch for.
-    pub shell_cards: bool,
+    /// alone; `None` is an older yard or a non-operator's window.
+    pub shell_cards: Option<bool>,
     /// Of a yard at an address: who it says this device is. The window
     /// names the yard by it; the model reads nothing of it.
     pub yard: Option<Me>,
@@ -2505,8 +2504,9 @@ pub struct Model {
     /// stays read-only until the yard is read whole.
     telemetry_read_only: bool,
     /// Whether the yardmaster may file a shell card: as the settings read,
-    /// then as a `setting_changed` or the switch's own answer says.
-    shell_cards: bool,
+    /// then as a `setting_changed` or the switch's own answer says. `None`
+    /// keeps a far yard from before the key read-only.
+    shell_cards: Option<bool>,
     /// What the Shell cards switch's last change came to where the yard
     /// did not take it, in words; `None` where it took it or none was made.
     shell_cards_said: Option<String>,
@@ -5032,16 +5032,15 @@ impl Model {
         false
     }
 
-    /// Whether the settings offer the Shell cards switch: the window runs
-    /// as the yard's operator, to whom alone the yard tells it. A yard
-    /// from before the switch tells none, and reads off: its refusal of
-    /// the change says so.
+    /// Whether this window is the operator's, who alone is shown the Shell
+    /// cards row. On a far yard, `shell_cards` being `None` leaves that row
+    /// read-only because the yard did not tell this setting.
     pub fn shell_cards_offered(&self) -> bool {
         self.is_operator()
     }
 
     /// Whether the yardmaster may file a shell card, as last told.
-    pub fn shell_cards(&self) -> bool {
+    pub fn shell_cards(&self) -> Option<bool> {
         self.shell_cards
     }
 
@@ -5053,7 +5052,7 @@ impl Model {
 
     /// The switch as the yard answered its change: it stands as it is now.
     pub fn shell_cards_set(&mut self, change: &api::SwitchChange) {
-        self.shell_cards = change.is;
+        self.shell_cards = Some(change.is);
         self.shell_cards_said = None;
     }
 
@@ -10648,7 +10647,7 @@ impl Model {
             // the switch stands as it says.
             "setting_changed" if e.text("key") == SHELL_CARDS => {
                 if self.is_operator() && !e.text("value").is_empty() {
-                    self.shell_cards = e.text("value") == "true";
+                    self.shell_cards = Some(e.text("value") == "true");
                     self.shell_cards_said = None;
                 }
                 Vec::new()

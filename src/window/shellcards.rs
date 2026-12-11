@@ -5,8 +5,10 @@
 //! tells it to no one else. Off goes at once; on is weighty, so the switch
 //! opens the popover that asks first (`agents::confirm_popover`), floated at
 //! the switch by `agents::kit_hang`, and only its Turn on sends `SetSwitch`
-//! with `weighed`. A yard at an address shows where the switch stands,
-//! read-only, and where it is changed.
+//! with `weighed`. A yard at an address that tells the setting turns it
+//! the same way: the yard serves `SetSwitch` on its listener to a device
+//! of the operator, so the switch goes by the call wherever the window
+//! reaches the yard from. One that does not tell it keeps its read-only row.
 
 use gpui::{Context, Div, ParentElement, Styled, div, prelude::*};
 
@@ -28,63 +30,66 @@ pub(crate) const NAME: &str = "Shell cards";
 impl Footplate {
     /// The band under Agents & you, or none where it is not drawn
     /// ([`Footplate::shell_cards_shown`]), its name in a column `names` rems
-    /// wide as the page's others. `near` is a yard of this machine, whose
-    /// switch turns; one at an address shows the state alone, with where it
-    /// is changed under the pointer. The sentence stays on the band, since
-    /// it is what the switch is turned on under.
+    /// wide as the page's others. A yard at an address that told the setting
+    /// has a live switch too; one that did not keeps its read-only state and
+    /// tip. The sentence stays on the band, since it is what the switch is
+    /// turned on under.
     pub(crate) fn shell_cards_row(
         &self,
-        near: bool,
         names: f32,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let on = self.shell_cards_shown()?;
         let model = self.model.as_ref()?;
-        let control = match near {
-            true => {
-                let switch = switch_control(
-                    "shell cards switch".to_string(),
-                    on,
-                    match on {
-                        true => "Turn off".to_string(),
-                        false => "Turn on…".to_string(),
-                    },
-                    Some(cx.listener(move |this, _: &bool, window, cx| {
-                        // The kit's Switch focuses itself on a click: the
-                        // window's keys go back to the window.
-                        window.focus(&this.focus, cx);
-                        this.shell_cards_pull(cx);
-                    })),
-                );
-                let popover = self.shell_cards_confirm.then(|| {
-                    confirm_popover(
-                        "shell cards confirm".to_string(),
-                        "turn on",
-                        SHELL_CARDS_SENTENCE.to_string(),
-                        "Turn on",
-                        palette,
-                        cx,
-                        Footplate::shell_cards_cancel,
-                        |this, cx| this.shell_cards_turn(true, cx),
-                    )
-                });
-                kit_hang(
-                    div().flex_none().child(switch),
-                    SPOT.to_string(),
-                    &self.panel_spots,
-                    popover,
+        let can_turn = match self.switch_for() {
+            SwitchFor::Near(_) => true,
+            SwitchFor::Far => model.shell_cards().is_some(),
+            SwitchFor::NoHome => false,
+        };
+        let control = if can_turn {
+            let switch = switch_control(
+                "shell cards switch".to_string(),
+                on,
+                match on {
+                    true => "Turn off".to_string(),
+                    false => "Turn on…".to_string(),
+                },
+                Some(cx.listener(move |this, _: &bool, window, cx| {
+                    // The kit's Switch focuses itself on a click: the
+                    // window's keys go back to the window.
+                    window.focus(&this.focus, cx);
+                    this.shell_cards_pull(cx);
+                })),
+            );
+            let popover = self.shell_cards_confirm.then(|| {
+                confirm_popover(
+                    "shell cards confirm".to_string(),
+                    "turn on",
+                    SHELL_CARDS_SENTENCE.to_string(),
+                    "Turn on",
+                    palette,
+                    cx,
+                    Footplate::shell_cards_cancel,
+                    |this, cx| this.shell_cards_turn(true, cx),
                 )
-                .into_any_element()
-            }
-            false => div()
+            });
+            kit_hang(
+                div().flex_none().child(switch),
+                SPOT.to_string(),
+                &self.panel_spots,
+                popover,
+            )
+            .into_any_element()
+        } else {
+            div()
                 .debug_selector(|| "shell cards state".to_string())
                 .flex_none()
                 .child(match on {
                     true => "on",
                     false => "off",
                 })
-                .into_any_element(),
+                .into_any_element()
         };
         let said = model.shell_cards_said();
         let mut thing = Thing::new("shell cards", NAME, palette);
@@ -98,7 +103,7 @@ impl Footplate {
             false => Tone::Quiet,
         };
         thing.edge = said.is_some().then(|| failed_edge(palette));
-        if !near {
+        if !can_turn {
             thing.tip = Some(format!(
                 "Changed on {}, with yardr settings set {SHELL_CARDS}.",
                 self.yard
@@ -140,7 +145,7 @@ impl Footplate {
         let drawn = model.shell_cards_offered()
             && self.down.is_none()
             && !matches!(self.switch_for(), SwitchFor::NoHome);
-        drawn.then(|| model.shell_cards())
+        drawn.then(|| model.shell_cards().unwrap_or(false))
     }
 
     /// A press on the switch: on turns off at once; off asks first, and
@@ -153,10 +158,15 @@ impl Footplate {
         let Some(model) = self.model.as_ref() else {
             return;
         };
-        if !model.shell_cards_offered() {
+        let can_turn = match self.switch_for() {
+            SwitchFor::Near(_) => true,
+            SwitchFor::Far => model.shell_cards().is_some(),
+            SwitchFor::NoHome => false,
+        };
+        if !model.shell_cards_offered() || !can_turn {
             return;
         }
-        match model.shell_cards() {
+        match model.shell_cards().unwrap_or(false) {
             true => self.shell_cards_turn(false, cx),
             // A press on the switch with the popover open first shuts it
             // as a press outside it, then opens it again here: it stays.

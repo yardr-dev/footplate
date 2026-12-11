@@ -191,7 +191,10 @@ impl Footplate {
         // The Shell cards confirm shot opens the popover at the switch, as
         // a press on the switch while it is off does.
         #[cfg(debug_assertions)]
-        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("yard-shell-cards-confirm") {
+        if matches!(
+            std::env::var("FOOTPLATE_SHOT").as_deref(),
+            Ok("yard-shell-cards-confirm" | "yard-shell-cards-far-confirm")
+        ) {
             this.shell_cards_confirm = true;
         }
         #[cfg(debug_assertions)]
@@ -1818,14 +1821,18 @@ impl Footplate {
                         }
                         // The Yard view's Agents & you, of the operator and
                         // a member, with its Shell cards row off, its confirm
-                        // open, on, and refused by a yard from before the switch.
+                        // open, on, and refused by a yard from before the
+                        // switch, and off, confirm and on at an address.
                         Ok(
                             "yard-agents-you"
                             | "yard-agents-you-member"
                             | "yard-shell-cards"
                             | "yard-shell-cards-confirm"
                             | "yard-shell-cards-on"
-                            | "yard-shell-cards-old",
+                            | "yard-shell-cards-old"
+                            | "yard-shell-cards-far"
+                            | "yard-shell-cards-far-confirm"
+                            | "yard-shell-cards-far-on",
                         ) => {
                             self.agents_open = true;
                             self.agents_entry = super::yard::YardEntry::AgentsYou;

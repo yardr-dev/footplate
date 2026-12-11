@@ -74,6 +74,9 @@ const SLOW_RETRIES: u32 = 1;
 /// wrap one Noise message. The yard's answer is small; do not let a
 /// relay turn either response into an unbounded read.
 const PAIR_ANSWER_LIMIT: usize = 64 << 10;
+/// The web view's `/health` is a few builds and times: what reads past
+/// this is no view's health.
+const HEALTH_LIMIT: usize = 16 << 10;
 const SEALED_HANDSHAKE_ANSWER_LIMIT: usize = 65535;
 /// The edge carries sealed answers in a 16 MiB body, ciphertext and
 /// framing included.
@@ -2730,6 +2733,30 @@ pub struct BeadNote {
     pub files: Vec<BlobRef>,
 }
 
+/// A published page as `Pages` lists it: the page bead's handle and title,
+/// who it is for, its current version and when and by whom that was
+/// published, and whether it is shared with the yard's users. The page
+/// itself, its versions and comments, is the page bead ([`Client::page`]).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct PageRow {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    /// Who the page is for; empty reads as the yard's operator.
+    #[serde(default)]
+    pub originator: String,
+    #[serde(default)]
+    pub version: u64,
+    /// When the current version was published (RFC 3339).
+    #[serde(default)]
+    pub published_at: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub shared: bool,
+}
+
 /// One bead whole: body, stage, labels, notes and its asks.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct Bead {
@@ -2751,6 +2778,9 @@ pub struct Bead {
     /// the yard then refuses on a closed bead is said in its words.
     #[serde(default)]
     pub status: String,
+    /// On a published page, the bead that published it; empty otherwise.
+    #[serde(default)]
+    pub page_from: String,
 }
 
 /// One event of the stream. `data` depends on the kind, and a client passes
@@ -3106,6 +3136,43 @@ impl Address {
             respond(conn).ok().map(|(status, _)| status),
             here(&self.host),
         )
+    }
+
+    /// Who the web view at this base address acts as: the `view.as` of
+    /// its `/health`, the user `yardr web serve --as` started it as. Empty
+    /// where it says none (a view of logins, or one started without
+    /// `--as`, leaves the field out), and None where nothing answered, or
+    /// what answered was no health of a view. A published page opens only
+    /// where this is the window's own user: the view shows its pages to
+    /// that user alone, and a page is never opened for another.
+    pub fn view_as(&self) -> Option<String> {
+        #[derive(Deserialize)]
+        struct Health {
+            view: HealthView,
+        }
+        #[derive(Deserialize)]
+        struct HealthView {
+            #[serde(default, rename = "as")]
+            acts_as: String,
+        }
+        let mut conn = self.connect(Some(CALL_TIMEOUT)).ok()?;
+        conn.write_all(
+            format!(
+                "GET {}/health HTTP/1.1\r\nHost: {}\r\nUser-Agent: {CLIENT}\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
+                self.path, self.authority
+            )
+            .as_bytes(),
+        )
+        .and(conn.flush())
+        .ok()?;
+        let (status, mut body) = respond(conn).ok()?;
+        if status != 200 {
+            return None;
+        }
+        let bytes = read_bounded(&mut body, HEALTH_LIMIT).ok()?;
+        serde_json::from_slice::<Health>(&bytes)
+            .ok()
+            .map(|health| health.view.acts_as)
     }
 
     /// The browser's URL for the page `hash` at this base address: the
@@ -5925,6 +5992,21 @@ impl Client {
         self.answer("Bead", json!({ "bead": bead }))
     }
 
+    /// The published pages `viewer` may read, newest publication first, as
+    /// the yard lists them. Over the network the yard serves the device's
+    /// own user whatever is named; through the edge it lists none.
+    pub fn pages(&self, viewer: &str) -> Result<Vec<PageRow>> {
+        self.answer("Pages", json!({ "viewer": viewer }))
+    }
+
+    /// One published page whole, as `viewer` may read it: the page bead,
+    /// whose notes with files are its versions, oldest first, and whose
+    /// notes with none are its comments. A page `viewer` may not read is
+    /// answered as missing (not-found), as one that is not there.
+    pub fn page(&self, id: &str, viewer: &str) -> Result<Bead> {
+        self.answer("Bead", json!({ "bead": id, "viewer": viewer }))
+    }
+
     /// Picks an option with words alongside, or answers an ask with no
     /// options with words (no `picks`). Words alone on an ask with options
     /// are refused, and go as a plain note instead. One pick goes as
@@ -6850,6 +6932,7 @@ const READS: &[&str] = &[
     "DevicePairState",
     "Bead",
     "Conversation",
+    "Pages",
 ];
 
 /// Whether the call `method` only reads.

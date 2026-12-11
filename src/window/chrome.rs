@@ -948,6 +948,11 @@ impl Footplate {
     /// held aside, with no row open, and goes on being followed; where
     /// `keep` says not, it is followed no longer.
     pub(crate) fn leave_yard(&mut self, to: &str, keep: bool, cx: &mut Context<Self>) {
+        // The Pages list, its view identity and its comment field belong to
+        // the yard that is left. A pending call's answer is dropped when the
+        // opening changes, so leave no page or in-flight state on the next
+        // yard's screen.
+        self.pages = super::pages::Pages::default();
         // A voice session is of the conversation it was started in, in the
         // yard that is left: it ends, and is held with nothing.
         self.end_voice(cx);
@@ -1733,6 +1738,14 @@ impl Footplate {
                         Ok("agents-groups") => {
                             self.agents_open = true;
                             self.agents_entry = super::yard::YardEntry::Groups;
+                        }
+                        // The Pages sheet over the yardmaster's
+                        // conversation, as a press on its item leaves it:
+                        // its note box is made as the frame is drawn.
+                        Ok("pages" | "pages-held") => {
+                            self.pages.open = true;
+                            self.read_pages(cx);
+                            self.ask_view_as(cx);
                         }
                         // The held Providers frame's three states: Muse's ⋯
                         // menu open, as a press leaves it; Codex's off
@@ -4784,6 +4797,9 @@ impl Footplate {
         if self.agents_shown() {
             return self.toggle_agents(window, cx);
         }
+        if self.pages_shown() {
+            return self.toggle_pages(window, cx);
+        }
         if let Some(first_run) = self.first_run.clone() {
             return first_run.update(cx, |first_run, cx| first_run.leave(cx));
         }
@@ -4928,7 +4944,7 @@ impl Footplate {
     /// nothing of the row it covers is laid out, scrolled, answered or
     /// told of as seen.
     pub(crate) fn sheet_open(&self) -> bool {
-        self.settings_open || self.agents_shown()
+        self.settings_open || self.agents_shown() || self.pages_shown()
     }
 
     /// Shuts the sheet that stands where the conversation is, whichever:
@@ -4936,6 +4952,7 @@ impl Footplate {
     pub(crate) fn shut_sheets(&mut self) {
         self.settings_open = false;
         self.agents_open = false;
+        self.pages.open = false;
     }
 
     /// Shows the settings where the conversation is, or what was open
@@ -4946,6 +4963,7 @@ impl Footplate {
         self.settings_open = !self.settings_open;
         // One sheet stands at a time.
         self.agents_open = false;
+        self.pages.open = false;
         self.sheet_changed(cx);
         // Voice opens onto its section: the microphones it offers are read,
         // so that the one chosen shows by its name.
@@ -7209,6 +7227,7 @@ impl Footplate {
                 .is_some()
                 .then(|| self.feedback_tile(palette, cx)),
         )
+        .children((self.model.is_some() && self.yard_open()).then(|| self.pages_tile(palette, cx)))
         .children(providers.map(|needing| self.agents_tile(needing, palette, cx)))
         .child(
             div()
@@ -7924,6 +7943,8 @@ impl Footplate {
 fn shot_view() -> Option<Reach> {
     match std::env::var("FOOTPLATE_SHOT").as_deref() {
         Ok("page")
+        | Ok("pages")
+        | Ok("pages-held")
         | Ok("mail")
         | Ok("image")
         | Ok("image-menu")

@@ -156,6 +156,19 @@ fn reaches_with(address: &api::Address, answer: impl FnOnce(&api::Address) -> Re
     answer(address)
 }
 
+/// Who the web view at `address` acts as ([`api::Address::view_as`]),
+/// with the usual view on this machine asked by no test, as [`reaches`]
+/// asks none.
+pub(crate) fn acts_as(address: &api::Address) -> Option<String> {
+    #[cfg(test)]
+    if let Ok(view) = api::Address::parse_view(crate::settings::WEB_VIEW)
+        && address.is(&view)
+    {
+        return None;
+    }
+    address.view_as()
+}
+
 /// A draft that did not go: all of it, to be put back, with the attachment
 /// that kept it, if it was one, and why.
 pub(crate) struct Unsent {

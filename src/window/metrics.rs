@@ -126,10 +126,10 @@ pub(crate) const WINDOW_MIN: f32 = 560. + RAIL;
 
 /// The window's shortest height in pixels, which main.rs sets as its
 /// minimum beside [`WINDOW_MIN`]: the 360 the rail's foot held Feedback and
-/// the gear in under a Mac's title bar, and what the Yard tile takes
-/// between them ([`RAIL_WORD_TILE`]). The tests of the narrowest window read
-/// this number too.
-pub(crate) const WINDOW_MIN_H: f32 = 360. + RAIL_WORD_TILE;
+/// the gear in under a Mac's title bar, and what the Pages and Yard tiles
+/// take between them ([`RAIL_WORD_TILE`] each). The tests of the narrowest
+/// window read this number too.
+pub(crate) const WINDOW_MIN_H: f32 = 360. + 2. * RAIL_WORD_TILE;
 
 /// A rail tile's width in pixels: the glyph with its label under it, in
 /// the rail with its padding on both sides, 6 + 52 + 6.

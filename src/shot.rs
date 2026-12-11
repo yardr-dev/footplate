@@ -240,6 +240,8 @@ pub const STATES: &[&str] = &[
     "settings-voice-list",
     "settings-voice-microphone",
     "yard-telemetry",
+    "pages",
+    "pages-held",
     "yard-telemetry-off",
     "yard-start-at-login",
     "yard-start-at-login-on",
@@ -439,6 +441,44 @@ fn shot_layout(look: u8) -> Vec<u8> {
         .write_to(&mut out, image::ImageFormat::Png)
         .expect("a picture in memory writes");
     out.into_inner()
+}
+
+/// The list the Pages shots read: the newest first once the window sorts
+/// it, as a yard might send it in any order.
+fn shot_page_rows() -> String {
+    json!({"result": [
+        {"id": "pg-release", "title": "Release notes, 0.12", "originator": "jo", "version": 1,
+         "published_at": "2026-11-20T09:30:00Z", "author": "assembly"},
+        {"id": "pg-weekly", "title": "Weekly summary", "originator": "jo", "version": 2,
+         "published_at": "2026-12-10T16:05:00Z", "author": "yardmaster", "shared": true},
+        {"id": "pg-mockup", "title": "Settings mockup", "originator": "jo", "version": 3,
+         "published_at": "2026-12-04T11:12:00Z", "author": "muse-builders"}
+    ]})
+    .to_string()
+}
+
+/// The page the Pages shots show: two versions and a comment, published
+/// from a bead.
+fn shot_page() -> String {
+    let html = |hash: &str, bytes: u64| json!({"hash": hash, "type": "text/html; charset=utf-8", "bytes": bytes, "name": "index.html"});
+    json!({"result": {
+        "id": "pg-weekly", "title": "Weekly summary", "stage": "published", "status": "open",
+        "page_from": "footplate-1wmf",
+        "notes": [
+            {"seq": 2, "kind": "note", "author": "yardmaster", "text": "The week in one page.",
+             "at": "2026-12-09T15:40:00Z", "files": [html(&"cd".repeat(32), 14200)]},
+            {"seq": 4, "kind": "note", "author": "jo", "text": "Can it show the landing times too?",
+             "at": "2026-12-09T17:02:00Z"},
+            {"seq": 6, "kind": "note", "author": "yardmaster",
+             "text": "With the landing times, and the chart of the week.",
+             "at": "2026-12-10T16:05:00Z", "files": [
+                html(&"ab".repeat(32), 18400),
+                {"hash": IMAGE_HASH, "type": "image/png", "bytes": IMAGE.len(), "name": "week.png"},
+                {"hash": "12".repeat(32), "type": "text/csv", "bytes": 2048, "name": "landings.csv"}
+             ]}
+        ]
+    }})
+    .to_string()
 }
 
 /// The image in the `page`, `mail`, `image` and `image-menu` states, and its
@@ -2582,6 +2622,15 @@ fn populate(yard: &Yard, state: &str) {
             );
         }
     }
+    // The Pages shots: two pages, the newer shared and shown, with two
+    // versions (the current one a page, an image and a file) and a comment.
+    // The view is taken as acting as jo, or as another user where Open is
+    // held (`pages::shot_view_as`).
+    if matches!(state, "pages" | "pages-held") {
+        yard.blob(IMAGE_HASH, IMAGE);
+        yard.answer("Pages", &shot_page_rows());
+        yard.answer_for("Bead", "bead", "pg-weekly", &shot_page());
+    }
     match state {
         // The yard at an address is opened from the settings, not from
         // this yard, and the settings open over a running one, each
@@ -2606,6 +2655,8 @@ fn populate(yard: &Yard, state: &str) {
         // draft that a screenshot the edge would not carry is marked on.
         "yardmaster"
         | "far"
+        | "pages"
+        | "pages-held"
         | "settings"
         | "settings-appearance"
         | "settings-yards"
@@ -7061,6 +7112,8 @@ mod tests {
             match *state {
                 "yardmaster"
                 | "far"
+                | "pages"
+                | "pages-held"
                 | "settings"
                 | "settings-appearance"
                 | "settings-yards"

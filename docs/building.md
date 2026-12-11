@@ -435,6 +435,11 @@ whose help says how a yard behind the edge is entered), `yard-telemetry`
 `yard-start-at-login` (the Yard view on Start at login, off, its yardr's
 services not installed) and `yard-start-at-login-on` (that entry on, the
 shot's yardr saying both services are installed),
+`pages` (the Pages list, newest first, and its newest page beside it: two
+versions, the current one's page with Open, its image and its file, and a
+comment under them; the view taken as acting as the window's user) and
+`pages-held` (the same with the view taken as acting as another user, so that
+Open stands disabled with its line),
 `stopped` (the head with a stopped
 yard), `far` (a yard at an address, away), `settings` (the settings
 on each of their sections: `settings` is this window, and

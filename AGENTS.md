@@ -476,6 +476,24 @@ The window, its state and the yard:
     floor is `WINDOW_MIN` wide and `WINDOW_MIN_H` high: the 360 the rail's
     foot held Feedback and the gear in under a Mac's title bar, and the
     `RAIL_WORD_TILE` of the Yard tile between them.
+  - `src/window/pages.rs`: the Pages sheet (`Footplate::pages`, a `Pages`;
+    `pages_shown`, `toggle_pages`, `OpenPages` on `secondary-shift-p`), a
+    fourth sheet beside the settings and the Yard view (in `sheet_open`,
+    `shut_sheets` and `leave`), opened from the rail's "Pages" word over
+    "Yard" (`pages_tile`): the list of `Client::pages` newest first
+    (`newest_first`) in the list column, and the page shown beside it
+    (`page_pane`), read by `Client::page` as the window's user, so that a
+    page not theirs reads as missing: its versions (`versions`: notes with
+    files, oldest first; any shown by `pick_version`), whose images and
+    files `bead.rs`'s `picture` draws as a note's, its `page_from` by
+    `bead_url`, its comments (`comments`: notes with none) and the note box,
+    a kit `Textarea` whose Enter or Comment sends `AddNote` with no files
+    (`send_comment`). A version's page opens by `page_url` on the web view
+    only where `open_gate` lets it: the view's `/health` `view.as`
+    (`api::Address::view_as`, asked by `ask_view_as` through `rail.rs`'s
+    `acts_as`, which no test asks of the usual view) is the window's own
+    user; else Open stands disabled with the line that says why. The rules
+    are plain functions tested with no screen.
   - `src/window/panel.rs`: the reading pane's column, day breaks and rows,
     and the panel's heads, tracks and cards.
   - `src/window/providers.rs`: the Providers page of the Agents view

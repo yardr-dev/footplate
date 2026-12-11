@@ -668,8 +668,9 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | `cmd+y` (`ctrl+y` on Linux), a click on the line under your name | lists the yards under the head: the arrows move, Enter opens the yard they are on, `esc` or a click outside the list leaves |
 | `cmd+1`–`cmd+9` (`ctrl` on Linux) | opens the yard at that place in the list, from anywhere |
 | `cmd+,` (`ctrl+,` on Linux), a click on "settings" | shows the settings where the conversation is, and what was open again; so does `esc` there |
-| a click on "Feedback", at the rail's foot above "Yard" (above "settings" where that is not drawn), where it is offered | opens [the Feedback form](#feedback) over the window; Enter sends it, `esc` or a click outside shuts it |
-| `cmd+shift+y` (`ctrl+shift+y` on Linux), a click on "Yard", at the rail's foot directly above "settings" (under "Feedback" where that is offered), in every window with a yard open | opens [the Yard view](#yard) where the list and the conversation are, on the entry last shown, and asks the yard again; the window holds the keys while it shows, and `esc`, the key again or another click on the item goes back |
+| a click on "Feedback", at the rail's foot above "Pages" (above "settings" where neither is drawn), where it is offered | opens [the Feedback form](#feedback) over the window; Enter sends it, `esc` or a click outside shuts it |
+| `cmd+shift+p` (`ctrl+shift+p` on Linux), a click on "Pages", at the rail's foot above "Yard", in every window whose yard answers | opens [the Pages list](#pages) where the list and the conversation are, and reads it; `esc`, the key again or another click on the item goes back |
+| `cmd+shift+y` (`ctrl+shift+y` on Linux), a click on "Yard", at the rail's foot directly above "settings" (under "Pages" and "Feedback"), in every window with a yard open | opens [the Yard view](#yard) where the list and the conversation are, on the entry last shown, and asks the yard again; the window holds the keys while it shows, and `esc`, the key again or another click on the item goes back |
 | `cmd+=`, `cmd+-`, `cmd+0` (`ctrl` on Linux) | the text a pixel larger, smaller, the usual size |
 | `cmd+shift+l` (`ctrl+shift+l` on Linux) | the next of auto, light, dark |
 | `cmd+q` (`ctrl+q` on Linux) | quits. On Linux so does closing the window, with the tray's item on or off; on macOS closing hides footplate while the menu bar item is on, and quits while it is off ([Closing the window](#closing-the-window)) |
@@ -1251,12 +1252,56 @@ removing stages and the yardmaster's column are other beads'; a stage's
 group is chosen in the drawer's Group tab (Served by), and the yard's
 default routes in [Yard](#yard)'s Routing.
 
+## Pages
+
+A page is what an agent published for you with `yardr page publish`: a page
+of HTML, with the images and files beside it, that the yard keeps as versions.
+In every window whose yard answers, a word stands at the rail's foot,
+"Pages", above "Yard". It opens the list of the pages published for you,
+newest first, where the list and the conversation were, and so does
+`cmd+shift+p` (`ctrl+shift+p` on Linux), which shuts it again, as `esc` does.
+Each row is the page's title over its version, who published it and when, and
+`shared` at its right where the page is shared with the yard's users. The
+first is shown beside the list, and a press on another shows that one. With no
+page the list says "No pages yet. An agent publishes one with yardr page
+publish.", and so does every window that reaches its yard through the edge:
+no page crosses the edge, and the yard lists none there.
+
+The page beside the list is its title, whom it is for, `shared` where it is,
+and the bead that published it, which opens on the yard's web view. Under that
+stands the version shown, the current one first: its words, its page with its
+size and **Open**, its images drawn as a note's are, and its other files, each
+with the Open and Save of a note's file, which take it through the browser.
+Where the page has more than one version they are listed, newest first, and a
+press shows that one, the current one or any before it. Under them stand the
+comments, oldest first, and the note box: Enter or **Comment** sends what it
+holds as a note on the page, with no files, which the yard takes to whoever
+published it; what the yard refuses stays in the box, with its words under it.
+
+Open hands the browser the page on the yard's web view (`<view>/blobs/<hash>`),
+and only where the view acts as you: the window reads the view's `/health`
+as the list opens, and its `view.as` (the user `yardr web serve --as` started
+the view as) must be your own user. The view serves a page to that user alone,
+so the window opens none for another, and makes no token and no signed
+address. Where the view acts as another user, Open stands disabled with "Open
+this as <user> in the yard's view"; where it acts as none (a view of logins,
+one started without `--as`, or no view at all), with "Start the view with
+yardr web serve --as <you> to open pages". Where it opens, the line under it
+says "The first time, open the address yardr web serve printed.": a browser
+that has never had the view's cookie is answered a missing page, and that
+address gives it the cookie.
+
+A page the yard does not list for you is not shown, and one opened by its id
+that is not yours to read says "This page is missing.". Share, unshare and
+erase are the command line's (`yardr page`), not the window's.
+
 ## Yard
 
 In every window with a yard open, answering or away, a word stands at the
-rail's foot, "Yard", directly above the settings' gear, with Feedback above it
-where that is offered: the two places stand together, and Feedback, which
-opens a form and is no place, stands over them. It opens the open yard's own
+rail's foot, "Yard", directly above the settings' gear, with Pages above it
+where the yard answers and Feedback above that where it is offered: the two
+places stand together, and Feedback, which opens a form and is no place,
+stands over them. It opens the open yard's own
 sheet, and so does `cmd+shift+y` (`ctrl+shift+y` on Linux), which shuts it
 again: what is the open yard's and not the window's, built as the modes are:
 a list column of entries, 220 pixels wide where the modes' list is 288, and

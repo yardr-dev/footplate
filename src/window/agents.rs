@@ -1523,6 +1523,7 @@ impl Footplate {
         self.agents_band = None;
         // One sheet stands at a time.
         self.settings_open = false;
+        self.pages.open = false;
         self.sheet_changed(cx);
         // The operator's pages read the yard as they open; nothing else of
         // the view asks it.

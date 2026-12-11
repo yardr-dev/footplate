@@ -43,6 +43,7 @@ mod invite;
 mod keys;
 mod line;
 mod metrics;
+mod pages;
 mod panel;
 mod providers;
 mod rail;
@@ -112,6 +113,7 @@ actions!(
         Leave,
         OpenSettings,
         OpenYard,
+        OpenPages,
         OpenAbout,
         Larger,
         Smaller,
@@ -309,6 +311,8 @@ pub fn bind_keys(cx: &mut App) {
         // The open yard's own sheet: shifted from the key that lists the
         // yards.
         key("secondary-shift-y", OpenYard, None, cx),
+        // The pages published for the person, as the Yard's sheet is.
+        key("secondary-shift-p", OpenPages, None, cx),
         key("secondary-=", Larger, None, cx),
         key("secondary-+", Larger, None, cx),
         key("secondary--", Smaller, None, cx),
@@ -685,6 +689,9 @@ pub struct Footplate {
     /// with the settings. It is the rail's Agents item, and not the
     /// settings' "Agents and you" section.
     agents_open: bool,
+    /// The Pages sheet: the pages published for the person, its list and
+    /// the page shown, for the run of the window.
+    pages: pages::Pages,
     /// Which Yard view entry it shows. Shutting the view
     /// leaves it, so that the view opens again on the entry last shown in
     /// this run of the window; it is kept nowhere else.
@@ -1191,6 +1198,8 @@ impl Footplate {
         Self::on_app_action::<OpenSettings>(window, cx, Self::toggle_settings);
         // The Yard sheet, the settings' neighbour, is opened as they are.
         Self::on_app_action::<OpenYard>(window, cx, Self::toggle_agents);
+        // So is the Pages sheet.
+        Self::on_app_action::<OpenPages>(window, cx, Self::toggle_pages);
         // The application menu's About, which no key opens.
         Self::on_app_action::<OpenAbout>(window, cx, Self::show_about);
         Self::on_app_action::<Larger>(window, cx, |this, _, cx| this.resize(1, cx));
@@ -1392,6 +1401,7 @@ impl Footplate {
             unkept: None,
             settings_open: false,
             agents_open: false,
+            pages: pages::Pages::default(),
             agents_entry: YardEntry::default(),
             agents_stage: None,
             providers_menu: None,
@@ -1585,6 +1595,9 @@ impl Render for Footplate {
         // The kit's theme follows the look and the text size from here,
         // since every change of either draws the window again.
         crate::theme::kit_follow(palette, self.settings.rem(), cx);
+        // The Pages sheet's note box, where a shot opened the sheet with no
+        // window at hand.
+        self.pages_box(window, cx);
         // On a card the window holds the keys to pick with, and the line to
         // type words in: with the focus in the line those keys are text.
         let context = match self.model.as_ref().and_then(|m| m.selected().cloned()) {
@@ -1885,6 +1898,11 @@ impl Render for Footplate {
             // and the chosen entry's pane beside it.
             (None, Some(model)) if self.agents_shown() => {
                 root.children(self.yard_view(Some(model), palette, top, window, cx))
+            }
+            // The Pages sheet stands there likewise: its list column and the
+            // page shown.
+            (None, Some(_)) if self.pages_shown() => {
+                root.children(self.pages_view(palette, top, window, cx))
             }
             // The yard answers before its first run is over: its rows are
             // there, and the first run where a conversation will be.
@@ -8182,6 +8200,375 @@ yardr.dev
         assert_eq!(
             opened.borrow().last(),
             Some(&format!("{base}/y/mac/blobs/{page}"))
+        );
+    }
+
+    /// A web view on a port of its own whose `/health` says it acts as
+    /// `acts_as` (no `as` where None, as a view of logins says), answering
+    /// its front page and every other route the same: its base address.
+    fn view_acting_as(acts_as: Option<&str>) -> String {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let view = match acts_as {
+            Some(who) => json!({"build": "1904417", "as": who}),
+            None => json!({"build": "1904417"}),
+        };
+        let body = json!({"status": "ok", "view": view}).to_string();
+        let reply = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        std::thread::spawn(move || {
+            for mut conn in listener.incoming().flatten() {
+                let mut asked = [0u8; 1024];
+                let _ = conn.read(&mut asked);
+                let _ = conn.write_all(reply.as_bytes());
+            }
+        });
+        base
+    }
+
+    /// The page `pg-new` as the yard answers it: two versions (the first a
+    /// page alone, the current one a page, an image and a file), the bead
+    /// that published it, and `comments` after them.
+    fn page_bead(page: &str, image: &str, file: &str, comments: &[(u64, &str)]) -> String {
+        let html = |hash: &str| json!({"hash": hash, "type": "text/html; charset=utf-8", "bytes": 2048, "name": "index.html"});
+        let mut notes = vec![
+            json!({"seq": 2, "kind": "note", "author": "yardmaster", "text": "first cut",
+                   "at": "2026-12-01T09:30:00Z", "files": [html(&"cd".repeat(32))]}),
+            json!({"seq": 5, "kind": "note", "author": "yardmaster", "text": "with the figures",
+            "at": "2026-12-02T09:30:00Z", "files": [
+                html(page),
+                {"hash": image, "type": "image/png", "bytes": 70, "name": "chart.png"},
+                {"hash": file, "type": "application/pdf", "bytes": 4096, "name": "figures.pdf"}
+            ]}),
+        ];
+        for (seq, text) in comments {
+            notes.push(
+                json!({"seq": seq, "kind": "note", "author": "jo", "text": text,
+                              "at": "2026-12-03T09:30:00Z"}),
+            );
+        }
+        json!({"result": {"id": "pg-new", "title": "Weekly summary", "stage": "published",
+                          "status": "open", "notes": notes, "page_from": "bead-src"}})
+        .to_string()
+    }
+
+    /// The list `Pages` answers: an older page first, as a yard might send
+    /// it, and the newer one shared.
+    fn page_rows() -> String {
+        json!({"result": [
+            {"id": "pg-old", "title": "Release notes", "originator": "jo", "version": 1,
+             "published_at": "2026-11-20T09:30:00Z", "author": "assembly"},
+            {"id": "pg-new", "title": "Weekly summary", "originator": "jo", "version": 2,
+             "published_at": "2026-12-02T09:30:00Z", "author": "yardmaster", "shared": true}
+        ]})
+        .to_string()
+    }
+
+    /// The window on `yard`, the yard's view at `base`, with the Pages sheet
+    /// open and its list and first page read.
+    fn pages_open<'a>(
+        yard: &Yard,
+        base: &str,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+        a_yard_of_jo(yard);
+        yard.answer("Conversation", r#"{"result": []}"#);
+        let (view, cx) = opened(yard, &[], cx);
+        set_view(&view, cx, base);
+        wait(cx, "the yard read", |cx| {
+            view.read_with(cx, |v, _| v.model.is_some() && v.down.is_none())
+        });
+        click_on(cx, "pages tile");
+        wait(cx, "the pages listed", |cx| {
+            view.read_with(cx, |v, _| matches!(v.pages.list, pages::Listed::Rows(_)))
+        });
+        (view, cx)
+    }
+
+    /// Whether a page opens now, or the line that says how it would.
+    fn page_gate(
+        view: &Entity<Footplate>,
+        cx: &mut VisualTestContext,
+    ) -> Option<Result<(), String>> {
+        view.read_with(cx, |v, _| v.page_gate())
+    }
+
+    #[gpui::test]
+    fn pages_list_newest_first_and_a_page_opens_where_the_view_acts_as_you(
+        cx: &mut TestAppContext,
+    ) {
+        let yard = Yard::start();
+        let (page, file) = ("ab".repeat(32), "12".repeat(32));
+        let image = fetch::sha256(&png());
+        yard.blob(&image, &png());
+        yard.answer("Pages", &page_rows());
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "pg-new",
+            &page_bead(&page, &image, &file, &[]),
+        );
+        let base = view_acting_as(Some("jo"));
+        let (view, cx) = pages_open(&yard, &base, cx);
+        assert!(view.read_with(cx, |v, _| v.pages_shown()));
+        // The list is the yard's, newest first, asked for the window's user;
+        // the shared page says so.
+        let ids = view.read_with(cx, |v, _| match &v.pages.list {
+            pages::Listed::Rows(rows) => rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>(),
+            _ => Vec::new(),
+        });
+        assert_eq!(ids, ["pg-new", "pg-old"]);
+        assert_eq!(yard.asked("Pages")[0]["viewer"], "jo");
+        assert!(drawn(cx, "page row pg-old"));
+        assert!(drawn(cx, "page shared pg-new"));
+        assert!(!drawn(cx, "page shared pg-old"));
+        // The newest is shown, read as the window's user: its current
+        // version, what it is for, and where it came from.
+        wait(cx, "the page read", |cx| drawn(cx, "page version 2"));
+        let asked = yard.asked("Bead");
+        assert!(
+            asked
+                .iter()
+                .any(|a| a["bead"] == "pg-new" && a["viewer"] == "jo")
+        );
+        assert!(drawn(cx, "page for"));
+        assert!(drawn(cx, "page from"));
+        // Its image draws as a note's does.
+        wait(cx, "the image", |cx| picture(&view, cx, &image) == "here");
+        assert!(drawn(cx, &format!("image open {image}")));
+        // The view acts as jo: Open hands the browser the inert page on the
+        // view, with the line for a browser the view never saw.
+        wait(cx, "the view's health", |cx| {
+            page_gate(&view, cx) == Some(Ok(()))
+        });
+        assert!(drawn(cx, &format!("page first time {page}")));
+        let opened = opened_pages(&view, cx);
+        click_on(cx, &format!("page open {page}"));
+        cx.run_until_parked();
+        assert_eq!(opened.borrow().as_slice(), [format!("{base}/blobs/{page}")]);
+        // Its other file opens for download, as a note's does.
+        wait(cx, "the web view", |cx| {
+            view_answered(&view, cx) == Some(Reach::Up)
+        });
+        click_on(cx, &format!("file open {file}"));
+        cx.run_until_parked();
+        assert_eq!(
+            opened.borrow().last(),
+            Some(&format!("{base}/blobs/{file}/figures.pdf"))
+        );
+        // page_from opens that bead on the view.
+        click_on(cx, "page from");
+        cx.run_until_parked();
+        assert_eq!(
+            opened.borrow().last(),
+            Some(&format!("{base}/beads/bead-src"))
+        );
+        // Any version is shown on a press, and opens as the current does.
+        click_on(cx, "page pick 1");
+        assert!(drawn(cx, "page version 1"));
+        let first = "cd".repeat(32);
+        click_on(cx, &format!("page open {first}"));
+        cx.run_until_parked();
+        assert_eq!(
+            opened.borrow().last(),
+            Some(&format!("{base}/blobs/{first}"))
+        );
+        // Nothing opened carries a token or a signature, and no call made
+        // one: each is the bare route.
+        for url in opened.borrow().iter() {
+            assert!(url.starts_with(&base) && !url.contains('?'), "{url}");
+        }
+        assert!(
+            yard.calls()
+                .iter()
+                .all(|c| !c.contains("Token") && !c.contains("Sign")),
+            "{:?}",
+            yard.calls()
+        );
+        // Another row shows that page.
+        click_on(cx, "page row pg-old");
+        assert_eq!(
+            view.read_with(cx, |v, _| v.page_shown()),
+            Some("pg-old".to_string())
+        );
+        // A Pages read and comment wait belong to this yard; leaving it
+        // closes and drops the sheet so the next yard cannot inherit either.
+        view.update(cx, |this, cx| {
+            this.pages.sending = true;
+            this.leave_yard("another yard", true, cx);
+        });
+        assert!(view.read_with(cx, |v, _| {
+            !v.pages_shown()
+                && !v.pages.open
+                && matches!(v.pages.list, pages::Listed::Asking)
+                && v.pages.picked.is_none()
+                && v.pages.page.is_none()
+                && matches!(v.pages.view_as, pages::ViewAs::Unasked)
+                && v.pages.comment.is_none()
+                && !v.pages.sending
+        }));
+    }
+
+    #[gpui::test]
+    fn a_comment_goes_as_a_note_with_no_files_and_shows_on_the_page(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (page, file) = ("ab".repeat(32), "12".repeat(32));
+        let image = fetch::sha256(&png());
+        yard.blob(&image, &png());
+        yard.answer("Pages", &page_rows());
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "pg-new",
+            &page_bead(&page, &image, &file, &[]),
+        );
+        yard.answer("AddNote", "{}");
+        let (view, cx) = pages_open(&yard, &view_acting_as(Some("jo")), cx);
+        wait(cx, "the page read", |cx| drawn(cx, "page version 2"));
+        assert!(!drawn(cx, "page comment 9"));
+        // The yard has the comment once it is noted.
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "pg-new",
+            &page_bead(&page, &image, &file, &[(9, "Looks right.")]),
+        );
+        click_on(cx, "page comment box");
+        cx.simulate_input("Looks right.");
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the comment noted", |_| {
+            !yard.asked("AddNote").is_empty()
+        });
+        let noted = yard.asked("AddNote");
+        assert_eq!(noted.len(), 1);
+        assert_eq!(noted[0]["bead"], "pg-new");
+        assert_eq!(noted[0]["text"], "Looks right.");
+        assert_eq!(noted[0]["actor"], "jo");
+        assert!(noted[0].get("files").is_none(), "{:?}", noted[0]);
+        wait(cx, "the comment on the page", |cx| {
+            drawn(cx, "page comment 9")
+        });
+        let typed = view.read_with(cx, |v, cx| {
+            v.pages
+                .comment
+                .as_ref()
+                .unwrap()
+                .read(cx)
+                .value()
+                .to_string()
+        });
+        assert_eq!(typed, "");
+    }
+
+    #[gpui::test]
+    fn a_page_opens_for_no_one_but_the_view_s_own_user(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (page, file) = ("ab".repeat(32), "12".repeat(32));
+        let image = fetch::sha256(&png());
+        yard.blob(&image, &png());
+        yard.answer("Pages", &page_rows());
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "pg-new",
+            &page_bead(&page, &image, &file, &[]),
+        );
+        // A view that acts as another user.
+        let (view, cx) = pages_open(&yard, &view_acting_as(Some("mckean")), cx);
+        wait(cx, "the page read", |cx| drawn(cx, "page version 2"));
+        let as_other = Err("Open this as mckean in the yard's view".to_string());
+        wait(cx, "the view's health", |cx| {
+            page_gate(&view, cx) == Some(as_other.clone())
+        });
+        let start = Err("Start the view with yardr web serve --as jo to open pages".to_string());
+        let opened = opened_pages(&view, cx);
+        let held =
+            |view: &Entity<Footplate>, cx: &mut VisualTestContext, line: &Result<(), String>| {
+                // The page still lists, Open stands with the line, and a press
+                // opens nothing.
+                assert!(drawn(cx, "page row pg-new"));
+                assert!(drawn(cx, &format!("page held {page}")));
+                assert!(!drawn(cx, &format!("page first time {page}")));
+                assert_eq!(page_gate(view, cx).as_ref(), Some(line));
+                assert_eq!(view.read_with(cx, |v, _| v.page_open_url(&page)), None);
+                click_on(cx, &format!("page open {page}"));
+                cx.run_until_parked();
+                assert!(opened.borrow().is_empty(), "{:?}", opened.borrow());
+            };
+        held(&view, cx, &as_other);
+        // A view of logins says no `as`.
+        set_view(&view, cx, &view_acting_as(None));
+        view.update(cx, |v, cx| v.ask_view_as(cx));
+        wait(cx, "the view of logins", |cx| {
+            page_gate(&view, cx) == Some(start.clone())
+        });
+        held(&view, cx, &start);
+        // An empty `as` reads as none.
+        set_view(&view, cx, &view_acting_as(Some("")));
+        view.update(cx, |v, cx| v.ask_view_as(cx));
+        wait(cx, "the empty as", |cx| {
+            page_gate(&view, cx) == Some(start.clone())
+        });
+        held(&view, cx, &start);
+        // No view answers.
+        set_view(&view, cx, &view_down());
+        view.update(cx, |v, cx| v.ask_view_as(cx));
+        wait(cx, "no view", |cx| {
+            page_gate(&view, cx) == Some(start.clone())
+        });
+        held(&view, cx, &start);
+    }
+
+    #[gpui::test]
+    fn a_page_the_yard_does_not_list_never_shows_and_is_missing_by_its_id(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (page, file) = ("ab".repeat(32), "12".repeat(32));
+        let image = fetch::sha256(&png());
+        yard.blob(&image, &png());
+        // The yard lists jo's pages alone; one private to another it
+        // answers as missing to jo.
+        yard.answer("Pages", &page_rows());
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "pg-new",
+            &page_bead(&page, &image, &file, &[]),
+        );
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "pg-private",
+            r#"{"error": {"code": "not-found", "message": "bead pg-private: not found"}}"#,
+        );
+        let (view, cx) = pages_open(&yard, &view_acting_as(Some("jo")), cx);
+        assert!(drawn(cx, "page row pg-new"));
+        assert!(!drawn(cx, "page row pg-private"));
+        view.update(cx, |v, cx| v.open_page("pg-private".into(), cx));
+        wait(cx, "the page missing", |cx| drawn(cx, "page missing"));
+        assert!(!drawn(cx, &format!("page open {page}")));
+        let asked = yard.asked("Bead");
+        assert!(
+            asked
+                .iter()
+                .any(|a| a["bead"] == "pg-private" && a["viewer"] == "jo")
+        );
+    }
+
+    #[gpui::test]
+    fn no_pages_says_how_one_is_published_through_the_edge_too(cx: &mut TestAppContext) {
+        // Through the edge the yard lists none, and answers no error.
+        let yard = Yard::start();
+        yard.answer("Pages", r#"{"result": []}"#);
+        let (view, cx) = pages_open(&yard, &view_acting_as(Some("jo")), cx);
+        assert!(drawn(cx, "pages empty"));
+        assert!(!drawn(cx, "pages failed"));
+        assert_eq!(view.read_with(cx, |v, _| v.page_shown()), None);
+        assert_eq!(
+            pages::EMPTY,
+            "No pages yet. An agent publishes one with yardr page publish."
         );
     }
 
@@ -23230,8 +23617,8 @@ yardr.dev
     }
 
     /// With the yard serving `Providers`, the foot of the rail holds the
-    /// Yard item directly above the gear, and Feedback, where it is offered,
-    /// above the Yard: each a label and no glyph, and all inside the narrowest window
+    /// Yard item directly above the gear, Pages above the Yard, and Feedback,
+    /// where it is offered, above Pages: each a label and no glyph, and all inside the narrowest window
     /// the application opens under the traffic lights of a Mac. The least
     /// height was raised by what the item takes, no less, so the foot is
     /// no tighter than it was with Feedback alone.
@@ -23280,12 +23667,13 @@ yardr.dev
         // With it, Feedback stands over the Yard, which stays right above
         // the gear, and the foot still fits.
         view.update(cx, |v, _| v.means.feedback = feedback_to(&posthog));
-        let (timetable, providers, tile, label, gear) = (
+        let (timetable, providers, tile, label, gear, pages) = (
             bounds_of(cx, "rail timetable"),
             bounds_of(cx, "agents tile"),
             bounds_of(cx, "feedback tile"),
             bounds_of(cx, "feedback tile label"),
             bounds_of(cx, "settings"),
+            bounds_of(cx, "pages tile"),
         );
         let rail = bounds_of(cx, "rail");
         assert!(
@@ -23294,9 +23682,10 @@ yardr.dev
         );
         assert!(
             timetable.bottom() <= tile.top()
-                && tile.bottom() <= providers.top() + px(1.)
+                && tile.bottom() <= pages.top() + px(1.)
+                && pages.bottom() <= providers.top() + px(1.)
                 && providers.bottom() <= gear.top() + px(1.),
-            "the foot is out of order: {timetable:?} {tile:?} {providers:?} {gear:?}"
+            "the foot is out of order: {timetable:?} {tile:?} {pages:?} {providers:?} {gear:?}"
         );
         // Directly above: nothing stands between the Yard and the gear but
         // the margin that parts any two tiles, with Feedback or without.
@@ -23326,13 +23715,17 @@ yardr.dev
         // margin that parts it from the one above, and no less: what the
         // foot has to spare under the gear is what it had at 360 with
         // Feedback alone, or a little more.
-        let word_tile = providers.size.height + (providers.top() - tile.bottom()).max(px(0.));
-        assert!(
-            word_tile <= px(metrics::RAIL_WORD_TILE),
-            "the item takes {word_tile:?}, more than the {} the window's height was raised by",
-            metrics::RAIL_WORD_TILE
-        );
-        assert_eq!(WINDOW_MIN_H, 360. + metrics::RAIL_WORD_TILE);
+        // Pages stands between Feedback and the Yard, a word tile as they
+        // are, and raised the least height by one more.
+        for (item, over) in [(providers, pages), (pages, tile)] {
+            let word_tile = item.size.height + (item.top() - over.bottom()).max(px(0.));
+            assert!(
+                word_tile <= px(metrics::RAIL_WORD_TILE),
+                "the item takes {word_tile:?}, more than the {} the window's height was raised by",
+                metrics::RAIL_WORD_TILE
+            );
+        }
+        assert_eq!(WINDOW_MIN_H, 360. + 2. * metrics::RAIL_WORD_TILE);
         assert!(
             (providers.size.height - tile.size.height).abs() < px(1.),
             "the two word tiles differ: {providers:?} {tile:?}"

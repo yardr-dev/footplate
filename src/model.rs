@@ -20914,6 +20914,7 @@ mod tests {
     fn arrival_bead() -> Bead {
         Bead {
             status: String::new(),
+            page_from: String::new(),
             id: "yd-zulu".into(),
             title: "Zulu's late turn".into(),
             body: "The turn the yard waits on.".into(),
@@ -31950,6 +31951,7 @@ mod tests {
     fn links_bead() -> Bead {
         Bead {
             status: String::new(),
+            page_from: String::new(),
             id: "yardr-n8ta".into(),
             title: "Move the links".into(),
             body: "The links file declares the new source.".into(),
@@ -31970,6 +31972,7 @@ mod tests {
     fn words_bead() -> Bead {
         Bead {
             status: String::new(),
+            page_from: String::new(),
             id: "yardr-7h11".into(),
             title: "Sketch".into(),
             body: "The sketch landed yesterday.".into(),

@@ -21,9 +21,12 @@ else), `rust-toolchain.toml` (Rust 1.100.1, which gpui-pre needs),
 `assets/` icons, the Linux polkit action and the Linux desktop entry, `docs/`
 the manual, `docs/design/` the decision notes, `.yardr/` the yard's gate, and
 `.github/` the Windows jobs (build and test, which the gate does not try, and
-the release's Windows zip) and the Linux job (build and test, which the gate
-does not try either), `spikes/` throwaway programs that try a provider or a
-dependency before the product takes it, each its own cargo package and its own workspace,
+the release's Windows zip), the Linux job (build and test, which the gate
+does not try either) and the AUR's (`aur.yml`), `packaging/arch/` the Arch
+packages (`footplate-bin` from a release, `footplate-git` from the newest
+commit; its `README.md` says how they are bumped and published), `spikes/`
+throwaway programs that try a provider or a dependency before the product
+takes it, each its own cargo package and its own workspace,
 so that neither the gate nor a release sees it: `spikes/voice-harness/` is the
 GPT-Live voice session of `docs/design/2026-10-31-footplate-vqze-voice.md`, run
 by a person with a key (its `RUN.md` has the command); it is deleted when
@@ -1182,6 +1185,10 @@ Setup, release and tests:
   (another repository), which refuses a member it does not know; one in the
   Windows zip is zipped in the workflow, checked in `scripts/release.sh` and
   `scripts/test-release.sh`, and added to `sync-release` the same way.
+  The AUR follows a release by itself: `.github/workflows/aur.yml` runs on
+  its tag, bumps `packaging/arch/footplate-bin` to what yardr.dev's
+  `latest.json` names and pushes both packages, committing nothing back
+  here.
 - A bead's branch to a person's own machine and back: `scripts/hand-out`
   makes `yard/<bead>` at the base where the depot has none, moves one that
   nobody committed on (its head an ancestor of the base, and not the base) up

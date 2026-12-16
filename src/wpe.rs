@@ -3287,6 +3287,9 @@ mod tests {
         }
     }
 
+    // Unix alone: the folders are Linux's, and on Windows `/run/user/1000`
+    // has no drive, so it is no absolute path and the rule takes none.
+    #[cfg(unix)]
     #[test]
     fn the_rules_compile_in_the_runtime_folder_and_the_proxy_is_loopback() {
         let some = |dir: &str| Some(std::ffi::OsString::from(dir));

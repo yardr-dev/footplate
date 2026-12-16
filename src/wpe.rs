@@ -1734,9 +1734,9 @@ pub mod page {
             while let Ok(order) = orders.try_recv() {
                 match order {
                     Order::Open(id, opening) => {
-                        let told = (opening.events.clone(), opening.dropped.clone());
+                        let events = opening.events.clone();
                         if let Err(why) = open(api, types, display, id, *opening) {
-                            let _ = told.0.try_send(Event::Failed(why));
+                            let _ = events.try_send(Event::Failed(why));
                         }
                     }
                     Order::Ask(id, order) => ask(api, id, order),

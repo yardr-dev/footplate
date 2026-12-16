@@ -18879,25 +18879,30 @@ yardr.dev
         assert!(!drawn(cx, "shell cards said"));
         // A yard from before the call: the row says so, with the command
         // that turns the switch on on its machine.
-        let yard = Yard::start();
-        a_yard_of_jo(&yard);
-        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        cx.simulate_keystrokes("secondary-shift-y");
-        click_on(cx, "agents entry agents-you");
-        // It tells no switch, and an operator reads that as off.
-        assert!(drawn(cx, "shell cards switch off"));
-        click_on(cx, "shell cards switch");
-        wait(cx, "the old yard's confirm", |cx| {
-            drawn(cx, "shell cards confirm turn on")
-        });
-        click_on(cx, "shell cards confirm turn on");
-        wait(cx, "the old yard said", |cx| drawn(cx, "shell cards said"));
-        view.read_with(cx, |v, _| {
-            assert_eq!(
-                v.model.as_ref().unwrap().shell_cards_said(),
-                Some(model::SHELL_CARDS_TOO_OLD)
-            );
-        });
+        // Unix: Windows has no near yard, and its old-yard block's near
+        // socket row is the Unix-only shape of this case.
+        #[cfg(unix)]
+        {
+            let yard = Yard::start();
+            a_yard_of_jo(&yard);
+            let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+            cx.simulate_keystrokes("secondary-shift-y");
+            click_on(cx, "agents entry agents-you");
+            // It tells no switch, and an operator reads that as off.
+            assert!(drawn(cx, "shell cards switch off"));
+            click_on(cx, "shell cards switch");
+            wait(cx, "the old yard's confirm", |cx| {
+                drawn(cx, "shell cards confirm turn on")
+            });
+            click_on(cx, "shell cards confirm turn on");
+            wait(cx, "the old yard said", |cx| drawn(cx, "shell cards said"));
+            view.read_with(cx, |v, _| {
+                assert_eq!(
+                    v.model.as_ref().unwrap().shell_cards_said(),
+                    Some(model::SHELL_CARDS_TOO_OLD)
+                );
+            });
+        }
         // A yard at an address, the operator's window: the same switch,
         // the same confirm, Turn on with `weighed` and off at once without
         // it, a refusal under the row; the style stays read-only.

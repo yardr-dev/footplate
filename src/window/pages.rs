@@ -153,10 +153,13 @@ pub(crate) fn head_versions(pane: f32, rem: f32, count: usize, open: bool) -> (u
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Held {
     /// A Mac whose WebKit build (named) is not proved.
+    #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
     WebKit(String),
     /// Windows whose WebView2 runtime (its version) is not proved.
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
     WebView2(String),
     /// Windows with no WebView2 runtime: footplate installs none.
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
     NoWebView2,
 }
 

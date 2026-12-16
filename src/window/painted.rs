@@ -695,7 +695,7 @@ mod tests {
         at("にほん", Some(1..3), &[(1, 3)], 1);
         at("にほん", Some(2..2), &[], 2);
         // A selection made backwards is the same part.
-        at("にほん", Some(3..1), &[(1, 3)], 1);
+        at("にほん", Some(Range { start: 3, end: 1 }), &[(1, 3)], 1);
         // An emoji is two UTF-16 units and one character.
         at("😀ab", Some(2..3), &[(1, 2)], 1);
         at("😀ab", Some(1..1), &[], 1);

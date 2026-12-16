@@ -1569,7 +1569,7 @@ pub mod page {
                 true => None,
                 false => Some((api.wpe_clipboard_content_get_text)(content))
                     .filter(|text| !text.is_null())
-                    .map(|copied| text(copied)),
+                    .map(text),
             };
             (count, copied)
         };
@@ -3117,6 +3117,7 @@ pub mod page {
                 }
                 Some(Event::Asked(url)) => println!("asked: {url}"),
                 Some(Event::Cursor(name)) => println!("cursor: {name}"),
+                Some(Event::Copied(_) | Event::Caret { .. }) => {}
                 Some(Event::Stopped) => {
                     eprintln!("footplate: WebKit's web process stopped");
                     return 1;

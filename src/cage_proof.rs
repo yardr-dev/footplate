@@ -700,8 +700,6 @@ struct Seen {
     sink: Option<BTreeMap<String, usize>>,
     /// Downloads WebKit started, and those that completed.
     started: Option<(u32, u32)>,
-    /// Further rows of the engine's own, each good or not.
-    more: Vec<(bool, String)>,
 }
 
 /// What a line of the verdict is.
@@ -877,9 +875,6 @@ fn verdict(seen: &Seen, listeners: &Listeners, engine: &Engine) -> Verdict {
                 "count  downloads WebKit started: {started}, of which {completed} completed (each must be cancelled)"
             ),
         );
-    }
-    for (good, line) in &seen.more {
-        say(*good, line.clone());
     }
 
     let names = listeners.lookups.lock().unwrap().clone();
@@ -1329,7 +1324,6 @@ mod window {
             downloads: (run.before_downloads.clone(), after_downloads),
             sink: None,
             started: None,
-            more: Vec::new(),
         };
         let verdict = verdict(&seen, &run.listeners, &run.engine);
         verdict.print();
@@ -1710,7 +1704,6 @@ mod tests {
             downloads: (Ok(Vec::new()), Ok(Vec::new())),
             sink: None,
             started: None,
-            more: Vec::new(),
         };
         listeners.tcp["CLICK"].1.store(2, Ordering::SeqCst);
         let click = listeners.tcp["CLICK"].0;

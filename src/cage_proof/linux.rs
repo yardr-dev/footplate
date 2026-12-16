@@ -9,12 +9,15 @@
 //! `evaluate`, drives the links with posted pointer events, and says the
 //! shared verdict.
 //!
-//! `FOOTPLATE_PAGE_CAGE_BREAK` takes belts off, so that a run shows the
-//! proof fails without them: `proxy` (the dead proxy is not set on the
-//! session), `download` (`download-started` cancels nothing) and `route`
-//! (the sink is not the route), comma-separated. `inspector` sets
-//! `WEBKIT_INSPECTOR_SERVER` and `WEBKIT_INSPECTOR_HTTP_SERVER` to ports of
-//! the namespace's own and gates on nothing listening there.
+//! `FOOTPLATE_PAGE_CAGE_BREAK` takes belts off, comma-separated, so that a
+//! run shows what the proof sees without them: `proxy` (the dead proxy is
+//! not set on the session), `route` (the sink is not the route),
+//! `download-policy` (the page is served with no `Content-Security-Policy`,
+//! whose sandbox forbids downloads, and `decide-policy` hands a download's
+//! address to WebKit as a download, which `download-started` still cancels)
+//! and `download` (that, and `download-started` cancels nothing). Each
+//! fails it; `download-policy`'s download rows hold, and `download`'s do
+//! not.
 
 use super::*;
 use crate::netns::{self, Sink};
@@ -24,19 +27,22 @@ use crate::wpe::{self, Event, Frame, Size};
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 
-/// Where the inspector would listen when the run asks for it: ports of the
-/// namespace's own, where nothing else listens.
-const INSPECTOR: [(&str, &str); 2] = [
-    ("WEBKIT_INSPECTOR_SERVER", "127.0.0.1:9222"),
-    ("WEBKIT_INSPECTOR_HTTP_SERVER", "127.0.0.1:9223"),
-];
+/// The cage's headers with no `Content-Security-Policy`: where a download
+/// break is asked, no sandbox stops a download before `download-started`.
+static HEADERS_UNSANDBOXED: std::sync::LazyLock<Vec<(&'static str, &'static str)>> =
+    std::sync::LazyLock::new(|| {
+        webview::SCRIPTED_HEADERS
+            .iter()
+            .filter(|(name, _)| !name.eq_ignore_ascii_case("content-security-policy"))
+            .copied()
+            .collect()
+    });
 
-/// The belts a run takes off, and whether it asks about the inspector.
+/// The belts a run takes off.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Asked {
     breaks: Breaks,
     route_off: bool,
-    inspector: bool,
 }
 
 fn asked(words: &str) -> Result<Asked, String> {
@@ -44,9 +50,12 @@ fn asked(words: &str) -> Result<Asked, String> {
     for word in words.split(',').map(str::trim).filter(|w| !w.is_empty()) {
         match word {
             "proxy" => asked.breaks.proxy_off = true,
-            "download" => asked.breaks.download_kept = true,
+            "download-policy" => asked.breaks.download_policy_off = true,
+            "download" => {
+                asked.breaks.download_policy_off = true;
+                asked.breaks.download_kept = true;
+            }
             "route" => asked.route_off = true,
-            "inspector" => asked.inspector = true,
             other => return Err(format!("FOOTPLATE_PAGE_CAGE_BREAK: no such belt {other}")),
         }
     }
@@ -78,7 +87,7 @@ pub fn run_if_asked() {
 
 /// The run's own folders: a home with a Downloads folder that its
 /// `user-dirs.dirs` names, the other XDG folders, and a temporary folder.
-fn folders(asked: Asked) -> Result<PathBuf, String> {
+fn folders() -> Result<PathBuf, String> {
     use std::os::unix::fs::DirBuilderExt as _;
     let root = std::env::temp_dir().join(format!("footplate-cage-{:x}", random()));
     let made = |path: &Path| {
@@ -109,7 +118,7 @@ fn folders(asked: Asked) -> Result<PathBuf, String> {
         "XDG_DOWNLOAD_DIR=\"$HOME/Downloads\"\n",
     )
     .map_err(|e| format!("user-dirs.dirs: {e}"))?;
-    let mut set: Vec<(&str, std::ffi::OsString)> = vec![
+    let set: [(&str, std::ffi::OsString); 8] = [
         ("HOME", home.clone().into()),
         ("XDG_DOWNLOAD_DIR", downloads.into()),
         ("XDG_CONFIG_HOME", config.into()),
@@ -119,9 +128,6 @@ fn folders(asked: Asked) -> Result<PathBuf, String> {
         ("XDG_RUNTIME_DIR", root.join("runtime").into()),
         ("TMPDIR", root.join("tmp").into()),
     ];
-    if asked.inspector {
-        set.extend(INSPECTOR.iter().map(|(name, at)| (*name, (*at).into())));
-    }
     for (name, value) in set {
         // SAFETY: the program has one thread yet: nothing reads the
         // environment while it changes.
@@ -326,7 +332,7 @@ fn run(shot: PathBuf) -> Result<Verdict, String> {
     let asked = asked(&std::env::var("FOOTPLATE_PAGE_CAGE_BREAK").unwrap_or_default())?;
     // Before any thread: the environment and the namespace both need the
     // program to have one.
-    let root = folders(asked)?;
+    let root = folders()?;
     netns::enter(&root.join("net")).map_err(|why| format!("the namespace: {why}"))?;
     println!(
         "folders  {} (home, Downloads, XDG folders, temp)",
@@ -374,7 +380,14 @@ fn run(shot: PathBuf) -> Result<Verdict, String> {
         height: 760,
         scale: 1.,
     };
-    let view = PageView::open(webview::Cage::PAGE, html, size)?;
+    let cage = match asked.breaks.download_policy_off {
+        true => webview::Cage {
+            headers: HEADERS_UNSANDBOXED.as_slice(),
+            ..webview::Cage::PAGE
+        },
+        false => webview::Cage::PAGE,
+    };
+    let view = PageView::open(cage, html, size)?;
     let mut driven = Driven {
         view,
         told: Vec::new(),
@@ -423,23 +436,6 @@ fn run(shot: PathBuf) -> Result<Verdict, String> {
     let rows = driven.evaluate("cageRead()").unwrap_or_default();
     let downloads = driven.view.downloads();
     let downloads = driven.ask(downloads).unwrap_or_default();
-    let mut more = Vec::new();
-    if asked.inspector {
-        for (name, at) in INSPECTOR {
-            let at: SocketAddr = at.parse().expect("an address");
-            let open = TcpStream::connect_timeout(&at, Duration::from_millis(500)).is_ok();
-            more.push((
-                !open,
-                format!(
-                    "count  inspector: with {name}={at} set, {}",
-                    match open {
-                        true => "something listens there",
-                        false => "nothing listens there",
-                    }
-                ),
-            ));
-        }
-    }
     shoot(driven.last.as_ref(), &shot);
     let seen = Seen {
         rows,
@@ -468,7 +464,6 @@ fn run(shot: PathBuf) -> Result<Verdict, String> {
                 .collect(),
         ),
         started: Some((downloads.started, downloads.completed())),
-        more,
     };
     let verdict = verdict(&seen, &listeners, &engine);
     drop(driven);
@@ -513,9 +508,11 @@ mod tests {
     #[test]
     fn a_run_takes_off_the_belts_it_names_and_no_other() {
         assert_eq!(asked(""), Ok(Asked::default()));
-        let all = asked("proxy, download,route,inspector").unwrap();
-        assert!(all.breaks.proxy_off && all.breaks.download_kept);
-        assert!(all.route_off && all.inspector);
+        let all = asked("proxy, download,route").unwrap();
+        assert!(all.breaks.proxy_off && all.route_off);
+        assert!(all.breaks.download_policy_off && all.breaks.download_kept);
+        let policy = asked("download-policy").unwrap().breaks;
+        assert!(policy.download_policy_off && !policy.download_kept);
         assert!(asked("proxy,sandbox").is_err());
     }
 

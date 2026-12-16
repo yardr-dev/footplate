@@ -44,6 +44,11 @@ pub struct Found {
     /// Whether `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS` is set where
     /// footplate runs: WebKit would start its web process unsandboxed.
     pub sandbox_off: bool,
+    /// Whether `WEBKIT_INSPECTOR_SERVER` or `WEBKIT_INSPECTOR_HTTP_SERVER`
+    /// is set where footplate runs: WebKit would open a remote inspector
+    /// on the address it names (the HTTP one was measured listening, L3 of
+    /// footplate-fpfs), through which anyone reaching it drives the page.
+    pub inspector: bool,
     /// The build's hash (`build_hash`), None where a file of it could not
     /// be found or read.
     pub hash: Option<String>,
@@ -194,12 +199,30 @@ pub(crate) fn sandbox_off(value: Option<&std::ffi::OsStr>) -> bool {
     value.is_some()
 }
 
+/// The variables that turn on WebKit's remote inspector.
+pub(crate) const INSPECTOR_VARIABLES: [&str; 2] =
+    ["WEBKIT_INSPECTOR_SERVER", "WEBKIT_INSPECTOR_HTTP_SERVER"];
+
+/// Whether WebKit's remote inspector is on by the variables' values (in
+/// `INSPECTOR_VARIABLES`' order): either set at all, whatever to, counts,
+/// as for the sandbox's.
+pub(crate) fn inspector_on(values: [Option<&std::ffi::OsStr>; 2]) -> bool {
+    values.iter().any(Option::is_some)
+}
+
+/// `inspector_on` where footplate runs.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn inspector_here() -> bool {
+    let [server, http] = INSPECTOR_VARIABLES.map(std::env::var_os);
+    inspector_on([server.as_deref(), http.as_deref()])
+}
+
 /// The line the log keeps of what was read, for a person to check.
 pub(crate) fn found_line(found: Option<&Found>) -> String {
     match found {
         None => format!("no WPE WebKit ({LIBRARY} did not open)"),
         Some(found) => format!(
-            "WPE WebKit {}, WPEPlatform {}, os {}, sandbox {}, build {}",
+            "WPE WebKit {}, WPEPlatform {}, os {}, sandbox {}, inspector {}, build {}",
             found.version,
             match found.platform {
                 true => "yes",
@@ -212,6 +235,10 @@ pub(crate) fn found_line(found: Option<&Found>) -> String {
             match found.sandbox_off {
                 true => "off",
                 false => "on",
+            },
+            match found.inspector {
+                true => "on",
+                false => "off",
             },
             found.hash.as_deref().unwrap_or("not hashed"),
         ),
@@ -633,6 +660,7 @@ mod system {
             platform,
             os,
             sandbox_off,
+            inspector: inspector_here(),
             hash: hash(&library),
         })
     }
@@ -1343,6 +1371,10 @@ pub mod page {
                 }
             }
         };
+        #[cfg(debug_assertions)]
+        if probe::downloaded(decision, policy, &url) {
+            return 1;
+        }
         let mut loaded = hosted.loaded.get();
         let decided = super::decide(&hosted.cage, policy, &url, &mut loaded);
         hosted.loaded.set(loaded);
@@ -1491,6 +1523,9 @@ pub mod page {
             std::env::var_os("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS").as_deref(),
         ) {
             return Err("WebKit's sandbox is turned off where footplate runs".into());
+        }
+        if super::inspector_here() {
+            return Err("WebKit's remote inspector is turned on where footplate runs".into());
         }
         let folder = super::rules_folder(
             std::env::var_os("XDG_RUNTIME_DIR"),
@@ -1900,12 +1935,17 @@ pub mod page {
             /// The dead proxy is bound and counted, and not set on the
             /// session: what the page sends goes where the system sends it.
             pub proxy_off: bool,
+            /// `decide-policy` hands a navigation to a `blob:` or `data:`
+            /// address, a download's, to WebKit as a download, where the
+            /// cage ignores it: `download-started` is then reached.
+            pub download_policy_off: bool,
             /// `download-started` cancels nothing.
             pub download_kept: bool,
         }
 
         static BREAKS: Mutex<Breaks> = Mutex::new(Breaks {
             proxy_off: false,
+            download_policy_off: false,
             download_kept: false,
         });
 
@@ -1963,6 +2003,23 @@ pub mod page {
             count(id_of(data), |d| d.finished += 1);
         }
 
+        /// Where the `download-policy` break is on, a navigation to a
+        /// download's address is handed to WebKit as a download; true where
+        /// it was.
+        pub(super) fn downloaded(decision: Ptr, policy: Policy, url: &str) -> bool {
+            let download = breaks().download_policy_off
+                && policy == Policy::Navigation
+                && (url.starts_with("blob:") || url.starts_with("data:"));
+            match (download, calls()) {
+                (true, Some(calls)) => {
+                    // SAFETY: the decision of this call, answered once.
+                    unsafe { (calls.webkit_policy_decision_download)(decision) };
+                    true
+                }
+                _ => false,
+            }
+        }
+
         /// A pointer's move over the page, or a click of its first button.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum Pointer {
@@ -2013,6 +2070,7 @@ pub mod page {
             ) -> Ptr,
             wpe_view_event: unsafe extern "C" fn(Ptr, Ptr),
             wpe_event_unref: unsafe extern "C" fn(Ptr),
+            webkit_policy_decision_download: unsafe extern "C" fn(Ptr),
         }
 
         fn calls() -> Option<&'static Calls> {
@@ -2045,6 +2103,9 @@ pub mod page {
                             ),
                             wpe_event_unref: std::mem::transmute::<Ptr, _>(
                                 library.symbol(c"wpe_event_unref")?,
+                            ),
+                            webkit_policy_decision_download: std::mem::transmute::<Ptr, _>(
+                                library.symbol(c"webkit_policy_decision_download")?,
                             ),
                         })
                     }
@@ -2239,7 +2300,7 @@ pub mod page {
             eprintln!("footplate: the page check: {}", super::found_line(None));
             return 2;
         };
-        if !found.platform || found.sandbox_off {
+        if !found.platform || found.sandbox_off || found.inspector {
             eprintln!(
                 "footplate: the page check: {}",
                 super::found_line(Some(found))
@@ -2691,6 +2752,9 @@ mod tests {
         assert!(sandbox_off(Some("1".as_ref())));
         assert!(sandbox_off(Some("".as_ref())));
         assert!(sandbox_off(Some("0".as_ref())));
+        assert!(!inspector_on([None, None]));
+        assert!(inspector_on([Some("127.0.0.1:9222".as_ref()), None]));
+        assert!(inspector_on([None, Some("".as_ref())]));
     }
 
     #[test]
@@ -2704,22 +2768,24 @@ mod tests {
             platform: true,
             os: "arch".into(),
             sandbox_off: false,
+            inspector: false,
             hash: Some("ab12".into()),
         };
         assert_eq!(
             found_line(Some(&found)),
-            "WPE WebKit 2.54.5, WPEPlatform yes, os arch, sandbox on, build ab12"
+            "WPE WebKit 2.54.5, WPEPlatform yes, os arch, sandbox on, inspector off, build ab12"
         );
         let found = Found {
             platform: false,
             os: String::new(),
             sandbox_off: true,
+            inspector: true,
             hash: None,
             ..found
         };
         assert_eq!(
             found_line(Some(&found)),
-            "WPE WebKit 2.54.5, WPEPlatform no, os unknown, sandbox off, build not hashed"
+            "WPE WebKit 2.54.5, WPEPlatform no, os unknown, sandbox off, inspector on, build not hashed"
         );
     }
 

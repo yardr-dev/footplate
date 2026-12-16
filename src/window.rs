@@ -303,6 +303,14 @@ pub fn bind_keys(cx: &mut App) {
     // themselves; the handler takes it only where no yard was made and no
     // way's fields are open, and never stops it.
     cx.bind_keys([KeyBinding::new("enter", AwayDetails, None)]);
+    // A painted page that holds the keys takes Tab and the copy key for
+    // itself: the kit's root would move the focus on Tab, or copy for the
+    // window, before the page heard either.
+    cx.bind_keys([
+        KeyBinding::new("tab", gpui::NoAction, Some(PAGE_WEB_CONTEXT)),
+        KeyBinding::new("shift-tab", gpui::NoAction, Some(PAGE_WEB_CONTEXT)),
+        key("secondary-c", gpui::NoAction, Some(PAGE_WEB_CONTEXT), cx),
+    ]);
     // The modes step with the brackets from anywhere, as the yards do
     // with digits: with the modifier, and with no context, so they
     // answer with the focus in the line too.
@@ -8864,6 +8872,9 @@ yardr.dev
                 .borrow_mut()
                 .push(crate::wpe::Ask::Input(input));
         }
+        fn dark(&self, dark: bool) {
+            self.0.asked.borrow_mut().push(crate::wpe::Ask::Dark(dark));
+        }
     }
 
     impl PaintSeen {
@@ -8956,6 +8967,10 @@ yardr.dev
         assert!(seen.count(&size) >= 1, "{:?}", seen.asked.borrow());
         assert_eq!(seen.count(&Ask::Shown(true)), 1);
         assert_eq!(seen.count(&Ask::Drawn), 0);
+        // And the window's look, which a page that asks for the reader's
+        // colour scheme is told.
+        let dark = view.update_in(cx, |_, window, cx| Palette::now(window, cx).dark);
+        assert_eq!(seen.count(&Ask::Dark(dark)), 1);
         // A frame is drawn as an image and said drawn; the next replaces it,
         // and the one before is let go of.
         seen.tell(page_frame(4, 2, 0x20));
@@ -9013,7 +9028,7 @@ yardr.dev
         // A key goes to the page as its keysym, and a letter the Pages
         // sheet has a key for (c folds the comments) is the page's now.
         let before = seen.inputs().len();
-        cx.simulate_keystrokes("a enter c");
+        cx.simulate_keystrokes("a enter c tab");
         let keys: Vec<_> = (seen.inputs().into_iter().skip(before))
             .filter_map(|input| match input {
                 Input::Key {
@@ -9022,8 +9037,13 @@ yardr.dev
                 _ => None,
             })
             .collect();
-        assert_eq!(keys, [0x61, 0xff0d, 0x63]);
+        assert_eq!(keys, [0x61, 0xff0d, 0x63, 0xff09]);
         assert!(!drawn(cx, "page comment 9"));
+        // Tab stayed in the page: the keys are still its.
+        let held = view.update_in(cx, |v, window, _| {
+            (v.pages.focus.as_ref()).is_some_and(|focus| focus.is_focused(window))
+        });
+        assert!(held);
         // Text committed with no key of its own goes as text.
         let text = view.read_with(cx, |v, _| v.pages.text.clone().unwrap());
         cx.update(|window, cx| {

@@ -317,6 +317,9 @@ pub(crate) enum Ask {
     Shown(bool),
     /// What the person did in the page (section 3.4's rows marked "In").
     Input(Input),
+    /// The window is dark, or light: pages that ask for the reader's
+    /// colour scheme are told this one, as on the Mac.
+    Dark(bool),
 }
 
 /// Input passed into a page, in the page's own logical pixels and WPE's
@@ -1094,6 +1097,8 @@ pub mod page {
         wpe_view_compute_press_count: fn(Ptr, f64, f64, c_uint, u32) -> c_uint;
         wpe_view_focus_in: fn(Ptr);
         wpe_view_focus_out: fn(Ptr);
+        wpe_display_get_settings: fn(Ptr) -> Ptr;
+        wpe_settings_set_boolean: fn(Ptr, *const c_char, c_int, c_uint, *mut *mut GError) -> c_int;
         // WebKit
         webkit_web_view_get_type: fn() -> GType;
         webkit_web_view_get_wpe_view: fn(Ptr) -> Ptr;
@@ -1141,6 +1146,7 @@ pub mod page {
     const TOPLEVEL_STATE_ACTIVE: c_uint = 1 << 2;
     const PIXEL_FORMAT_ARGB8888: c_uint = 0;
     const SOUP_MESSAGE_HEADERS_RESPONSE: c_uint = 1;
+    const SETTINGS_SOURCE_APPLICATION: c_uint = 1;
 
     /// The table, loaded once a run from the library L1 opened.
     fn api() -> Result<&'static Api, String> {
@@ -1975,6 +1981,22 @@ pub mod page {
                 Ask::Shown(true) => (api.wpe_view_map)(hosted.view),
                 Ask::Shown(false) => (api.wpe_view_unmap)(hosted.view),
                 Ask::Input(input) => post(api, hosted.view, input),
+                Ask::Dark(dark) => {
+                    let settings = (api.wpe_display_get_settings)(DISPLAY.with(Cell::get));
+                    let mut error: *mut GError = std::ptr::null_mut();
+                    if !settings.is_null()
+                        && (api.wpe_settings_set_boolean)(
+                            settings,
+                            c"/wpe-platform/dark-mode".as_ptr(),
+                            c_int::from(dark),
+                            SETTINGS_SOURCE_APPLICATION,
+                            &mut error,
+                        ) == 0
+                        && !error.is_null()
+                    {
+                        (api.g_error_free)(error);
+                    }
+                }
             }
         }
     }
@@ -2273,6 +2295,11 @@ pub mod page {
         /// What the person did in the page.
         pub fn input(&self, input: super::Input) {
             self.thread.send(Order::Ask(self.id, Ask::Input(input)));
+        }
+
+        /// The window is dark, or light.
+        pub fn dark(&self, dark: bool) {
+            self.thread.send(Order::Ask(self.id, Ask::Dark(dark)));
         }
     }
 

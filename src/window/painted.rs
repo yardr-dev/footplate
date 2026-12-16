@@ -26,11 +26,12 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    App, Bounds, Context, CursorStyle, EntityInputHandler, Hsla, Keystroke, Modifiers, MouseButton,
+    App, Bounds, Context, CursorStyle, EntityInputHandler, Keystroke, Modifiers, MouseButton,
     Pixels, Point, RenderImage, Task, UTF16Selection, Window, fill, px, size,
 };
 
 use super::pages::{Drawn, Live};
+use crate::theme::Palette;
 use crate::webview::{Event, Rect};
 use crate::wpe;
 
@@ -44,6 +45,8 @@ pub(crate) trait Source {
     fn shown(&self, shown: bool);
     /// What the person did in the page.
     fn input(&self, input: wpe::Input);
+    /// The window is dark, or light.
+    fn dark(&self, dark: bool);
 }
 
 #[cfg(target_os = "linux")]
@@ -59,6 +62,9 @@ impl Source for wpe::page::PageView {
     }
     fn input(&self, input: wpe::Input) {
         wpe::page::PageView::input(self, input)
+    }
+    fn dark(&self, dark: bool) {
+        wpe::page::PageView::dark(self, dark)
     }
 }
 
@@ -78,6 +84,8 @@ struct State {
     size: Option<wpe::Size>,
     /// Whether the page was last told it is in view.
     shown: Option<bool>,
+    /// Whether the page was last told the window is dark.
+    dark: Option<bool>,
 }
 
 /// What a test reads of a painted page: the images it drew, in order, and
@@ -195,13 +203,17 @@ impl<S: Source> Drawn for Painted<S> {
         true
     }
 
-    /// Tells the page its size, then draws the newest frame over the pane's
-    /// ground in `bounds`, letting go of the image before it, and says the
-    /// frame was drawn.
-    fn paint(&self, bounds: Bounds<Pixels>, ground: Hsla, window: &mut Window) {
+    /// Tells the page its size and the window's look, then draws the newest
+    /// frame over the pane's ground in `bounds`, letting go of the image
+    /// before it, and says the frame was drawn.
+    fn paint(&self, bounds: Bounds<Pixels>, palette: Palette, window: &mut Window) {
         let scale = window.scale_factor();
         let size = page_size(bounds, scale);
         let mut state = self.state.borrow_mut();
+        if state.dark != Some(palette.dark) {
+            state.dark = Some(palette.dark);
+            self.source.dark(palette.dark);
+        }
         if state.size != Some(size) {
             state.size = Some(size);
             self.source.resize(size);
@@ -217,7 +229,7 @@ impl<S: Source> Drawn for Painted<S> {
             }
             state.owed = true;
         }
-        window.paint_quad(fill(bounds, ground));
+        window.paint_quad(fill(bounds, palette.ground));
         if let Some(image) = state.image.clone() {
             let drawn = image.size(0);
             let at = frame_bounds(

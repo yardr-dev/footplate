@@ -46,10 +46,10 @@ use std::time::Instant;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, CursorStyle, DispatchPhase, Div,
     ElementInputHandler, Entity, FocusHandle, Focusable as _, FontWeight, Hitbox, HitboxBehavior,
-    Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, RenderImage, ScrollDelta,
-    ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
-    canvas, div, prelude::FluentBuilder as _, px, rems,
+    InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement as _, Pixels, RenderImage, ScrollDelta, ScrollEvent, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div,
+    prelude::FluentBuilder as _, px, rems,
 };
 use gpui_kit::component::{
     Disableable as _, Selectable as _, Sizable as _,
@@ -278,9 +278,9 @@ pub trait Drawn {
     fn painted(&self) -> bool {
         false
     }
-    /// Paints it in its element's `bounds`, over the pane's `ground`: a
-    /// native view draws itself.
-    fn paint(&self, _bounds: Bounds<Pixels>, _ground: Hsla, _window: &mut Window) {}
+    /// Paints it in its element's `bounds`, over the pane's ground, in the
+    /// window's look: a native view draws itself.
+    fn paint(&self, _bounds: Bounds<Pixels>, _palette: Palette, _window: &mut Window) {}
     /// Hands it what the person did in the page: a native view takes its
     /// own.
     fn input(&self, _input: crate::wpe::Input) {}
@@ -1845,7 +1845,7 @@ impl Footplate {
                 .child(quiet("page web failed", made.unwrap_or_default(), palette))
                 .child(reload()),
             (Some(_), Some(key), Some((at, Bytes::Here(document)))) if at == &key.hash => {
-                self.page_web(key, document.clone(), draws, palette.ground.into())
+                self.page_web(key, document.clone(), draws, palette)
             }
             (Some(file), _, Some((at, Bytes::Failed(why)))) if at == &file.hash => {
                 place.child(quiet("page bytes failed", why.clone(), palette))
@@ -1866,7 +1866,7 @@ impl Footplate {
     /// here too, and takes its input here: the pointer and the wheel over
     /// it, the keys while its element holds the focus (a press in it gives
     /// it that), and committed text through its input handler.
-    fn page_web(&self, key: ViewKey, document: Rc<Vec<u8>>, draws: Draws, ground: Hsla) -> Div {
+    fn page_web(&self, key: ViewKey, document: Rc<Vec<u8>>, draws: Draws, palette: Palette) -> Div {
         let web = self.pages.web.clone();
         let painting = web.clone();
         let hidden = self.pages.hidden;
@@ -1953,7 +1953,7 @@ impl Footplate {
                     if !view.painted() {
                         return;
                     }
-                    view.paint(bounds, ground, window);
+                    view.paint(bounds, palette, window);
                     if let Some(cursor) = view.cursor() {
                         window.set_cursor_style(cursor, &hitbox);
                     }

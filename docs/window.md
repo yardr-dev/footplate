@@ -1354,7 +1354,9 @@ and "The page stopped." with **Reload** are the Mac's. What differs is how it
 is drawn: WebKit paints the page into memory on a thread of footplate's own,
 and the window draws each frame as a picture in the pane, at the window's
 scale (a fractional one too). WebKit paints the next frame only once the
-window drew the last, so a page paints no faster than the window draws.
+window drew the last, so a page paints no faster than the window draws. A
+page that asks for the reader's colour scheme is told the window's look, light
+or dark, as on the Mac.
 
 Because the page is a picture the window draws, nothing hides it: the
 cheatsheet, a menu or About draws over it as over the rest of the window.
@@ -1375,7 +1377,8 @@ What you do in the page goes to it:
   composed (`é` from the compose key), as that letter. The window's keys
   that answer everywhere still answer first: `ctrl+shift+p` shuts Pages with
   the page holding the keys. The Pages keys that are letters (`c`, `f`, `o`,
-  `x`, `r`, `[`, `]`) and `esc` are the page's while it holds them. A press
+  `x`, `r`, `[`, `]`), `esc`, `tab` and `ctrl+c` are the page's while it
+  holds them. A press
   anywhere outside the page takes them back.
 - **Text an input method commits** with no key of its own goes into the
   page's text field.

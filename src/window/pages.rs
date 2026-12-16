@@ -38,15 +38,18 @@
 //! a paired device the pages its user may read, with their versions and
 //! files.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Div, Entity, Focusable as _, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
-    px, rems,
+    AnyElement, App, AppContext as _, Bounds, Context, CursorStyle, DispatchPhase, Div,
+    ElementInputHandler, Entity, FocusHandle, Focusable as _, FontWeight, Hitbox, HitboxBehavior,
+    Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, RenderImage, ScrollDelta,
+    ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    canvas, div, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_kit::component::{
     Disableable as _, Selectable as _, Sizable as _,
@@ -60,6 +63,7 @@ use super::agents::key_bar_fitted;
 use super::ask::move_button;
 use super::chrome::row_shell;
 use super::metrics::{RAIL_LABEL, RAIL_TILE, pane_width};
+use super::painted::PageText;
 use super::providers::{PANE_HEAD, meta_line, quiet};
 use super::ui::{kit_link, set_textarea_value, textarea as kit_textarea};
 use crate::api::{Address, Bead, BeadNote, BlobRef, PageRow};
@@ -255,8 +259,9 @@ pub(crate) fn files_words(n: usize, words: bool, files: usize) -> String {
 }
 
 /// A page drawn in the system's web view, as the pane keeps it: the Mac's
-/// `webview::WebView`, or a test's stand-in. Dropping it takes it out of
-/// the window.
+/// or Windows' `webview::WebView`, a native view over the window; Linux's
+/// page painted into the pane as an image (`painted::Painted`); or a test's
+/// stand-in. Dropping it takes it out of the window.
 pub trait Drawn {
     /// Stands it at `rect`, in the window's points: each frame, where its
     /// element was laid out.
@@ -267,11 +272,27 @@ pub trait Drawn {
     fn keys_back(&self);
     /// What it tells (an address asked for, the page stopped), as it tells it.
     fn events(&self) -> async_channel::Receiver<(Instant, Event)>;
+    /// Whether it is painted in the pane as an image, which the window's
+    /// layers draw over and which takes its input from the window, rather
+    /// than a native view over it.
+    fn painted(&self) -> bool {
+        false
+    }
+    /// Paints it in its element's `bounds`, over the pane's `ground`: a
+    /// native view draws itself.
+    fn paint(&self, _bounds: Bounds<Pixels>, _ground: Hsla, _window: &mut Window) {}
+    /// Hands it what the person did in the page: a native view takes its
+    /// own.
+    fn input(&self, _input: crate::wpe::Input) {}
+    /// The pointer's shape over it, where the window sets it.
+    fn cursor(&self) -> Option<CursorStyle> {
+        None
+    }
 }
 
 /// Makes a page's web view over the window at a rectangle, loading the
 /// document: in a sentence, why it could not.
-pub type Draws = Rc<dyn Fn(&mut Window, Rect, Vec<u8>) -> Result<Box<dyn Drawn>, String>>;
+pub type Draws = Rc<dyn Fn(&mut Window, &mut App, Rect, Vec<u8>) -> Result<Box<dyn Drawn>, String>>;
 
 /// What draws a kept page in the Pages pane on this machine.
 #[derive(Clone)]
@@ -281,9 +302,11 @@ pub enum Engine {
     /// A web view not proved, or none on a system that has one: the page
     /// goes to the browser, as where there is none, under a sentence.
     Held(Held),
-    /// No web view here: Linux where its build is proved, before anything
-    /// draws with it, and a system with none.
-    #[cfg_attr(all(any(target_os = "macos", windows), not(test)), allow(dead_code))]
+    /// No web view here: a system with none.
+    #[cfg_attr(
+        all(any(target_os = "macos", windows, target_os = "linux"), not(test)),
+        allow(dead_code)
+    )]
     None,
 }
 
@@ -361,8 +384,8 @@ pub fn engine_here() -> Engine {
         )
     }
     // The sandbox check runs in a child once a run, and only where a page
-    // would otherwise draw (wpe::sandbox_failed). Nothing draws on a proved
-    // build yet (L4 of footplate-fpfs), so it keeps the pane as before.
+    // would otherwise draw (wpe::sandbox_failed): WebKit aborts the process
+    // where its sandbox cannot start, so nothing draws before it passed.
     #[cfg(target_os = "linux")]
     {
         let found = crate::wpe::here();
@@ -370,7 +393,7 @@ pub fn engine_here() -> Engine {
             .or_else(|| linux_held(found, crate::wpe::sandbox_failed(), crate::wpe::PROVED_WPE));
         match held {
             Some(held) => Engine::Held(held),
-            None => Engine::None,
+            None => Engine::Proved(linux_draws()),
         }
     }
     #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
@@ -382,7 +405,7 @@ pub fn engine_here() -> Engine {
 #[cfg_attr(test, allow(dead_code))]
 fn system_draws() -> Draws {
     use raw_window_handle::HasWindowHandle as _;
-    Rc::new(|window, rect, document| {
+    Rc::new(|window, _, rect, document| {
         let handle = window.window_handle().map_err(|err| err.to_string())?;
         let view = crate::webview::WebView::new(
             handle.as_raw(),
@@ -392,6 +415,47 @@ fn system_draws() -> Draws {
         )?;
         Ok(Box::new(view) as Box<dyn Drawn>)
     })
+}
+
+/// The page painted in the pane by WPE WebKit on the page thread, under the
+/// kept page's cage, at the element's size and the window's scale.
+#[cfg(target_os = "linux")]
+#[cfg_attr(test, allow(dead_code))]
+fn linux_draws() -> Draws {
+    Rc::new(|window, cx, rect, document| {
+        let size = crate::wpe::Size {
+            width: rect.width.round().max(1.) as u32,
+            height: rect.height.round().max(1.) as u32,
+            scale: f64::from(window.scale_factor()),
+        };
+        let view = crate::wpe::page::PageView::open(crate::webview::Cage::PAGE, document, size)?;
+        let told = view.events.clone();
+        let retired = LINUX_RETIRED.with(Clone::clone);
+        Ok(Box::new(super::painted::Painted::new(
+            view,
+            told,
+            retired,
+            Rc::default(),
+            window,
+            cx,
+        )) as Box<dyn Drawn>)
+    })
+}
+
+#[cfg(target_os = "linux")]
+thread_local! {
+    /// The images of painted pages taken away, for the window to let go of
+    /// (`Footplate::sync_page_view`).
+    static LINUX_RETIRED: Rc<RefCell<Vec<Arc<RenderImage>>>> = Rc::default();
+}
+
+/// The images of painted pages taken away, which the window lets go of at
+/// its next frame.
+pub(crate) fn retired_images() -> Vec<Arc<RenderImage>> {
+    #[cfg(target_os = "linux")]
+    return LINUX_RETIRED.with(|retired| retired.borrow_mut().drain(..).collect());
+    #[cfg(not(target_os = "linux"))]
+    Vec::new()
 }
 
 #[cfg(any(target_os = "macos", windows))]
@@ -569,6 +633,15 @@ pub(crate) struct Pages {
     /// The web view stands hidden this frame: a layer or another sheet is
     /// over it, or the page stopped.
     pub(crate) hidden: bool,
+    /// A painted page's element holds the keys while this is focused: a
+    /// press in it focuses it, and the page hears of each change.
+    pub(crate) focus: Option<FocusHandle>,
+    /// A painted page's text input, as gpui's input handler.
+    pub(crate) text: Option<Entity<PageText>>,
+    pub(crate) focus_heard: Vec<Subscription>,
+    /// The button pressed in a painted page and not yet let go, whose moves
+    /// and release go to the page wherever the pointer is.
+    pub(crate) pressed: Rc<Cell<Option<u32>>>,
     /// The address the page last asked to open, and when the head came to
     /// show it; none while the head is hidden.
     pub(crate) asked: Option<(String, Option<Instant>)>,
@@ -620,6 +693,25 @@ impl Footplate {
     /// none yet: as the sheet opens, and as a frame is drawn, since a shot
     /// opens the sheet with no window at hand.
     pub(crate) fn pages_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pages.open && self.pages.focus.is_none() {
+            let focus = cx.focus_handle();
+            let told = |focused: bool| {
+                move |this: &mut Self, _: &mut Window, _: &mut Context<Self>| {
+                    if let Some(Live { view: Ok(view), .. }) = this.pages.web.borrow().as_ref()
+                        && view.painted()
+                    {
+                        view.input(crate::wpe::Input::Focus(focused));
+                    }
+                }
+            };
+            self.pages.focus_heard = vec![
+                cx.on_focus(&focus, window, told(true)),
+                cx.on_blur(&focus, window, told(false)),
+            ];
+            let web = self.pages.web.clone();
+            self.pages.text = Some(cx.new(|_| PageText { web }));
+            self.pages.focus = Some(focus);
+        }
         if !self.pages.open || self.pages.comment.is_some() {
             return;
         }
@@ -943,7 +1035,10 @@ impl Footplate {
     /// hidden while the sheet is not shown, a layer stands over it or the
     /// page stopped, and shown again after. What a view tells is waited on
     /// from when it stands.
-    pub(crate) fn sync_page_view(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn sync_page_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for image in retired_images() {
+            let _ = window.drop_image(image);
+        }
         if !matches!((self.means.web)(), Engine::Proved(_)) {
             return;
         }
@@ -975,7 +1070,12 @@ impl Footplate {
         if start_hold {
             self.page_asked_timer(cx);
         }
-        self.pages.hidden = !self.pages_shown() || self.page_layer() || self.pages.stopped;
+        // A painted page is an image the layers draw over: it is hidden
+        // only where the sheet does not stand or the page stopped.
+        let painted = (self.pages.web.borrow().as_ref())
+            .is_some_and(|live| live.view.as_ref().is_ok_and(|view| view.painted()));
+        self.pages.hidden =
+            !self.pages_shown() || (self.page_layer() && !painted) || self.pages.stopped;
         let mut web = self.pages.web.borrow_mut();
         let Some(live) = web.as_mut() else {
             return;
@@ -1745,7 +1845,7 @@ impl Footplate {
                 .child(quiet("page web failed", made.unwrap_or_default(), palette))
                 .child(reload()),
             (Some(_), Some(key), Some((at, Bytes::Here(document)))) if at == &key.hash => {
-                self.page_web(key, document.clone(), draws)
+                self.page_web(key, document.clone(), draws, palette.ground.into())
             }
             (Some(file), _, Some((at, Bytes::Failed(why)))) if at == &file.hash => {
                 place.child(quiet("page bytes failed", why.clone(), palette))
@@ -1762,55 +1862,114 @@ impl Footplate {
 
     /// The web view's place: an element whose bounds, at each frame, are
     /// where the view stands. The view is made at the first frame that
-    /// draws it, over the window, with the document.
-    fn page_web(&self, key: ViewKey, document: Rc<Vec<u8>>, draws: Draws) -> Div {
+    /// draws it, over the window, with the document. A painted page draws
+    /// here too, and takes its input here: the pointer and the wheel over
+    /// it, the keys while its element holds the focus (a press in it gives
+    /// it that), and committed text through its input handler.
+    fn page_web(&self, key: ViewKey, document: Rc<Vec<u8>>, draws: Draws, ground: Hsla) -> Div {
         let web = self.pages.web.clone();
+        let painting = web.clone();
         let hidden = self.pages.hidden;
         let instance = Rc::new(());
-        div()
+        let focus = self.pages.focus.clone();
+        let text = self.pages.text.clone();
+        let pressed = self.pages.pressed.clone();
+        let painted = |web: &Rc<RefCell<Option<Live>>>, input: crate::wpe::Input| {
+            if let Some(Live { view: Ok(view), .. }) = web.borrow().as_ref()
+                && view.painted()
+            {
+                view.input(input);
+                return true;
+            }
+            false
+        };
+        let (down, up) = (web.clone(), web.clone());
+        let element = div()
             .debug_selector(|| "page web".to_string())
             .flex_1()
             .min_h_0()
             .relative()
-            .child(
-                canvas(
-                    move |bounds, window, _| {
-                        let rect = Rect {
-                            x: f64::from(f32::from(bounds.origin.x)),
-                            y: f64::from(f32::from(bounds.origin.y)),
-                            width: f64::from(f32::from(bounds.size.width)),
-                            height: f64::from(f32::from(bounds.size.height)),
-                        };
-                        let mut web = web.borrow_mut();
-                        match web.as_ref() {
-                            Some(live) if live.key == key => {
-                                if let Ok(view) = &live.view {
-                                    view.place(rect);
-                                    view.hide(hidden);
-                                }
-                            }
-                            _ => {
-                                let view = draws(window, rect, document.to_vec());
-                                if let Ok(view) = &view {
-                                    view.hide(hidden);
-                                }
-                                *web = Some(Live {
-                                    key,
-                                    instance,
-                                    view,
-                                    heard: false,
-                                });
-                                // What it tells is waited on from the next
-                                // frame's start.
-                                window.refresh();
+            .when_some(focus.clone(), |element, focus| element.track_focus(&focus))
+            // Footplate's own bindings answer first; what is left goes to
+            // the page, and no further.
+            .on_key_down(move |event: &KeyDownEvent, _, cx| {
+                if let Some(input) = super::painted::key(&event.keystroke, true)
+                    && painted(&down, input)
+                {
+                    cx.stop_propagation();
+                }
+            })
+            .on_key_up(move |event: &KeyUpEvent, _, cx| {
+                if let Some(input) = super::painted::key(&event.keystroke, false)
+                    && painted(&up, input)
+                {
+                    cx.stop_propagation();
+                }
+            });
+        element.child(
+            canvas(
+                move |bounds, window, cx| {
+                    let rect = Rect {
+                        x: f64::from(f32::from(bounds.origin.x)),
+                        y: f64::from(f32::from(bounds.origin.y)),
+                        width: f64::from(f32::from(bounds.size.width)),
+                        height: f64::from(f32::from(bounds.size.height)),
+                    };
+                    let mut web = web.borrow_mut();
+                    match web.as_ref() {
+                        Some(live) if live.key == key => {
+                            if let Ok(view) = &live.view {
+                                view.place(rect);
+                                view.hide(hidden);
                             }
                         }
-                    },
-                    |_, _, _, _| (),
-                )
-                .absolute()
-                .inset_0(),
+                        _ => {
+                            let view = draws(window, cx, rect, document.to_vec());
+                            if let Ok(view) = &view {
+                                view.hide(hidden);
+                            }
+                            *web = Some(Live {
+                                key,
+                                instance,
+                                view,
+                                heard: false,
+                            });
+                            // What it tells is waited on from the next
+                            // frame's start.
+                            window.refresh();
+                        }
+                    }
+                    drop(web);
+                    (
+                        window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                        painting.clone(),
+                    )
+                },
+                move |bounds, (hitbox, web), window, cx| {
+                    let view = web.borrow();
+                    let Some(Live { view: Ok(view), .. }) = view.as_ref() else {
+                        return;
+                    };
+                    if !view.painted() {
+                        return;
+                    }
+                    view.paint(bounds, ground, window);
+                    if let Some(cursor) = view.cursor() {
+                        window.set_cursor_style(cursor, &hitbox);
+                    }
+                    if let (Some(focus), Some(text)) = (&focus, &text) {
+                        window.handle_input(
+                            focus,
+                            ElementInputHandler::new(bounds, text.clone()),
+                            cx,
+                        );
+                    }
+                    page_pointer(&web, &hitbox, bounds, focus.clone(), &pressed, window);
+                },
             )
+            .absolute()
+            .inset_0(),
+        )
     }
 
     /// The foot of a page drawn in the web view: what its folds open, over
@@ -2116,6 +2275,105 @@ impl Footplate {
 }
 
 /// A page's comments, oldest first: who and when over the words.
+/// Passes the pointer and the wheel to a painted page, in its element's own
+/// pixels: a move or the wheel over it (no layer over it, its hitbox
+/// hovered), a press in it, which gives its element the keys, and the moves
+/// and the release of a press begun there, wherever they are.
+fn page_pointer(
+    web: &Rc<RefCell<Option<Live>>>,
+    hitbox: &Hitbox,
+    bounds: Bounds<Pixels>,
+    focus: Option<FocusHandle>,
+    pressed: &Rc<Cell<Option<u32>>>,
+    window: &mut Window,
+) {
+    use super::painted::{button, modifiers, page_point};
+    use crate::wpe::{Input, button_modifier};
+    let send = |web: &Rc<RefCell<Option<Live>>>, input: Input| {
+        if let Some(Live { view: Ok(view), .. }) = web.borrow().as_ref() {
+            view.input(input);
+        }
+    };
+    let (moved, hover, held) = (web.clone(), hitbox.clone(), pressed.clone());
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
+        let holding = held.get();
+        if phase != DispatchPhase::Bubble || !(hover.is_hovered(window) || holding.is_some()) {
+            return;
+        }
+        let (x, y) = page_point(event.position, &bounds);
+        let modifiers = modifiers(&event.modifiers) | holding.map_or(0, button_modifier);
+        send(&moved, Input::Move { x, y, modifiers });
+    });
+    let (pushed, hover, held) = (web.clone(), hitbox.clone(), pressed.clone());
+    window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+        let Some(button) = button(event.button) else {
+            return;
+        };
+        if phase != DispatchPhase::Bubble || !hover.is_hovered(window) {
+            return;
+        }
+        if let Some(focus) = &focus {
+            window.focus(focus, cx);
+        }
+        held.set(Some(button));
+        let (x, y) = page_point(event.position, &bounds);
+        send(
+            &pushed,
+            Input::Button {
+                down: true,
+                button,
+                x,
+                y,
+                modifiers: modifiers(&event.modifiers) | button_modifier(button),
+            },
+        );
+    });
+    let (released, held) = (web.clone(), pressed.clone());
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, _| {
+        let Some(button) = button(event.button) else {
+            return;
+        };
+        if phase != DispatchPhase::Bubble || held.get() != Some(button) {
+            return;
+        }
+        held.set(None);
+        let (x, y) = page_point(event.position, &bounds);
+        send(
+            &released,
+            Input::Button {
+                down: false,
+                button,
+                x,
+                y,
+                modifiers: modifiers(&event.modifiers) | button_modifier(button),
+            },
+        );
+    });
+    let (wheeled, hover) = (web.clone(), hitbox.clone());
+    window.on_mouse_event(move |event: &ScrollEvent, phase, window, _| {
+        if phase != DispatchPhase::Bubble || !hover.is_hovered(window) {
+            return;
+        }
+        let (pixels, dx, dy) = match event.delta {
+            ScrollDelta::Pixels(delta) => (true, f32::from(delta.x), f32::from(delta.y)),
+            ScrollDelta::Lines(delta) => (false, delta.x, delta.y),
+        };
+        let (dx, dy, precise) = crate::wpe::scroll(pixels, f64::from(dx), f64::from(dy));
+        let (x, y) = page_point(event.position, &bounds);
+        send(
+            &wheeled,
+            Input::Scroll {
+                dx,
+                dy,
+                precise,
+                x,
+                y,
+                modifiers: modifiers(&event.modifiers),
+            },
+        );
+    });
+}
+
 fn comment_rows(page: &Bead, palette: Palette) -> Vec<Div> {
     comments(page)
         .into_iter()

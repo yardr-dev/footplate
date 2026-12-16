@@ -44,6 +44,7 @@ mod keys;
 mod line;
 mod metrics;
 mod pages;
+mod painted;
 mod panel;
 mod providers;
 mod rail;
@@ -64,7 +65,7 @@ use firstrun::{FirstRun, Means};
 pub(crate) use keys::key;
 use keys::{
     AGENTS_CONTEXT, APPROVE_FIELD_CONTEXT, APPROVE_KEY, CONTEXT, DECIDE_HISTORY_CONTEXT,
-    NO_LINE_CONTEXT, PAGES_CONTEXT, SWITCH_CONTEXT,
+    NO_LINE_CONTEXT, PAGE_WEB_CONTEXT, PAGES_CONTEXT, SWITCH_CONTEXT,
 };
 use metrics::{MAIL_OVERDRAW, READING_WIDTH};
 use yard::YardEntry;
@@ -1620,7 +1621,7 @@ impl Render for Footplate {
         self.pages_box(window, cx);
         // The page's web view follows the pane: hidden under a layer or
         // another sheet, taken away for another page or version.
-        self.sync_page_view(cx);
+        self.sync_page_view(window, cx);
         // On a card the window holds the keys to pick with, and the line to
         // type words in: with the focus in the line those keys are text.
         let context = match self.model.as_ref().and_then(|m| m.selected().cloned()) {
@@ -1656,6 +1657,13 @@ impl Render for Footplate {
                 CONTEXT
             }
             _ if self.agents_shown() => AGENTS_CONTEXT,
+            // A painted page holds the keys after a press in it: only what
+            // is bound everywhere answers before the page.
+            _ if self.pages_shown()
+                && (self.pages.focus.as_ref()).is_some_and(|focus| focus.is_focused(window)) =>
+            {
+                PAGE_WEB_CONTEXT
+            }
             // The Pages sheet's web view has its own keys, but for its note
             // box. Elsewhere its pane keeps the keys it had before the view.
             _ if self.pages_shown()
@@ -8815,7 +8823,7 @@ yardr.dev
     fn proved_web() -> (Rc<dyn Fn() -> pages::Engine>, Rc<WebSeen>) {
         let seen = Rc::new(WebSeen::default());
         let made = seen.clone();
-        let draws: pages::Draws = Rc::new(move |_, rect, document| {
+        let draws: pages::Draws = Rc::new(move |_, _, rect, document| {
             let (tell, events) = async_channel::unbounded();
             made.made.borrow_mut().push(document);
             made.at.set(Some(rect));
@@ -8823,6 +8831,253 @@ yardr.dev
             Ok(Box::new(WebStandIn(made.clone(), events)) as Box<dyn pages::Drawn>)
         });
         (Rc::new(move || pages::Engine::Proved(draws.clone())), seen)
+    }
+
+    /// What a stand-in for the page thread was asked by a painted page,
+    /// and the way to tell the painted page what the page thread tells.
+    #[derive(Default)]
+    struct PaintSeen {
+        asked: RefCell<Vec<crate::wpe::Ask>>,
+        tell: RefCell<Option<async_channel::Sender<crate::wpe::Event>>>,
+        trace: Rc<RefCell<painted::Trace>>,
+        retired: Rc<RefCell<Vec<std::sync::Arc<gpui::RenderImage>>>>,
+    }
+
+    struct SourceStandIn(Rc<PaintSeen>);
+
+    impl painted::Source for SourceStandIn {
+        fn resize(&self, size: crate::wpe::Size) {
+            self.0.asked.borrow_mut().push(crate::wpe::Ask::Size(size));
+        }
+        fn drawn(&self) {
+            self.0.asked.borrow_mut().push(crate::wpe::Ask::Drawn);
+        }
+        fn shown(&self, shown: bool) {
+            self.0
+                .asked
+                .borrow_mut()
+                .push(crate::wpe::Ask::Shown(shown));
+        }
+        fn input(&self, input: crate::wpe::Input) {
+            self.0
+                .asked
+                .borrow_mut()
+                .push(crate::wpe::Ask::Input(input));
+        }
+    }
+
+    impl PaintSeen {
+        fn tell(&self, event: crate::wpe::Event) {
+            (self.tell.borrow().as_ref())
+                .expect("a page is painted")
+                .try_send(event)
+                .unwrap();
+        }
+
+        fn count(&self, ask: &crate::wpe::Ask) -> usize {
+            self.asked.borrow().iter().filter(|a| *a == ask).count()
+        }
+
+        fn inputs(&self) -> Vec<crate::wpe::Input> {
+            (self.asked.borrow().iter())
+                .filter_map(|ask| match ask {
+                    crate::wpe::Ask::Input(input) => Some(input.clone()),
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+
+    /// An engine of a Linux whose WPE build is proved, whose pages are
+    /// painted over stand-ins for the page thread that report to what it
+    /// hands back.
+    fn painted_web() -> (Rc<dyn Fn() -> pages::Engine>, Rc<PaintSeen>) {
+        let seen = Rc::new(PaintSeen::default());
+        let made = seen.clone();
+        let draws: pages::Draws = Rc::new(move |window, cx, _, _| {
+            let (tell, told) = async_channel::unbounded();
+            *made.tell.borrow_mut() = Some(tell);
+            Ok(Box::new(painted::Painted::new(
+                SourceStandIn(made.clone()),
+                told,
+                made.retired.clone(),
+                made.trace.clone(),
+                window,
+                cx,
+            )) as Box<dyn pages::Drawn>)
+        });
+        (Rc::new(move || pages::Engine::Proved(draws.clone())), seen)
+    }
+
+    /// A frame of `width` by `height` pixels, all of one byte.
+    fn page_frame(width: u32, height: u32, byte: u8) -> crate::wpe::Event {
+        crate::wpe::Event::Frame(crate::wpe::Frame {
+            width,
+            height,
+            bytes: vec![byte; (width * height * 4) as usize],
+        })
+    }
+
+    /// On Linux whose WPE build is proved, the page is painted in the pane:
+    /// told its element's size and the window's scale, each frame drawn as
+    /// an image that replaces the one before (which is let go of) and said
+    /// drawn once drawn; a press in it is a pointer event at the element's
+    /// own coordinates and gives it the keys, which go to it as keysyms
+    /// while the window's own bindings everywhere still answer first; its
+    /// cursor is the window's; a layer draws over it with no hiding, and
+    /// another sheet unmaps it.
+    #[gpui::test]
+    fn a_proved_linux_paints_the_page_and_takes_its_input(cx: &mut TestAppContext) {
+        use crate::wpe::{Ask, Input};
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let page = fetch::sha256(PAGE_HTML);
+        let (file, image) = ("12".repeat(32), fetch::sha256(&png()));
+        yard.blob(&page, PAGE_HTML);
+        yard.blob(&image, &png());
+        yard.answer("Pages", &page_rows());
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "pg-new",
+            &page_bead(&page, &image, &file, &[(9, "Looks right.")]),
+        );
+        let (web, seen) = painted_web();
+        let (view, cx) = pages_drawn_by(&yard, web, cx);
+        wait(cx, "the page drawn", |cx| drawn(cx, "page web"));
+        // It is told its element's size and the window's scale, in view.
+        let at = bounds_of(cx, "page web");
+        let scale = cx.update(|window, _| window.scale_factor());
+        let size = Ask::Size(crate::wpe::Size {
+            width: f32::from(at.size.width).round() as u32,
+            height: f32::from(at.size.height).round() as u32,
+            scale: f64::from(scale),
+        });
+        assert!(seen.count(&size) >= 1, "{:?}", seen.asked.borrow());
+        assert_eq!(seen.count(&Ask::Shown(true)), 1);
+        assert_eq!(seen.count(&Ask::Drawn), 0);
+        // A frame is drawn as an image and said drawn; the next replaces it,
+        // and the one before is let go of.
+        seen.tell(page_frame(4, 2, 0x20));
+        wait(cx, "the first frame drawn", |_| {
+            seen.count(&Ask::Drawn) == 1
+        });
+        assert_eq!(seen.trace.borrow().drawn.len(), 1);
+        seen.tell(page_frame(4, 2, 0x40));
+        wait(cx, "the second frame drawn", |_| {
+            seen.count(&Ask::Drawn) == 2
+        });
+        let (first, second) = {
+            let trace = seen.trace.borrow();
+            (trace.drawn[0], trace.drawn[1])
+        };
+        assert_ne!(first, second);
+        assert_eq!(seen.trace.borrow().dropped, [first]);
+        // No frame is said drawn twice: the next is WebKit's to paint.
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        assert_eq!(seen.count(&Ask::Drawn), 2);
+        // A press in the page is a button at the element's own coordinates,
+        // after the move there, and gives it the keys (a window's focus is
+        // told only while it is active).
+        cx.update(|window, _| window.activate_window());
+        let inside = gpui::point(at.origin.x + px(10.), at.origin.y + px(20.));
+        cx.simulate_mouse_move(inside, None, gpui::Modifiers::default());
+        cx.simulate_click(inside, gpui::Modifiers::default());
+        cx.run_until_parked();
+        let inputs = seen.inputs();
+        for input in [
+            Input::Move {
+                x: 10.,
+                y: 20.,
+                modifiers: 0,
+            },
+            Input::Button {
+                down: true,
+                button: crate::wpe::BUTTON_PRIMARY,
+                x: 10.,
+                y: 20.,
+                modifiers: crate::wpe::MODIFIER_BUTTON1,
+            },
+            Input::Button {
+                down: false,
+                button: crate::wpe::BUTTON_PRIMARY,
+                x: 10.,
+                y: 20.,
+                modifiers: crate::wpe::MODIFIER_BUTTON1,
+            },
+            Input::Focus(true),
+        ] {
+            assert!(inputs.contains(&input), "{input:?} in {inputs:?}");
+        }
+        // A key goes to the page as its keysym, and a letter the Pages
+        // sheet has a key for (c folds the comments) is the page's now.
+        let before = seen.inputs().len();
+        cx.simulate_keystrokes("a enter c");
+        let keys: Vec<_> = (seen.inputs().into_iter().skip(before))
+            .filter_map(|input| match input {
+                Input::Key {
+                    down: true, keysym, ..
+                } => Some(keysym),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(keys, [0x61, 0xff0d, 0x63]);
+        assert!(!drawn(cx, "page comment 9"));
+        // Text committed with no key of its own goes as text.
+        let text = view.read_with(cx, |v, _| v.pages.text.clone().unwrap());
+        cx.update(|window, cx| {
+            text.update(cx, |text, cx| {
+                gpui::EntityInputHandler::replace_text_in_range(text, None, "日本", window, cx)
+            })
+        });
+        assert!(seen.inputs().contains(&Input::Text("日本".into())));
+        // The pointer's shape is the page's, mapped to the window's.
+        seen.tell(crate::wpe::Event::Cursor("pointer".into()));
+        cx.run_until_parked();
+        let cursor = view.read_with(cx, |v, _| {
+            (v.pages.web.borrow().as_ref())
+                .and_then(|live| live.view.as_ref().ok().and_then(|view| view.cursor()))
+        });
+        assert_eq!(cursor, Some(gpui::CursorStyle::PointingHand));
+        // A press outside takes the keys from it.
+        click_on(cx, "page title");
+        assert!(seen.inputs().contains(&Input::Focus(false)));
+        // A layer draws over the page, which is not hidden for it.
+        view.update(cx, |v, cx| v.toggle_keys(cx));
+        cx.run_until_parked();
+        assert_eq!(seen.count(&Ask::Shown(false)), 0);
+        view.update(cx, |v, cx| v.toggle_keys(cx));
+        cx.run_until_parked();
+        // The window's binding everywhere still answers with the page
+        // holding the keys: the Pages sheet shuts, and the page is unmapped.
+        cx.simulate_click(inside, gpui::Modifiers::default());
+        cx.run_until_parked();
+        view.update_in(cx, |v, window, cx| v.toggle_pages(window, cx));
+        cx.run_until_parked();
+        assert_eq!(seen.count(&Ask::Shown(false)), 1);
+        // A frame painted while the sheet is away is drawn, and said drawn,
+        // only once the sheet stands again.
+        seen.tell(page_frame(4, 2, 0x60));
+        cx.run_until_parked();
+        assert_eq!(seen.count(&Ask::Drawn), 2);
+        view.update_in(cx, |v, window, cx| v.toggle_pages(window, cx));
+        wait(cx, "the frame drawn on return", |_| {
+            seen.count(&Ask::Drawn) == 3
+        });
+        assert_eq!(seen.count(&Ask::Shown(true)), 2);
+        // An address the page asked to open stands in the head, as on the
+        // Mac.
+        seen.tell(crate::wpe::Event::Asked("https://example.com/".into()));
+        wait(cx, "the asked line", |cx| drawn(cx, "page asked"));
+        // The page taken away leaves its image for the window to let go of.
+        assert!(seen.retired.borrow().is_empty());
+        seen.tell(crate::wpe::Event::Stopped);
+        wait(cx, "the page stopped", |cx| drawn(cx, "page stopped"));
+        click_on(cx, "page reload");
+        wait(cx, "the image retired", |_| {
+            seen.retired.borrow().len() == 1
+        });
     }
 
     /// The window on `yard`, which answers as a yard of jo's, with `web`

@@ -204,6 +204,10 @@ impl Means {
             web: {
                 let here: Rc<std::cell::RefCell<Option<super::pages::Engine>>> = Rc::default();
                 Rc::new(move || {
+                    #[cfg(debug_assertions)]
+                    if let Some(engine) = super::pages::shot_engine() {
+                        return engine;
+                    }
                     if let Some(engine) = here.borrow().as_ref() {
                         return engine.clone();
                     }

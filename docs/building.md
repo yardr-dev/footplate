@@ -480,7 +480,10 @@ version of the three is yd-hqz1's script test, drawn running in the pane's
 web view, `pages-preedit` (that page with a text field as its current
 version, on Linux where WPE is proved: the page holds the keys and an input
 method's text in progress, `nǐhǎo`, stands in the field underlined, its
-last syllable as the part selected),
+last syllable as the part selected), `pages-checking` and
+`pages-check-failed` (the `pages` page with the engine posed, on any system,
+as Linux's while footplate checks its WPE build, and where the check could not
+run because `/dev/net/tun` is not open: the sentence over Open),
 `stopped` (the head with a stopped
 yard), `far` (a yard at an address, away), `settings` (the settings
 on each of their sections: `settings` is this window, and

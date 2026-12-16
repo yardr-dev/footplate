@@ -2603,13 +2603,31 @@ fn comment_rows(page: &Bead, palette: Palette) -> Vec<Div> {
         .collect()
 }
 
+/// What the Pages shots of Linux's own check pose the engine as, on any
+/// system: the build being checked, or a check that could not run because
+/// `/dev/net/tun` is not open. None for any other shot. A debug build's
+/// alone.
+#[cfg(all(debug_assertions, not(test)))]
+pub(crate) fn shot_engine() -> Option<Engine> {
+    match std::env::var("FOOTPLATE_SHOT").as_deref() {
+        Ok("pages-checking") => Some(Engine::Held(Held::Checking("2.54.6".into()))),
+        Ok("pages-check-failed") => Some(Engine::Held(Held::CheckBlocked(
+            "2.54.6".into(),
+            crate::wpe::Blocked::TunClosed,
+        ))),
+        _ => None,
+    }
+}
+
 /// The user the Pages shots pose the web view as acting as: the shot's
 /// window user, or another where the shot is of Open held. None for any
 /// other shot, and where no shot runs.
 #[cfg(debug_assertions)]
 fn shot_view_as() -> Option<String> {
     match std::env::var("FOOTPLATE_SHOT").as_deref() {
-        Ok("pages" | "pages-preedit") => Some("jo".to_string()),
+        Ok("pages" | "pages-preedit" | "pages-checking" | "pages-check-failed") => {
+            Some("jo".to_string())
+        }
         Ok("pages-held") => Some("mckean".to_string()),
         _ => None,
     }

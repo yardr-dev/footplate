@@ -439,6 +439,7 @@ fn run(shot: PathBuf) -> Result<Verdict, String> {
     shoot(driven.last.as_ref(), &shot);
     let seen = Seen {
         rows,
+        frames: Some(driven.frames),
         asked: driven
             .told
             .iter()

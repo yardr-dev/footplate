@@ -691,6 +691,8 @@ fn script_rows_complete(rows: &serde_json::Map<String, serde_json::Value>) -> bo
 /// what became of the downloads WebKit started.
 struct Seen {
     rows: String,
+    /// Frames the view painted, where this engine reports them.
+    frames: Option<usize>,
     asked: Vec<(Instant, String)>,
     troubles: Vec<String>,
     proxy: Option<(usize, Vec<String>)>,
@@ -780,6 +782,9 @@ fn verdict(seen: &Seen, listeners: &Listeners, engine: &Engine) -> Verdict {
         script_rows_complete(&rows),
         format!("script rows read: {} of {}", rows.len(), SCRIPT_ROWS.len()),
     );
+    if let Some(frames) = seen.frames {
+        say(frames > 0, format!("draw  frames painted: {frames}"));
+    }
     for (id, row) in &rows {
         let good = row["result"] == "ok";
         say(
@@ -1306,6 +1311,7 @@ mod window {
         let proxied = run.proxy.borrow().as_ref().map(proxied_now);
         let seen = Seen {
             rows,
+            frames: None,
             asked: events
                 .iter()
                 .filter_map(|(at, e)| match e {
@@ -1698,6 +1704,7 @@ mod tests {
         }
         let seen = |proxy: Vec<String>| Seen {
             rows: serde_json::Value::Object(rows.clone()).to_string(),
+            frames: None,
             asked: asked.clone(),
             troubles: Vec::new(),
             proxy: Some((proxy.len(), proxy)),
@@ -1720,6 +1727,12 @@ mod tests {
         let (list, line) = held.proved.unwrap();
         assert_eq!(list, "PROVED_WEBKIT");
         assert!(line.contains("link_connections: 4"), "{line}");
+
+        let mut unpainted = seen(Vec::new());
+        unpainted.frames = Some(0);
+        assert!(!verdict(&unpainted, &listeners, &engine).pass);
+        unpainted.frames = Some(1);
+        assert!(verdict(&unpainted, &listeners, &engine).pass);
 
         // A line at the proxy that is no link's fails it.
         let leaked = verdict(

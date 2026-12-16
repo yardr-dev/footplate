@@ -173,7 +173,9 @@ impl Held {
             Held::WebView2(runtime) => format!(
                 "This computer's WebView2 ({runtime}) has not yet been checked to keep a page off the network"
             ),
-            Held::NoWebView2 => "This computer has no Microsoft Edge WebView2 Runtime to draw a page in".into(),
+            Held::NoWebView2 => {
+                "This computer has no Microsoft Edge WebView2 Runtime to draw a page in".into()
+            }
         }
     }
 
@@ -248,10 +250,7 @@ pub enum Engine {
     /// goes to the browser, as where there is none, under a sentence.
     Held(Held),
     /// No web view here: Linux.
-    #[cfg_attr(
-        all(any(target_os = "macos", windows), not(test)),
-        allow(dead_code)
-    )]
+    #[cfg_attr(all(any(target_os = "macos", windows), not(test)), allow(dead_code))]
     None,
 }
 

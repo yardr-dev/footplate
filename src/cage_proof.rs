@@ -725,7 +725,11 @@ fn new_entries(before: &[String], after: &[String]) -> Vec<String> {
 /// Mac locked, or a session with no right to record it), what the web view
 /// draws, which says less: it shows the page and not where it stands.
 #[cfg(target_os = "macos")]
-async fn shoot(web: &Rc<RefCell<Option<WebView>>>, shot: &std::path::Path, cx: &mut gpui::AsyncApp) {
+async fn shoot(
+    web: &Rc<RefCell<Option<WebView>>>,
+    shot: &std::path::Path,
+    cx: &mut gpui::AsyncApp,
+) {
     let window = cx
         .update(|_| web.borrow().as_ref().map(|w| w.window_number()))
         .flatten();
@@ -766,7 +770,11 @@ async fn shoot(web: &Rc<RefCell<Option<WebView>>>, shot: &std::path::Path, cx: &
 /// What the web view draws, as WebView2 captures it: the page, not where
 /// it stands in the window.
 #[cfg(windows)]
-async fn shoot(web: &Rc<RefCell<Option<WebView>>>, shot: &std::path::Path, cx: &mut gpui::AsyncApp) {
+async fn shoot(
+    web: &Rc<RefCell<Option<WebView>>>,
+    shot: &std::path::Path,
+    cx: &mut gpui::AsyncApp,
+) {
     match snapshot(web, shot, cx).await {
         true => println!("shot  the web view's own picture: {}", shot.display()),
         false => println!("shot  none: the web view could not be shot"),
@@ -1078,7 +1086,10 @@ fn verdict(
         // Where the engine has a proxy, one missing is a belt that did not
         // stand.
         None => match engine.without_proxy() {
-            Ok(()) => say(true, "count  dead proxy: none, as this system has none".into()),
+            Ok(()) => say(
+                true,
+                "count  dead proxy: none, as this system has none".into(),
+            ),
             Err(why) => say(false, format!("count  dead proxy: {why}")),
         },
     }

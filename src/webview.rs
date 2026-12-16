@@ -1029,7 +1029,8 @@ mod win {
 
     use raw_window_handle::RawWindowHandle;
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        COREWEBVIEW2_PERMISSION_STATE_DENY, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+        COREWEBVIEW2_PERMISSION_STATE_DENY,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
         COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
         COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, CreateCoreWebView2EnvironmentWithOptions,
@@ -1041,12 +1042,11 @@ mod win {
     };
     use webview2_com::{
         CoreWebView2CustomSchemeRegistration, CoreWebView2EnvironmentOptions,
-        CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
-        DownloadStartingEventHandler,
+        CreateCoreWebView2ControllerCompletedHandler,
+        CreateCoreWebView2EnvironmentCompletedHandler, DownloadStartingEventHandler,
         LaunchingExternalUriSchemeEventHandler, NavigationStartingEventHandler,
-        NewWindowRequestedEventHandler, PermissionRequestedEventHandler,
-        ProcessFailedEventHandler, ScreenCaptureStartingEventHandler,
-        WebResourceRequestedEventHandler, take_pwstr,
+        NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
+        ScreenCaptureStartingEventHandler, WebResourceRequestedEventHandler, take_pwstr,
     };
     use windows::Win32::Foundation::{E_POINTER, HWND, RECT};
     use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
@@ -1361,12 +1361,8 @@ mod win {
                 }
                 let spot = ((point.y as u32 & 0xffff) << 16) | (point.x as u32 & 0xffff);
                 for (message, keys) in messages {
-                    let _ = PostMessageW(
-                        Some(window),
-                        *message,
-                        WPARAM(*keys),
-                        LPARAM(spot as isize),
-                    );
+                    let _ =
+                        PostMessageW(Some(window), *message, WPARAM(*keys), LPARAM(spot as isize));
                 }
             }
         }
@@ -1400,16 +1396,19 @@ mod win {
             let done = Rc::new(done);
             let answered = done.clone();
             let kept = stream.clone();
-            let handler = webview2_com::CapturePreviewCompletedHandler::create(Box::new(
-                move |result| {
+            let handler =
+                webview2_com::CapturePreviewCompletedHandler::create(Box::new(move |result| {
                     drop(kept);
                     answered(result.is_ok());
                     Ok(())
-                },
-            ));
+                }));
             // SAFETY: the view's call, on its thread.
             let asked = unsafe {
-                view.CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, &stream, &handler)
+                view.CapturePreview(
+                    COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
+                    &stream,
+                    &handler,
+                )
             };
             if asked.is_err() {
                 done(false);
@@ -1443,7 +1442,8 @@ mod win {
             .cast()
             .map_err(|_| "this WebView2 has no private profile".to_string())?;
         // SAFETY: the environment's calls, on the thread it answered on.
-        let options = unsafe { environment10.CreateCoreWebView2ControllerOptions() }.map_err(said)?;
+        let options =
+            unsafe { environment10.CreateCoreWebView2ControllerOptions() }.map_err(said)?;
         unsafe {
             options.SetIsInPrivateModeEnabled(true).map_err(said)?;
             options
@@ -1474,7 +1474,14 @@ mod win {
                     let _ = unsafe { controller.Close() };
                     return Ok(());
                 }
-                match caged(&environment, &controller, cage, document.clone(), &tell, &events) {
+                match caged(
+                    &environment,
+                    &controller,
+                    cage,
+                    document.clone(),
+                    &tell,
+                    &events,
+                ) {
                     Ok(view) => {
                         *shared.controller.borrow_mut() = Some(controller);
                         *shared.view.borrow_mut() = Some(view.clone());
@@ -1522,13 +1529,19 @@ mod win {
             settings.SetIsWebMessageEnabled(false).map_err(said)?;
             settings.SetAreHostObjectsAllowed(false).map_err(said)?;
             settings.SetAreDevToolsEnabled(false).map_err(said)?;
-            settings.SetAreDefaultContextMenusEnabled(false).map_err(said)?;
-            settings.SetAreDefaultScriptDialogsEnabled(false).map_err(said)?;
+            settings
+                .SetAreDefaultContextMenusEnabled(false)
+                .map_err(said)?;
+            settings
+                .SetAreDefaultScriptDialogsEnabled(false)
+                .map_err(said)?;
             settings.SetIsStatusBarEnabled(false).map_err(said)?;
             settings.SetIsZoomControlEnabled(false).map_err(said)?;
             settings.SetIsBuiltInErrorPageEnabled(false).map_err(said)?;
             let three: ICoreWebView2Settings3 = settings.cast().map_err(said)?;
-            three.SetAreBrowserAcceleratorKeysEnabled(false).map_err(said)?;
+            three
+                .SetAreBrowserAcceleratorKeysEnabled(false)
+                .map_err(said)?;
             let four: ICoreWebView2Settings4 = settings.cast().map_err(said)?;
             four.SetIsPasswordAutosaveEnabled(false).map_err(said)?;
             four.SetIsGeneralAutofillEnabled(false).map_err(said)?;
@@ -1548,8 +1561,11 @@ mod win {
             // by `answer`: the document at the page's address with the
             // cage's headers, anything else 404 with no body. No load goes
             // to the network; WebView2 serves the scheme no other way.
-            view.AddWebResourceRequestedFilter(&HSTRING::from("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)
-                .map_err(said)?;
+            view.AddWebResourceRequestedFilter(
+                &HSTRING::from("*"),
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+            )
+            .map_err(said)?;
             let environment = environment.clone();
             view.add_WebResourceRequested(
                 &WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
@@ -1965,10 +1981,7 @@ mod tests {
         assert_eq!((reason(200), reason(404)), ("OK", "Not Found"));
         // A script's text, and nothing for what is not text.
         assert_eq!(script_text(r#""function""#).as_deref(), Some("function"));
-        assert_eq!(
-            script_text(r#""{\"x\":1}""#).as_deref(),
-            Some(r#"{"x":1}"#)
-        );
+        assert_eq!(script_text(r#""{\"x\":1}""#).as_deref(), Some(r#"{"x":1}"#));
         for not_text in ["null", "1", "{}", "", "undefined"] {
             assert_eq!(script_text(not_text), None, "{not_text}");
         }

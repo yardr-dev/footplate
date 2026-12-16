@@ -8642,9 +8642,8 @@ yardr.dev
             let yard = hosted_yard();
             a_yard_of_jo(&yard);
             yard.answer("Settings", r#"{"result": {"operator": "mckean"}}"#);
-            let held: Rc<dyn Fn() -> pages::Engine> = Rc::new(|| {
-                pages::Engine::Held(pages::Held::WebKit("20622.1.3".to_string()))
-            });
+            let held: Rc<dyn Fn() -> pages::Engine> =
+                Rc::new(|| pages::Engine::Held(pages::Held::WebKit("20622.1.3".to_string())));
             let (view, cx) = pages_drawn_by(&yard, held, &mut held_back_test);
             wait(cx, "the page read", |cx| drawn(cx, "page version 2"));
             assert!(!view.read_with(cx, |v, _| v.model.as_ref().unwrap().is_operator()));
@@ -9376,7 +9375,11 @@ yardr.dev
             unreachable!()
         };
         assert!(matches!(
-            pages::windows_engine(Some("143.0.3650.80"), crate::webview::PROVED_WEBVIEW2, draws),
+            pages::windows_engine(
+                Some("143.0.3650.80"),
+                crate::webview::PROVED_WEBVIEW2,
+                draws
+            ),
             pages::Engine::Held(pages::Held::WebView2(_))
         ));
         assert_eq!(

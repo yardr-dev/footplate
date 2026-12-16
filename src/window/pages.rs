@@ -290,6 +290,11 @@ pub trait Drawn {
     fn cursor(&self) -> Option<CursorStyle> {
         None
     }
+    /// Where its caret stands, in its own logical pixels, where the window
+    /// places an input method's candidates: a native view places its own.
+    fn caret(&self) -> Option<Bounds<Pixels>> {
+        None
+    }
 }
 
 /// Makes a page's web view over the window at a rectangle, loading the
@@ -727,7 +732,7 @@ impl Footplate {
                 cx.on_blur(&focus, window, told(false)),
             ];
             let web = self.pages.web.clone();
-            self.pages.text = Some(cx.new(|_| PageText { web }));
+            self.pages.text = Some(cx.new(|_| PageText { web, marked: None }));
             self.pages.focus = Some(focus);
         }
         if !self.pages.open || self.pages.comment.is_some() {
@@ -1905,11 +1910,22 @@ impl Footplate {
             .relative()
             .when_some(focus.clone(), |element, focus| element.track_focus(&focus))
             // Footplate's own bindings answer first; what is left goes to
-            // the page, and no further.
+            // the page, and no further. A paste key takes the system
+            // clipboard's text into the page's own clipboard just before it,
+            // and only then: the page reads none at any other time.
             .on_key_down(move |event: &KeyDownEvent, _, cx| {
-                if let Some(input) = super::painted::key(&event.keystroke, true)
-                    && painted(&down, input)
+                let Some(input) = super::painted::key(&event.keystroke, true) else {
+                    return;
+                };
+                if let crate::wpe::Input::Key {
+                    keysym, modifiers, ..
+                } = input
+                    && crate::wpe::clip_key(keysym, modifiers) == Some(crate::wpe::ClipKey::Paste)
                 {
+                    let text = cx.read_from_clipboard().and_then(|item| item.text());
+                    painted(&down, crate::wpe::Input::Clipboard(text));
+                }
+                if painted(&down, input) {
                     cx.stop_propagation();
                 }
             })

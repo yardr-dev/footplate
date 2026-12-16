@@ -587,7 +587,9 @@ The window, its state and the yard:
     (`pull_provider`, `ProviderStep::{Off, On}` at once, no card; stood as
     pulled in `Footplate::providers_pulled` until `provider_stepped`) and the
     menu (`provider_menu_entries`: Show its groups, Ask its limits again,
-    then the turns and `remove_words` in red) are drawn through `agents.rs`'s
+    then the turns, `sign_in_words` for each kind `can_sign_in` says the yard
+    can sign in, whatever it believes (`sign_in_kind_again`, the button's
+    step, or `in Decide →` for its open card), and `remove_words` in red) are drawn through `agents.rs`'s
     `switch_control` (which wraps the kit's small `Switch`), `dots_control`,
     `PopupMenu` (`sync_menus`, `menu_frame`) and `kit_hang`, as Agent groups
     draws them. A refused step

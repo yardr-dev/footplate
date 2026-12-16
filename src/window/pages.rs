@@ -1917,9 +1917,12 @@ impl Footplate {
                 let Some(input) = super::painted::key(&event.keystroke, true) else {
                     return;
                 };
+                let painting = (down.borrow().as_ref())
+                    .is_some_and(|live| live.view.as_ref().is_ok_and(|view| view.painted()));
                 if let crate::wpe::Input::Key {
                     keysym, modifiers, ..
                 } = input
+                    && painting
                     && crate::wpe::clip_key(keysym, modifiers) == Some(crate::wpe::ClipKey::Paste)
                 {
                     let text = cx.read_from_clipboard().and_then(|item| item.text());

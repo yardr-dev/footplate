@@ -43,6 +43,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
+#[cfg(debug_assertions)]
+use gpui::EntityInputHandler;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, CursorStyle, DispatchPhase, Div,
     ElementInputHandler, Entity, FocusHandle, Focusable as _, FontWeight, Hitbox, HitboxBehavior,
@@ -662,6 +664,10 @@ pub(crate) struct Pages {
     pub(crate) comments_open: bool,
     pub(crate) files_open: bool,
     pub(crate) versions_open: bool,
+    /// How far the preedit shot has posed its page: the keys given to it,
+    /// then the text in progress handed in. A debug build's alone.
+    #[cfg(debug_assertions)]
+    pub(crate) shot_posed: u8,
 }
 
 impl Footplate {
@@ -1094,6 +1100,8 @@ impl Footplate {
         if start_hold {
             self.page_asked_timer(cx);
         }
+        #[cfg(debug_assertions)]
+        self.shot_preedit(window, cx);
         self.pages.hidden = self.page_hidden();
         let mut web = self.pages.web.borrow_mut();
         let Some(live) = web.as_mut() else {
@@ -1116,6 +1124,39 @@ impl Footplate {
                 }
             })
             .detach();
+        }
+    }
+
+    /// The preedit shot poses what a person typing through an input method
+    /// leaves: the painted page given the keys, as a press in it gives them,
+    /// then, once the page has said where its field's caret stands, a text
+    /// in progress handed to the page's input handler as gpui hands it, its
+    /// last syllable the part the input method selects. Once. A debug
+    /// build's alone.
+    #[cfg(debug_assertions)]
+    fn shot_preedit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::env::var("FOOTPLATE_SHOT").as_deref() != Ok("pages-preedit") {
+            return;
+        }
+        let (painted, caret) = match self.pages.web.borrow().as_ref() {
+            Some(Live { view: Ok(view), .. }) => (view.painted(), view.caret().is_some()),
+            _ => return,
+        };
+        let (Some(focus), Some(text)) = (self.pages.focus.clone(), self.pages.text.clone()) else {
+            return;
+        };
+        match self.pages.shot_posed {
+            0 if painted => {
+                window.focus(&focus, cx);
+                self.pages.shot_posed = 1;
+            }
+            1 if caret => {
+                text.update(cx, |text, cx| {
+                    text.replace_and_mark_text_in_range(None, "nǐhǎo", Some(2..5), window, cx)
+                });
+                self.pages.shot_posed = 2;
+            }
+            _ => {}
         }
     }
 
@@ -2459,7 +2500,7 @@ fn comment_rows(page: &Bead, palette: Palette) -> Vec<Div> {
 #[cfg(debug_assertions)]
 fn shot_view_as() -> Option<String> {
     match std::env::var("FOOTPLATE_SHOT").as_deref() {
-        Ok("pages") => Some("jo".to_string()),
+        Ok("pages" | "pages-preedit") => Some("jo".to_string()),
         Ok("pages-held") => Some("mckean".to_string()),
         _ => None,
     }

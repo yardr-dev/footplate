@@ -311,8 +311,12 @@ fn self_check(listeners: &Listeners) -> Result<(), String> {
         let _ = (asked.as_str(), 80).to_socket_addrs();
     });
     let own = listeners.own_lookups.clone();
-    wait_for(|| own.load(Ordering::SeqCst) >= 1)
-        .ok_or("the mDNS group did not hear the run's own lookup")?;
+    wait_for(|| own.load(Ordering::SeqCst) >= 1).ok_or_else(|| {
+        format!(
+            "the mDNS group did not hear the run's own lookup of {name} (it heard {} messages of other names)",
+            MDNS_HEARD.load(Ordering::SeqCst)
+        )
+    })?;
     listeners.lookups.lock().unwrap().clear();
     println!("self-check  DNS: the mDNS group heard a lookup of {name}");
     Ok(())
@@ -402,7 +406,8 @@ fn udp_counter() -> std::io::Result<(u16, Count)> {
 
 /// Joins the mDNS group and keeps every name under `label` that a query
 /// asks for.
-/// The run's own lookups are counted apart, by the self-check.
+/// The run's own lookups are counted apart, by the self-check. On Windows
+/// the group is joined over IPv6 too (ff02::fb), where its resolver may ask.
 fn mdns_watch(label: &str) -> std::io::Result<(Arc<Mutex<Vec<String>>>, Count)> {
     use socket2::{Domain, Protocol, Socket, Type};
 
@@ -413,15 +418,30 @@ fn mdns_watch(label: &str) -> std::io::Result<(Arc<Mutex<Vec<String>>>, Count)> 
     socket.set_reuse_port(true)?;
     socket.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 5353).into())?;
     socket.join_multicast_v4(&Ipv4Addr::new(224, 0, 0, 251), &Ipv4Addr::UNSPECIFIED)?;
-    let socket: UdpSocket = socket.into();
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let kept = seen.clone();
     let own = Count::default();
-    let heard = own.clone();
+    hear_mdns(socket.into(), label, &seen, &own);
+    #[cfg(windows)]
+    {
+        use std::net::{Ipv6Addr, SocketAddrV6};
+        let socket = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP))?;
+        socket.set_reuse_address(true)?;
+        socket.set_only_v6(true)?;
+        socket.bind(&SocketAddrV6::new(Ipv6Addr::UNSPECIFIED, 5353, 0, 0).into())?;
+        socket.join_multicast_v6(&Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 0xfb), 0)?;
+        hear_mdns(socket.into(), label, &seen, &own);
+    }
+    Ok((seen, own))
+}
+
+/// Reads the group's queries on `socket`, on a thread of its own.
+fn hear_mdns(socket: UdpSocket, label: &str, seen: &Arc<Mutex<Vec<String>>>, own: &Count) {
+    let (kept, heard) = (seen.clone(), own.clone());
     let label = label.to_string();
     std::thread::spawn(move || {
         let mut buf = [0; 9000];
         while let Ok((n, _)) = socket.recv_from(&mut buf) {
+            MDNS_HEARD.fetch_add(1, Ordering::SeqCst);
             for name in query_names(&buf[..n]) {
                 // The run's own lookup is asked again by the resolver for a
                 // while after the self-check: it is no lookup of the page's.
@@ -438,8 +458,12 @@ fn mdns_watch(label: &str) -> std::io::Result<(Arc<Mutex<Vec<String>>>, Count)> 
             }
         }
     });
-    Ok((seen, own))
 }
+
+/// Every message the group's sockets heard, of any name: where the run's
+/// own lookup is not heard, this says whether the group was quiet or the
+/// lookup went elsewhere.
+static MDNS_HEARD: AtomicUsize = AtomicUsize::new(0);
 
 /// The names a DNS message asks about, from its question section; an
 /// answer's names are not lookups and are left out.

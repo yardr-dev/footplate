@@ -4721,7 +4721,11 @@ mod tests {
             &["-c", "sleep 30"],
             Duration::from_millis(300)
         ));
-        assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            start.elapsed()
+        );
         // One that ended is not waited on for what it left holding its
         // output, as WebKit's processes may.
         let start = std::time::Instant::now();

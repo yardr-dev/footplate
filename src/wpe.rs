@@ -3122,6 +3122,37 @@ mod tests {
     }
 
     #[test]
+    fn a_key_is_its_xkb_keysym_and_the_wheel_wpe_s_delta() {
+        for (key, typed, sym) in [
+            ("enter", None, Some(0xff0d)),
+            ("escape", None, Some(0xff1b)),
+            ("backspace", None, Some(0xff08)),
+            ("pagedown", None, Some(0xff56)),
+            ("space", Some(" "), Some(0x20)),
+            ("f1", None, Some(0xffbe)),
+            ("f24", None, Some(0xffd5)),
+            ("f25", None, None),
+            ("a", Some("A"), Some(0x41)),
+            ("a", None, Some(0x61)),
+            ("udiaeresis", Some("ü"), Some(0xfc)),
+            ("x", Some("ж"), Some(0x0100_0436)),
+            ("x", Some("😀"), Some(0x0101_f600)),
+            ("tab", Some("\t"), Some(0xff09)),
+            ("unknown", None, None),
+            ("x", Some("\u{7}"), None),
+            ("x", Some("ab"), Some(0x78)),
+        ] {
+            assert_eq!(keysym(key, typed), sym, "{key} {typed:?}");
+        }
+        // gpui's pixels go precise at what WebKit multiplies back; its lines
+        // go as notches, three to one.
+        assert_eq!(scroll(true, 5., -10.), (2., -4., true));
+        assert_eq!(scroll(false, 0., 3.), (0., 1., false));
+        assert_eq!(button_modifier(BUTTON_SECONDARY), MODIFIER_BUTTON3);
+        assert_eq!(button_modifier(8), 0);
+    }
+
+    #[test]
     fn a_frame_is_packed_out_of_wpe_s_rows_and_refused_where_its_memory_is_short() {
         // Two pixels a row, rows of 12 bytes: the last 4 of each are WPE's.
         let memory: Vec<u8> = (0..36).collect();

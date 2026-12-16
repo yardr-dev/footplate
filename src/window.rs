@@ -18794,10 +18794,14 @@ yardr.dev
         assert!(drawn(cx, "shell cards"));
         assert!(drawn(cx, "shell cards sentence"));
         assert!(drawn(cx, "shell cards switch off"));
-        // The style (asked of yardr, which this test has none of) and the
-        // switch stand as bands; the Shell cards sentence stands on its
-        // band, as the switch's consent.
-        bands_stand_as_rows(cx, &["agents style band", "shell cards"]);
+        // On Windows a yard is always another machine's (switch_for), so
+        // the page's first band is read-only; unix keeps the style band.
+        let style = if cfg!(unix) {
+            "agents style band"
+        } else {
+            "agents read only"
+        };
+        bands_stand_as_rows(cx, &[style, "shell cards"]);
         // Off: a press opens the confirm, and sends nothing.
         click_on(cx, "shell cards switch");
         wait(cx, "the confirm", |cx| drawn(cx, "shell cards confirm"));

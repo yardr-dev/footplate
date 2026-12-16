@@ -1922,6 +1922,68 @@ mod tests {
         assert_eq!(Cage::PAGE.rules, PAGE_RULES);
     }
 
+    /// WebView2's own pieces of the cage, which only Windows calls: the
+    /// browser's arguments, where its files go, how an answer's headers
+    /// and a script's text pass, and where a rectangle stands in pixels.
+    #[test]
+    fn webview2_is_started_and_answered_as_the_cage_says() {
+        // The dead proxy at the port given, no UDP past it, and none of the
+        // engine's own network.
+        let args = browser_arguments(4242);
+        let words: Vec<&str> = args.split(' ').collect();
+        assert_eq!(
+            words,
+            [
+                "--proxy-server=http://127.0.0.1:4242",
+                "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+                "--disable-background-networking",
+                "--disable-component-update",
+            ]
+        );
+        let temp = std::path::Path::new("/tmp");
+        assert_eq!(
+            user_data_folder(Some(std::ffi::OsStr::new("/home/jo/AppData/Local")), temp),
+            std::path::Path::new("/home/jo/AppData/Local")
+                .join("footplate")
+                .join("WebView2")
+        );
+        for none in [None, Some(std::ffi::OsStr::new(""))] {
+            assert_eq!(
+                user_data_folder(none, temp),
+                temp.join("footplate-WebView2")
+            );
+        }
+        // The headers as one block, a line each, the cage's first.
+        let said = answer(&Cage::PAGE, PAGE_URL, b"<p>hi</p>");
+        let block = header_block(&said.headers);
+        assert!(block.starts_with(&format!(
+            "Content-Security-Policy: {SCRIPTED_POLICY}\r\nConnection-Allowlist: (response-origin)\r\n"
+        )));
+        assert!(block.ends_with("Content-Type: text/html; charset=utf-8\r\n"));
+        assert_eq!(block.matches("\r\n").count(), said.headers.len());
+        assert_eq!(header_block(&[]), "");
+        assert_eq!((reason(200), reason(404)), ("OK", "Not Found"));
+        // A script's text, and nothing for what is not text.
+        assert_eq!(script_text(r#""function""#).as_deref(), Some("function"));
+        assert_eq!(
+            script_text(r#""{\"x\":1}""#).as_deref(),
+            Some(r#"{"x":1}"#)
+        );
+        for not_text in ["null", "1", "{}", "", "undefined"] {
+            assert_eq!(script_text(not_text), None, "{not_text}");
+        }
+        // Points to pixels, rounded, at the window's scale.
+        let rect = Rect {
+            x: 10.,
+            y: 20.5,
+            width: 300.,
+            height: 200.25,
+        };
+        assert_eq!(pixels(rect, 1.), (10, 21, 310, 221));
+        assert_eq!(pixels(rect, 1.5), (15, 31, 465, 331));
+        assert_eq!(pixels(rect, 2.), (20, 41, 620, 442));
+    }
+
     #[test]
     fn a_rectangle_stands_from_the_bottom_in_an_unflipped_view() {
         let rect = Rect {

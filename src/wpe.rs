@@ -378,9 +378,9 @@ impl Blocked {
             }
             Blocked::NoTun => "this system has no /dev/net/tun",
             Blocked::TunClosed => "/dev/net/tun is not open to you",
-            Blocked::NoCompiler => "the check needs a C compiler (cc), and none was found",
+            Blocked::NoCompiler => "the check needs a C compiler (cc), and none answered",
             Blocked::NoHeaders => {
-                "the check needs WPE WebKit's headers (wpe-platform-2.0), and pkg-config found none"
+                "the check needs WPE WebKit's headers (wpe-platform-2.0), and pkg-config could not confirm them"
             }
         }
     }
@@ -1216,6 +1216,11 @@ pub const PAGE_LAYOUT: &str = "--page-layout";
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) const PROOF_DEADLINE: Duration = Duration::from_secs(300);
 
+/// How long each preflight tool may take to answer before the proof says
+/// it cannot run. These checks happen before the proof child is started.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const PROOF_TOOL_DEADLINE: Duration = Duration::from_secs(10);
+
 /// Where the proof footplate runs on this system stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Proving {
@@ -1226,7 +1231,6 @@ pub enum Proving {
 /// What this system has for the proof, read as `proof_blocked` takes it.
 #[cfg(target_os = "linux")]
 pub fn proof_read() -> ProofRead {
-    use std::process::{Command, Stdio};
     let sysctl = |path: &str| std::fs::read_to_string(path).ok();
     let tun = match std::path::Path::new("/dev/net/tun").exists() {
         false => Tun::Missing,
@@ -1237,23 +1241,26 @@ pub fn proof_read() -> ProofRead {
             _ => Tun::Closed,
         },
     };
-    let answers = |program: &str, args: &[&str]| {
-        Command::new(program)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
-    };
     ProofRead {
         userns_clone: sysctl("/proc/sys/kernel/unprivileged_userns_clone"),
         max_user_namespaces: sysctl("/proc/sys/user/max_user_namespaces"),
         apparmor_userns: sysctl("/proc/sys/kernel/apparmor_restrict_unprivileged_userns"),
         tun,
-        compiler: answers("cc", &["--version"]),
-        headers: answers("pkg-config", &["--exists", "wpe-platform-2.0"]),
+        compiler: tool_answers(Path::new("cc"), &["--version"], PROOF_TOOL_DEADLINE),
+        headers: tool_answers(
+            Path::new("pkg-config"),
+            &["--exists", "wpe-platform-2.0"],
+            PROOF_TOOL_DEADLINE,
+        ),
     }
+}
+
+/// Whether a tool answers successfully within `deadline`, in a child that
+/// cannot hold footplate's proof thread open (`run_child`).
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn tool_answers(program: &Path, args: &[&str], deadline: Duration) -> bool {
+    run_child(program, args, deadline).is_ok_and(|run| run.passed())
 }
 
 /// The proof on this system, run once a run: the first call starts it on a
@@ -4706,6 +4713,15 @@ mod tests {
             "{:?}",
             start.elapsed()
         );
+        // Preflight tools such as cc and pkg-config use the same bounded
+        // child path, so a wrapper that hangs cannot leave the pane checking.
+        let start = std::time::Instant::now();
+        assert!(!tool_answers(
+            sh,
+            &["-c", "sleep 30"],
+            Duration::from_millis(300)
+        ));
+        assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
         // One that ended is not waited on for what it left holding its
         // output, as WebKit's processes may.
         let start = std::time::Instant::now();

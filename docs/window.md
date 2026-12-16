@@ -1455,8 +1455,8 @@ and nothing of it is kept: the next run of footplate checks again.
 A pass is kept in `proved-wpe` in footplate's state folder
 (`$XDG_STATE_HOME/footplate`, else `~/.local/state/footplate`, beside the
 log), one line for each build: the format (`wpe1`), the build's hash, the hash
-of the check that passed (its fixture, its layout check, its code and
-footplate's version), the day, the link's residue at its listeners and at the
+of the check that passed (its fixture, its layout check, its code, the code
+of the cage it checks and footplate's version), the day, the link's residue at its listeners and at the
 dead proxy, and the packages. From then on the page draws on that build with
 no check, until footplate's version or the check changes, when it checks
 again. A line that does not parse counts for nothing. The kept pass is a cache,

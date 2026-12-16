@@ -113,16 +113,18 @@ pub fn wpe_allowed(proved: &[ProvedWpe], kept: &[Kept], proof: &str, hash: Optio
 pub(crate) const PROOF_FIXTURE: &str = include_str!("fixtures/page-cage.html");
 pub(crate) const LAYOUT_CHECK: &str = include_str!("../scripts/page-layout.c");
 
-/// The proof's own code: a change to a rule or a count proves again, as a
-/// change to the fixture does.
-const PROOF_CODE: [&str; 3] = [
+/// The proof's own code and the cage's: a change to a rule, a count or a
+/// belt proves again, as a change to the fixture does.
+const PROOF_CODE: [&str; 5] = [
     include_str!("cage_proof.rs"),
     include_str!("cage_proof/linux.rs"),
     include_str!("netns.rs"),
+    include_str!("wpe.rs"),
+    include_str!("webview.rs"),
 ];
 
 /// What a kept pass was proved by: a SHA-256 over the fixture, the layout
-/// check, the proof's code and footplate's version, each hashed apart as
+/// check, the proof's code and the cage's and footplate's version, each hashed apart as
 /// `build_hash` hashes files. A footplate with new rows or a new version
 /// names another proof, and its kept passes of the old match nothing.
 pub fn proof_hash_of(fixture: &str, layout: &str, code: &[&str], version: &str) -> String {
@@ -267,7 +269,13 @@ pub fn keep(folder: &Path, kept: &Kept) -> std::io::Result<()> {
     let text: String = lines.iter().map(|k| kept_line(k) + "\n").collect();
     let beside = folder.join(format!(".{KEPT_FILE}.{}", std::process::id()));
     let written = (|| {
-        let mut file = std::fs::File::create(&beside)?;
+        // The person's alone, whatever the umask: whoever can write it can
+        // grant a build a pass.
+        let mut open = std::fs::OpenOptions::new();
+        open.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+        let mut file = open.open(&beside)?;
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
         std::fs::rename(&beside, folder.join(KEPT_FILE))
@@ -3996,6 +4004,16 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(names, vec![std::ffi::OsString::from(KEPT_FILE)]);
+        // The person's alone, whatever the umask.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(state.join(KEPT_FILE))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
 
         // A broken line matches nothing, and the next pass drops it.
         let file = state.join(KEPT_FILE);

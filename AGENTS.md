@@ -1177,7 +1177,7 @@ Platform surface:
   bead and the link's two residue counts, which `proved_wpe_line` prints)
   and the passes this machine's own proof kept (`Kept`, the same with the
   proof it passed, `proof_hash`: the fixture, `scripts/page-layout.c`, the
-  proof's code and the version, and the day) under the proof that runs now.
+  proof's and the cage's code (`PROOF_CODE`) and the version, and the day) under the proof that runs now.
   The kept passes are `KEPT_FILE` (`proved-wpe`) in the log's folder
   (`state_folder`), one `kept_line` each, `kept_parse` taking a line whole or
   not at all, written by `keep` to a file beside it and moved over it. A

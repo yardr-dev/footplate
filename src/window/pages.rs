@@ -2160,9 +2160,11 @@ mod tests {
     fn linux_says_in_one_sentence_why_the_page_opens_in_the_browser() {
         use crate::wpe::{Found, ProvedWpe};
         let proved = [ProvedWpe {
-            hash: "ab12",
+            build: "ab12",
             label: "arch wpewebkit 2.54.5-2",
             bead: "footplate-tqr5",
+            link_connections: 0,
+            link_proxy_connects: 0,
         }];
         let arch = Found {
             version: "2.54.5".into(),

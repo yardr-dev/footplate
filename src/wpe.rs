@@ -49,16 +49,23 @@ pub struct Found {
     pub hash: Option<String>,
 }
 
-/// A WPE build a Linux proof passed on, by the hash of its files.
+/// A WPE build a Linux proof passed on (`scripts/test-page-cage-linux.sh`),
+/// by the hash of its files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProvedWpe {
     /// `build_hash` of the build's files.
-    pub hash: &'static str,
+    pub build: &'static str,
     /// What a person reads of it: the system and the package versions. Not
     /// matched, since a rebuild under the same versions changes the hash.
     pub label: &'static str,
     /// The bead whose note holds the proof's output.
     pub bead: &'static str,
+    /// The connections a link's activation opened at the link rows' own
+    /// listeners before the navigation was refused: the residue accepted on
+    /// ask 41785, recorded, no gate.
+    pub link_connections: u32,
+    /// The same residue's lines at the dead proxy, counted apart.
+    pub link_proxy_connects: u32,
 }
 
 /// The WPE builds a page is drawn on: none yet.
@@ -69,7 +76,22 @@ pub const PROVED_WPE: &[ProvedWpe] = &[];
 /// parameter, so that a second source (a pass kept on this machine) can
 /// stand beside the compiled one.
 pub fn wpe_allowed(proved: &[ProvedWpe], hash: Option<&str>) -> bool {
-    hash.is_some_and(|hash| !hash.is_empty() && proved.iter().any(|p| p.hash == hash))
+    hash.is_some_and(|hash| !hash.is_empty() && proved.iter().any(|p| p.build == hash))
+}
+
+/// The line the Linux proof prints for `PROVED_WPE` once it passed, ready
+/// to paste.
+#[cfg_attr(not(all(debug_assertions, target_os = "linux")), allow(dead_code))]
+pub fn proved_wpe_line(
+    build: &str,
+    label: &str,
+    bead: &str,
+    link_connections: usize,
+    link_proxy_connects: usize,
+) -> String {
+    format!(
+        "    ProvedWpe {{ build: {build:?}, label: {label:?}, bead: {bead:?}, link_connections: {link_connections}, link_proxy_connects: {link_proxy_connects} }},"
+    )
 }
 
 /// The SHA-256 of the files at `paths`, in their order: each file's own
@@ -1367,7 +1389,18 @@ pub mod page {
     }
 
     /// Belt 9: any download the session starts is cancelled.
-    unsafe extern "C" fn on_download_started(_: Ptr, download: Ptr, _: Ptr) {
+    unsafe extern "C" fn on_download_started(_: Ptr, download: Ptr, data: Ptr) {
+        #[cfg(debug_assertions)]
+        let kept = {
+            let id = id_of(data);
+            probe::download_started(id, download);
+            probe::breaks().download_kept
+        };
+        #[cfg(not(debug_assertions))]
+        let (kept, _) = (false, data);
+        if kept {
+            return;
+        }
         if let Ok(api) = api() {
             // SAFETY: the download of this call.
             unsafe { (api.webkit_download_cancel)(download) };
@@ -1487,10 +1520,20 @@ pub mod page {
         unsafe {
             // Belt 3: a session that keeps nothing, of this view alone.
             let session = (api.webkit_network_session_new_ephemeral)();
-            let settings =
-                (api.webkit_network_proxy_settings_new)(proxy_uri.as_ptr(), std::ptr::null());
-            (api.webkit_network_session_set_proxy_settings)(session, PROXY_MODE_CUSTOM, settings);
-            (api.webkit_network_proxy_settings_free)(settings);
+            #[cfg(debug_assertions)]
+            let proxied = !probe::breaks().proxy_off;
+            #[cfg(not(debug_assertions))]
+            let proxied = true;
+            if proxied {
+                let settings =
+                    (api.webkit_network_proxy_settings_new)(proxy_uri.as_ptr(), std::ptr::null());
+                (api.webkit_network_session_set_proxy_settings)(
+                    session,
+                    PROXY_MODE_CUSTOM,
+                    settings,
+                );
+                (api.webkit_network_proxy_settings_free)(settings);
+            }
             connect(
                 api,
                 session,
@@ -1672,6 +1715,8 @@ pub mod page {
         Open(u64, Box<Opening>),
         Ask(u64, Ask),
         Close(u64),
+        #[cfg(debug_assertions)]
+        Probe(u64, probe::Probe),
     }
 
     /// The thread, as the views' handles reach it: its orders and its
@@ -1768,6 +1813,8 @@ pub mod page {
                     }
                     Order::Ask(id, order) => ask(api, id, order),
                     Order::Close(id) => close(api, id),
+                    #[cfg(debug_assertions)]
+                    Order::Probe(id, asked) => probe::answer(api, id, asked),
                 }
             }
             // SAFETY: this thread's own context; blocks until a source is
@@ -1834,6 +1881,336 @@ pub mod page {
     impl Drop for PageView {
         fn drop(&mut self) {
             self.thread.send(Order::Close(self.id));
+        }
+    }
+
+    /// What a debug build's proof asks of a page view, and the switches that
+    /// take a belt off for a run that must then fail (`scripts/test-page-cage-linux.sh`).
+    /// None of it is in a release build: footplate evaluates no script in a
+    /// page and posts no input of its own there.
+    #[cfg(debug_assertions)]
+    pub mod probe {
+        use super::*;
+        use std::sync::Mutex;
+        use std::sync::mpsc::Sender;
+
+        /// Belts a run takes off, to show that the proof fails without them.
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        pub struct Breaks {
+            /// The dead proxy is bound and counted, and not set on the
+            /// session: what the page sends goes where the system sends it.
+            pub proxy_off: bool,
+            /// `download-started` cancels nothing.
+            pub download_kept: bool,
+        }
+
+        static BREAKS: Mutex<Breaks> = Mutex::new(Breaks {
+            proxy_off: false,
+            download_kept: false,
+        });
+
+        /// Takes the belts `breaks` names off the views opened after.
+        pub fn set_breaks(breaks: Breaks) {
+            *BREAKS.lock().unwrap_or_else(|e| e.into_inner()) = breaks;
+        }
+
+        pub(super) fn breaks() -> Breaks {
+            *BREAKS.lock().unwrap_or_else(|e| e.into_inner())
+        }
+
+        /// What became of the downloads a view's session started.
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        pub struct Downloads {
+            pub started: u32,
+            /// Ended with an error, a cancel's among them.
+            pub failed: u32,
+            /// Ended, failed or not: WebKit says `finished` after `failed`.
+            pub finished: u32,
+        }
+
+        impl Downloads {
+            /// The downloads that finished with no failure: a file written.
+            pub fn completed(&self) -> u32 {
+                self.finished.saturating_sub(self.failed)
+            }
+        }
+
+        thread_local! {
+            static DOWNLOADS: RefCell<HashMap<u64, Downloads>> = RefCell::new(HashMap::new());
+        }
+
+        fn count(id: u64, add: impl FnOnce(&mut Downloads)) {
+            DOWNLOADS.with(|d| add(d.borrow_mut().entry(id).or_default()));
+        }
+
+        pub(super) fn download_started(id: u64, download: Ptr) {
+            count(id, |d| d.started += 1);
+            if let Ok(api) = api() {
+                // SAFETY: the download of `download-started`, whose two
+                // signals take the download and then the data.
+                unsafe {
+                    connect(api, download, c"failed", on_failed as Ptr, id);
+                    connect(api, download, c"finished", on_finished as Ptr, id);
+                }
+            }
+        }
+
+        unsafe extern "C" fn on_failed(_: Ptr, _: Ptr, data: Ptr) {
+            count(id_of(data), |d| d.failed += 1);
+        }
+
+        unsafe extern "C" fn on_finished(_: Ptr, data: Ptr) {
+            count(id_of(data), |d| d.finished += 1);
+        }
+
+        /// A pointer's move over the page, or a click of its first button.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum Pointer {
+            Hover,
+            Click,
+        }
+
+        pub enum Probe {
+            /// A script run in the page, and its value as text.
+            Evaluate(String, Sender<Option<String>>),
+            /// The pointer at a place of the page in logical pixels.
+            Pointer(Pointer, f64, f64),
+            /// The dead proxy's listener, to count what reaches it.
+            Proxy(Sender<Option<TcpListener>>),
+            Downloads(Sender<Downloads>),
+        }
+
+        /// The functions only a probe calls, looked up apart from the page
+        /// thread's own so that a release build names none of them.
+        #[allow(non_snake_case)]
+        struct Calls {
+            webkit_web_view_evaluate_javascript: unsafe extern "C" fn(
+                Ptr,
+                *const c_char,
+                isize,
+                *const c_char,
+                *const c_char,
+                Ptr,
+                Ptr,
+                Ptr,
+            ),
+            webkit_web_view_evaluate_javascript_finish:
+                unsafe extern "C" fn(Ptr, Ptr, *mut *mut GError) -> Ptr,
+            jsc_value_to_string: unsafe extern "C" fn(Ptr) -> *mut c_char,
+            g_free: unsafe extern "C" fn(Ptr),
+            wpe_event_pointer_move_new:
+                unsafe extern "C" fn(c_uint, Ptr, c_uint, u32, c_uint, f64, f64, f64, f64) -> Ptr,
+            wpe_event_pointer_button_new: unsafe extern "C" fn(
+                c_uint,
+                Ptr,
+                c_uint,
+                u32,
+                c_uint,
+                c_uint,
+                f64,
+                f64,
+                c_uint,
+            ) -> Ptr,
+            wpe_view_event: unsafe extern "C" fn(Ptr, Ptr),
+            wpe_event_unref: unsafe extern "C" fn(Ptr),
+        }
+
+        fn calls() -> Option<&'static Calls> {
+            static CALLS: OnceLock<Option<Calls>> = OnceLock::new();
+            CALLS
+                .get_or_init(|| {
+                    let library = Library::open(c"libWPEWebKit-2.0.so.1")?;
+                    // SAFETY: each the C function of that name, whose
+                    // signature the field copies from its 2.54 header.
+                    unsafe {
+                        Some(Calls {
+                            webkit_web_view_evaluate_javascript: std::mem::transmute::<Ptr, _>(
+                                library.symbol(c"webkit_web_view_evaluate_javascript")?,
+                            ),
+                            webkit_web_view_evaluate_javascript_finish: std::mem::transmute::<Ptr, _>(
+                                library.symbol(c"webkit_web_view_evaluate_javascript_finish")?,
+                            ),
+                            jsc_value_to_string: std::mem::transmute::<Ptr, _>(
+                                library.symbol(c"jsc_value_to_string")?,
+                            ),
+                            g_free: std::mem::transmute::<Ptr, _>(library.symbol(c"g_free")?),
+                            wpe_event_pointer_move_new: std::mem::transmute::<Ptr, _>(
+                                library.symbol(c"wpe_event_pointer_move_new")?,
+                            ),
+                            wpe_event_pointer_button_new: std::mem::transmute::<Ptr, _>(
+                                library.symbol(c"wpe_event_pointer_button_new")?,
+                            ),
+                            wpe_view_event: std::mem::transmute::<Ptr, _>(
+                                library.symbol(c"wpe_view_event")?,
+                            ),
+                            wpe_event_unref: std::mem::transmute::<Ptr, _>(
+                                library.symbol(c"wpe_event_unref")?,
+                            ),
+                        })
+                    }
+                })
+                .as_ref()
+        }
+
+        // WPEEvent.h's enums.
+        const EVENT_POINTER_DOWN: c_uint = 1;
+        const EVENT_POINTER_UP: c_uint = 2;
+        const EVENT_POINTER_MOVE: c_uint = 3;
+        const INPUT_SOURCE_MOUSE: c_uint = 0;
+        const MODIFIER_POINTER_BUTTON1: c_uint = 1 << 8;
+        const BUTTON_PRIMARY: c_uint = 1;
+
+        pub(super) fn answer(api: &Api, id: u64, probe: Probe) {
+            let hosted = hosted(id);
+            match probe {
+                Probe::Evaluate(script, reply) => {
+                    let (Some(hosted), Some(calls), Ok(script)) =
+                        (hosted, calls(), CString::new(script))
+                    else {
+                        let _ = reply.send(None);
+                        return;
+                    };
+                    let data = Box::into_raw(Box::new(reply)) as Ptr;
+                    // SAFETY: the hosted web view, a script that outlives
+                    // the call (WebKit copies it), and the reply boxed for
+                    // the callback, which takes it back.
+                    unsafe {
+                        (calls.webkit_web_view_evaluate_javascript)(
+                            hosted.web,
+                            script.as_ptr(),
+                            -1,
+                            std::ptr::null(),
+                            std::ptr::null(),
+                            std::ptr::null_mut(),
+                            evaluated as Ptr,
+                            data,
+                        )
+                    };
+                }
+                Probe::Pointer(how, x, y) => {
+                    let (Some(hosted), Some(calls)) = (hosted, calls()) else {
+                        return;
+                    };
+                    static TIME: std::sync::atomic::AtomicU32 =
+                        std::sync::atomic::AtomicU32::new(1);
+                    let time = || TIME.fetch_add(16, std::sync::atomic::Ordering::Relaxed);
+                    // SAFETY: events made for the hosted view and handed to
+                    // it, each let go once handed.
+                    unsafe {
+                        let post = |event: Ptr| {
+                            if !event.is_null() {
+                                (calls.wpe_view_event)(hosted.view, event);
+                                (calls.wpe_event_unref)(event);
+                            }
+                        };
+                        post((calls.wpe_event_pointer_move_new)(
+                            EVENT_POINTER_MOVE,
+                            hosted.view,
+                            INPUT_SOURCE_MOUSE,
+                            time(),
+                            0,
+                            x,
+                            y,
+                            0.,
+                            0.,
+                        ));
+                        if how == Pointer::Click {
+                            // A press counts its clicks; a release counts
+                            // none (WPE refuses one that does).
+                            for (kind, presses) in [(EVENT_POINTER_DOWN, 1), (EVENT_POINTER_UP, 0)]
+                            {
+                                post((calls.wpe_event_pointer_button_new)(
+                                    kind,
+                                    hosted.view,
+                                    INPUT_SOURCE_MOUSE,
+                                    time(),
+                                    MODIFIER_POINTER_BUTTON1,
+                                    BUTTON_PRIMARY,
+                                    x,
+                                    y,
+                                    presses,
+                                ));
+                            }
+                        }
+                    }
+                }
+                Probe::Proxy(reply) => {
+                    let _ = reply.send(hosted.and_then(|h| h._proxy.try_clone().ok()));
+                }
+                Probe::Downloads(reply) => {
+                    let _ = reply
+                        .send(DOWNLOADS.with(|d| d.borrow().get(&id).copied().unwrap_or_default()));
+                }
+            }
+            let _ = api;
+        }
+
+        unsafe extern "C" fn evaluated(web: Ptr, result: Ptr, data: Ptr) {
+            // SAFETY: the reply boxed in `answer`, taken back once.
+            let reply = unsafe { Box::from_raw(data as *mut Sender<Option<String>>) };
+            let Some(calls) = calls() else {
+                let _ = reply.send(None);
+                return;
+            };
+            let mut error: *mut GError = std::ptr::null_mut();
+            // SAFETY: the web view and result of this call; the value and
+            // its text are let go as their headers say.
+            let text = unsafe {
+                let value =
+                    (calls.webkit_web_view_evaluate_javascript_finish)(web, result, &mut error);
+                if value.is_null() {
+                    if !error.is_null()
+                        && let Ok(api) = api()
+                    {
+                        (api.g_error_free)(error);
+                    }
+                    None
+                } else {
+                    let raw = (calls.jsc_value_to_string)(value);
+                    let said = (!raw.is_null()).then(|| text(raw));
+                    if !raw.is_null() {
+                        (calls.g_free)(raw as Ptr);
+                    }
+                    if let Ok(api) = api() {
+                        (api.g_object_unref)(value);
+                    }
+                    said
+                }
+            };
+            let _ = reply.send(text);
+        }
+
+        impl PageView {
+            fn probe(&self, probe: Probe) {
+                self.thread.send(Order::Probe(self.id, probe));
+            }
+
+            /// Runs `script` in the page; its value as text comes on the
+            /// receiver.
+            pub fn evaluate(&self, script: &str) -> std::sync::mpsc::Receiver<Option<String>> {
+                let (tell, told) = std::sync::mpsc::channel();
+                self.probe(Probe::Evaluate(script.to_string(), tell));
+                told
+            }
+
+            /// Posts the pointer at `(x, y)` in the page's logical pixels.
+            pub fn pointer(&self, how: Pointer, x: f64, y: f64) {
+                self.probe(Probe::Pointer(how, x, y));
+            }
+
+            /// A clone of the dead proxy's listener.
+            pub fn proxy(&self) -> std::sync::mpsc::Receiver<Option<TcpListener>> {
+                let (tell, told) = std::sync::mpsc::channel();
+                self.probe(Probe::Proxy(tell));
+                told
+            }
+
+            /// The downloads the view's session started so far.
+            pub fn downloads(&self) -> std::sync::mpsc::Receiver<Downloads> {
+                let (tell, told) = std::sync::mpsc::channel();
+                self.probe(Probe::Downloads(tell));
+                told
+            }
         }
     }
 
@@ -2002,6 +2379,98 @@ pub mod page {
         0
     }
 
+    /// A debug build's `footplate --page-layout`: the sizes and offsets of
+    /// footplate's copies of GObject's and WPE's structs, and GObject's own
+    /// sizes of WPE's types, one per line, in the order and words
+    /// `scripts/page-layout.c` prints them from the installed headers. The
+    /// Linux proof's script compares the two, and fails where they differ.
+    #[cfg(debug_assertions)]
+    pub fn layout() -> Result<String, String> {
+        use std::mem::{offset_of, size_of};
+        let api = api()?;
+        let queried = |parent: GType| {
+            let mut query = GTypeQuery {
+                g_type: 0,
+                type_name: std::ptr::null(),
+                class_size: 0,
+                instance_size: 0,
+            };
+            // SAFETY: a type of WPE's, and a query struct to fill.
+            unsafe { (api.g_type_query)(parent, &mut query) };
+            query
+        };
+        // SAFETY: WPE's own type functions.
+        let (display, view, toplevel) = unsafe {
+            (
+                queried((api.wpe_display_get_type)()),
+                queried((api.wpe_view_get_type)()),
+                queried((api.wpe_toplevel_get_type)()),
+            )
+        };
+        let lines = [
+            ("GObject size", size_of::<GObject>()),
+            ("GObjectClass size", size_of::<GObjectClass>()),
+            (
+                "GObjectClass.constructed",
+                offset_of!(GObjectClass, constructed),
+            ),
+            ("GTypeInfo size", size_of::<GTypeInfo>()),
+            ("GTypeInfo.class_init", offset_of!(GTypeInfo, class_init)),
+            (
+                "GTypeInfo.instance_size",
+                offset_of!(GTypeInfo, instance_size),
+            ),
+            ("GTypeInfo.value_table", offset_of!(GTypeInfo, value_table)),
+            ("GTypeQuery size", size_of::<GTypeQuery>()),
+            (
+                "GTypeQuery.instance_size",
+                offset_of!(GTypeQuery, instance_size),
+            ),
+            ("GError.message", offset_of!(GError, message)),
+            ("WPEDisplayClass size", size_of::<WpeDisplayClass>()),
+            ("WPEDisplayClass class_size", display.class_size as usize),
+            ("WPEDisplay instance_size", display.instance_size as usize),
+            (
+                "WPEDisplayClass.connect",
+                offset_of!(WpeDisplayClass, connect),
+            ),
+            (
+                "WPEDisplayClass.create_view",
+                offset_of!(WpeDisplayClass, create_view),
+            ),
+            (
+                "WPEDisplayClass.get_keymap",
+                offset_of!(WpeDisplayClass, get_keymap),
+            ),
+            (
+                "WPEDisplayClass.get_clipboard",
+                offset_of!(WpeDisplayClass, get_clipboard),
+            ),
+            (
+                "WPEDisplayClass.create_input_method_context",
+                offset_of!(WpeDisplayClass, create_input_method_context),
+            ),
+            ("WPEViewClass size", size_of::<WpeViewClass>()),
+            ("WPEViewClass class_size", view.class_size as usize),
+            ("WPEView instance_size", view.instance_size as usize),
+            (
+                "WPEViewClass.render_buffer",
+                offset_of!(WpeViewClass, render_buffer),
+            ),
+            (
+                "WPEViewClass.set_cursor_from_name",
+                offset_of!(WpeViewClass, set_cursor_from_name),
+            ),
+            ("WPEToplevelClass size", size_of::<WpeToplevelClass>()),
+            ("WPEToplevelClass class_size", toplevel.class_size as usize),
+            ("WPEToplevel instance_size", toplevel.instance_size as usize),
+        ];
+        Ok(lines
+            .iter()
+            .map(|(what, n)| format!("{what} {n}\n"))
+            .collect())
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -2106,17 +2575,53 @@ mod tests {
 
     #[test]
     fn a_build_is_drawn_on_by_its_exact_hash_alone() {
+        let build = "9f2c55e1d0a7b3c4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c";
         let listed = [ProvedWpe {
-            hash: "ab12",
-            label: "arch wpewebkit 2.54.5-2",
+            build,
+            label: "arch x86_64: wpewebkit 2.54.5-2",
             bead: "footplate-tqr5",
+            link_connections: 1,
+            link_proxy_connects: 1,
         }];
-        assert!(wpe_allowed(&listed, Some("ab12")));
-        for hash in [Some("ab13"), Some("AB12"), Some("ab1"), Some(""), None] {
+        assert!(wpe_allowed(&listed, Some(build)));
+        // One digit off, at either end or in the middle, is another build.
+        let off = |at: usize| {
+            let mut digits = build.as_bytes().to_vec();
+            digits[at] = if digits[at] == b'0' { b'1' } else { b'0' };
+            String::from_utf8(digits).unwrap()
+        };
+        for at in [0, 31, 63] {
+            assert!(!wpe_allowed(&listed, Some(&off(at))), "digit {at}");
+        }
+        let upper = build.to_uppercase();
+        for hash in [
+            Some(upper.as_str()),
+            Some(&build[..63]),
+            Some(&build[1..]),
+            Some(""),
+            None,
+        ] {
             assert!(!wpe_allowed(&listed, hash), "{hash:?}");
         }
-        assert!(!wpe_allowed(&[], Some("ab12")));
-        assert!(PROVED_WPE.is_empty());
+        assert!(!wpe_allowed(&[], Some(build)));
+        for proved in PROVED_WPE {
+            assert_eq!(proved.build.len(), 64, "{proved:?}");
+            assert!(wpe_allowed(PROVED_WPE, Some(proved.build)));
+        }
+    }
+
+    #[test]
+    fn the_proof_s_line_is_the_list_s_entry() {
+        assert_eq!(
+            proved_wpe_line(
+                "9f2c",
+                "debian aarch64: libwpewebkit-2.0-1 2.54.5-1",
+                "footplate-tqr5",
+                2,
+                1
+            ),
+            r#"    ProvedWpe { build: "9f2c", label: "debian aarch64: libwpewebkit-2.0-1 2.54.5-1", bead: "footplate-tqr5", link_connections: 2, link_proxy_connects: 1 },"#
+        );
     }
 
     #[test]

@@ -73,8 +73,25 @@ pub struct ProvedWpe {
     pub link_proxy_connects: u32,
 }
 
-/// The WPE builds a page is drawn on: none yet.
-pub const PROVED_WPE: &[ProvedWpe] = &[];
+/// The WPE builds the Linux proof passed on (scripts/test-page-cage-linux.sh,
+/// its output on the bead's note). Nothing draws in the pane on one yet (L4
+/// of footplate-fpfs): a match keeps the pane as before.
+pub const PROVED_WPE: &[ProvedWpe] = &[
+    ProvedWpe {
+        build: "c17cfc7dc6662363cb8f626b3efd44b76128be2267ab108c715c74e20538efb7",
+        label: "arch x86_64: wpewebkit 2.54.5-2, libsoup3 3.8.2-1, glib2 2.90.2-1, bubblewrap 0.13.1-1, xdg-dbus-proxy 0.1.9-1",
+        bead: "footplate-tqr5",
+        link_connections: 0,
+        link_proxy_connects: 5,
+    },
+    ProvedWpe {
+        build: "ab687958350fc72bd88fd225de2d8d156242da1f3d39d2e67f0ca7fa3d1a5a0f",
+        label: "debian aarch64: bubblewrap 0.13.1-1, libglib2.0-0t64 2.90.2-1, libsoup-3.0-0 3.8.2-2, libwpewebkit-2.0-1 2.54.5-1, xdg-dbus-proxy 0.1.9-1",
+        bead: "footplate-tqr5",
+        link_connections: 0,
+        link_proxy_connects: 5,
+    },
+];
 
 /// Whether a page is drawn on the build of `hash`: an exact match against
 /// `proved`. No hash is no build, and matches nothing. The list is a
@@ -2073,40 +2090,44 @@ pub mod page {
             webkit_policy_decision_download: unsafe extern "C" fn(Ptr),
         }
 
+        /// The C function `name` as `T`, its signature's fn pointer.
+        ///
+        /// SAFETY: `T` must be the fn pointer type of the function named.
+        unsafe fn take<T: Copy>(library: &Library, name: &CStr) -> Option<T> {
+            assert_eq!(std::mem::size_of::<T>(), std::mem::size_of::<Ptr>());
+            let address = library.symbol(name)?;
+            // SAFETY: as the caller says; the sizes are checked above.
+            Some(unsafe { std::mem::transmute_copy::<Ptr, T>(&address) })
+        }
+
         fn calls() -> Option<&'static Calls> {
             static CALLS: OnceLock<Option<Calls>> = OnceLock::new();
             CALLS
                 .get_or_init(|| {
                     let library = Library::open(c"libWPEWebKit-2.0.so.1")?;
-                    // SAFETY: each the C function of that name, whose
-                    // signature the field copies from its 2.54 header.
+                    let l = &library;
+                    // SAFETY: each field's type copies its function's
+                    // signature from the 2.54 header.
                     unsafe {
                         Some(Calls {
-                            webkit_web_view_evaluate_javascript: std::mem::transmute::<Ptr, _>(
-                                library.symbol(c"webkit_web_view_evaluate_javascript")?,
-                            ),
-                            webkit_web_view_evaluate_javascript_finish: std::mem::transmute::<Ptr, _>(
-                                library.symbol(c"webkit_web_view_evaluate_javascript_finish")?,
-                            ),
-                            jsc_value_to_string: std::mem::transmute::<Ptr, _>(
-                                library.symbol(c"jsc_value_to_string")?,
-                            ),
-                            g_free: std::mem::transmute::<Ptr, _>(library.symbol(c"g_free")?),
-                            wpe_event_pointer_move_new: std::mem::transmute::<Ptr, _>(
-                                library.symbol(c"wpe_event_pointer_move_new")?,
-                            ),
-                            wpe_event_pointer_button_new: std::mem::transmute::<Ptr, _>(
-                                library.symbol(c"wpe_event_pointer_button_new")?,
-                            ),
-                            wpe_view_event: std::mem::transmute::<Ptr, _>(
-                                library.symbol(c"wpe_view_event")?,
-                            ),
-                            wpe_event_unref: std::mem::transmute::<Ptr, _>(
-                                library.symbol(c"wpe_event_unref")?,
-                            ),
-                            webkit_policy_decision_download: std::mem::transmute::<Ptr, _>(
-                                library.symbol(c"webkit_policy_decision_download")?,
-                            ),
+                            webkit_web_view_evaluate_javascript: take(
+                                l,
+                                c"webkit_web_view_evaluate_javascript",
+                            )?,
+                            webkit_web_view_evaluate_javascript_finish: take(
+                                l,
+                                c"webkit_web_view_evaluate_javascript_finish",
+                            )?,
+                            jsc_value_to_string: take(l, c"jsc_value_to_string")?,
+                            g_free: take(l, c"g_free")?,
+                            wpe_event_pointer_move_new: take(l, c"wpe_event_pointer_move_new")?,
+                            wpe_event_pointer_button_new: take(l, c"wpe_event_pointer_button_new")?,
+                            wpe_view_event: take(l, c"wpe_view_event")?,
+                            wpe_event_unref: take(l, c"wpe_event_unref")?,
+                            webkit_policy_decision_download: take(
+                                l,
+                                c"webkit_policy_decision_download",
+                            )?,
                         })
                     }
                 })

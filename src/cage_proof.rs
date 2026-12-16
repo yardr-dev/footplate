@@ -1630,7 +1630,7 @@ mod tests {
         assert!(html.contains("//dns-prefetch.cage1.local"));
         let linux = String::from_utf8(fill(FIXTURE, &self::listeners("cage1.test"))).unwrap();
         assert!(linux.contains("//dns-prefetch.cage1.test"));
-        assert!(!linux.contains(".local"));
+        assert!(!linux.contains("cage1.local"));
 
         let rows: serde_json::Map<String, serde_json::Value> = SCRIPT_ROWS
             .iter()

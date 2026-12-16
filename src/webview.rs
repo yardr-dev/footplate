@@ -225,6 +225,48 @@ pub fn proved_line(macos: &str, webkit: &str, bead: &str, stun: usize, link: usi
     )
 }
 
+/// A WebView2 runtime the proof passed on (`scripts/test-page-cage.sh` on
+/// Windows), by its full version.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProvedRuntime {
+    /// The runtime's version, as `GetAvailableCoreWebView2BrowserVersionString`
+    /// gives it (`143.0.3650.80`).
+    pub webview2: &'static str,
+    /// The bead whose note holds the proof's output.
+    pub bead: &'static str,
+    /// As `Proved::stun_datagrams`: recorded, no gate.
+    pub stun_datagrams: u32,
+    /// As `Proved::link_connections`: recorded, no gate.
+    pub link_connections: u32,
+}
+
+/// The WebView2 runtimes a page is drawn on, a line per proof that passed on
+/// a real Windows machine. Empty: no runtime has been proved yet, so every
+/// Windows keeps the browser's Open. The runtime updates itself with Edge,
+/// so a line holds until that machine's next update: fail closed, as on the
+/// Mac, and a footplate release carries the next line.
+pub const PROVED_WEBVIEW2: &[ProvedRuntime] = &[];
+
+/// Whether a page is drawn on this WebView2 runtime: an exact match of its
+/// full version against `PROVED_WEBVIEW2`.
+pub fn webview2_allowed(runtime: &str) -> bool {
+    runtime_allowed_in(PROVED_WEBVIEW2, runtime)
+}
+
+/// Whether `runtime` is one of `proved`, exactly: a patch of Edge can
+/// change what the engine holds of the cage, so no prefix is enough.
+pub fn runtime_allowed_in(proved: &[ProvedRuntime], runtime: &str) -> bool {
+    !runtime.is_empty() && proved.iter().any(|p| p.webview2 == runtime)
+}
+
+/// The line the proof prints for `PROVED_WEBVIEW2`, with the two residues
+/// it recorded.
+pub fn proved_runtime_line(runtime: &str, bead: &str, stun: usize, link: usize) -> String {
+    format!(
+        "    ProvedRuntime {{ webview2: {runtime:?}, bead: {bead:?}, stun_datagrams: {stun}, link_connections: {link} }},"
+    )
+}
+
 /// A rectangle in the window's points, from the top left of its content.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
@@ -1004,6 +1046,39 @@ mod tests {
             proved_line("26.5.1", "21623.2.7.11.6", "footplate-rcay", 6, 2),
             r#"    Proved { macos: "26.5.1", webkit: "21623.2.7.11.6", bead: "footplate-rcay", stun_datagrams: 6, link_connections: 2 },"#
         );
+        assert_eq!(
+            proved_runtime_line("143.0.3650.80", "footplate-q369", 0, 3),
+            r#"    ProvedRuntime { webview2: "143.0.3650.80", bead: "footplate-q369", stun_datagrams: 0, link_connections: 3 },"#
+        );
+    }
+
+    #[test]
+    fn a_page_is_drawn_only_on_a_proved_webview2_runtime() {
+        // No runtime has been proved: the list is empty, and it allows none.
+        assert!(PROVED_WEBVIEW2.is_empty());
+        for runtime in ["143.0.3650.80", "131.0.2903.70", "1", ""] {
+            assert!(!webview2_allowed(runtime), "{runtime}");
+            assert!(!runtime_allowed_in(&[], runtime), "{runtime}");
+        }
+        let proved = [ProvedRuntime {
+            webview2: "143.0.3650.80",
+            bead: "footplate-xxxx",
+            stun_datagrams: 0,
+            link_connections: 0,
+        }];
+        for (runtime, drawn) in [
+            ("143.0.3650.80", true),
+            // Edge's next patch, the one before, the same major alone.
+            ("143.0.3650.81", false),
+            ("143.0.3650.79", false),
+            ("143.0.3650", false),
+            ("143", false),
+            ("143.0.3650.80.1", false),
+            (" 143.0.3650.80", false),
+            ("", false),
+        ] {
+            assert_eq!(runtime_allowed_in(&proved, runtime), drawn, "{runtime}");
+        }
     }
 
     #[test]

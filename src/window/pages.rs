@@ -101,7 +101,9 @@ pub(crate) const VERSIONS_SHOWN: usize = 6;
 
 /// A version's button in the head, "older…", the gap between them, the
 /// least the title keeps beside them, and what the head's sides and its
-/// gap take, in pixels at the usual text size.
+/// gap take, in pixels at the usual text size. The two buttons' widths are
+/// their least: a wider face than the Mac's (Linux's DejaVu Sans) grows them
+/// to their label, where a fixed width cut `v1` to `…`.
 pub(crate) const VERSION_BUTTON: f32 = 32.;
 pub(crate) const OLDER_BUTTON: f32 = 60.;
 const VERSION_GAP: f32 = 4.;
@@ -1677,7 +1679,7 @@ impl Footplate {
                     .small()
                     .ghost()
                     .tab_stop(false)
-                    .w(px(VERSION_BUTTON * scale))
+                    .min_w(px(VERSION_BUTTON * scale))
                     .label(format!("v{n}"))
                     .selected(picked == Some(n))
                     .on_click(cx.listener(move |this, _, _, cx| this.pick_version(n, cx))),
@@ -1691,7 +1693,7 @@ impl Footplate {
                     .small()
                     .ghost()
                     .tab_stop(false)
-                    .w(px(OLDER_BUTTON * scale))
+                    .min_w(px(OLDER_BUTTON * scale))
                     .label("older…")
                     .selected(behind || self.pages.versions_open)
                     .on_click(cx.listener(|this, _, _, cx| this.fold_versions(cx))),

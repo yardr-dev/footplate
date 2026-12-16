@@ -1356,7 +1356,7 @@ and the window draws each frame as a picture in the pane, at the window's
 scale (a fractional one too). WebKit paints the next frame only once the
 window drew the last, so a page paints no faster than the window draws. A
 page that asks for the reader's colour scheme is told the window's look, light
-or dark, as on the Mac.
+or dark (a Mac's web view tells it the system's appearance instead).
 
 Because the page is a picture the window draws, nothing hides it: the
 cheatsheet, a menu or About draws over it as over the rest of the window.

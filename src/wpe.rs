@@ -318,7 +318,7 @@ pub(crate) enum Ask {
     /// What the person did in the page (section 3.4's rows marked "In").
     Input(Input),
     /// The window is dark, or light: pages that ask for the reader's
-    /// colour scheme are told this one, as on the Mac.
+    /// colour scheme are told this one.
     Dark(bool),
 }
 

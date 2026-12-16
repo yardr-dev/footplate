@@ -102,7 +102,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
+      # The image is the dispatcher's to name: the token stays out of the
+      # checkout it is handed.
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: User namespaces
         run: |
@@ -148,13 +152,13 @@ jobs:
               # The checkout is read-only: the build goes to the user'"'"'s
               # own target, and rustup installs the toolchain
               # rust-toolchain.toml pins on the first cargo call.
-              runuser -u proof -- sh -euc "
+              # The breaks go in as a variable, never into the script text.
+              runuser -u proof -- env FOOTPLATE_PAGE_CAGE_BREAK="$FOOTPLATE_PAGE_CAGE_BREAK" sh -euc "
                 cd \$HOME
                 curl --proto =https --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none -q
                 cp -R /src checkout
                 cd checkout
-                CARGO_TARGET_DIR=\$HOME/target FOOTPLATE_PAGE_CAGE_BREAK=\"$FOOTPLATE_PAGE_CAGE_BREAK\" \
-                  sh scripts/test-page-cage-linux.sh /out/page-cage.png
+                CARGO_TARGET_DIR=\$HOME/target sh scripts/test-page-cage-linux.sh /out/page-cage.png
               "
             ' 2>&1 | tee out/page-cage.txt
 

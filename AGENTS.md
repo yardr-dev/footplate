@@ -517,13 +517,15 @@ The window, its state and the yard:
     `Pages::web`, keyed by the page, its
     version note and the file hash (`ViewKey`), so equal bytes in another
     version still start a fresh view; its instance token rejects queued
-    events from a dropped view. `sync_page_view` keeps it at each frame's
-    start: hidden under a layer (`page_layer`; a painted page never, since a
-    layer draws over its image) or another sheet, heard from, and the images
-    of painted pages taken away let go of (`retired_images`); an address's
-    second starts while its line is visible and restarts
-    if that line is hidden. Any press gpui sees gives the keys back
-    (`page_keys_back`). Elsewhere a
+    events from a dropped view. `sync_page_view` takes away a page when
+    another page or version is chosen, reads its bytes where missing, hides
+    it while another sheet or the window is away (`observe_window_visibility`)
+    or a layer covers a native view (a painted image stays mapped under
+    window layers), hears its events and lets go of retired images
+    (`retired_images`). A stopped page loses the page keys so Reload answers
+    in the Pages context; an address's second starts while its line is
+    visible and restarts if that line is hidden. Any press gpui sees gives
+    the keys back (`page_keys_back`). Elsewhere a
     version's page opens by `page_url` on the web view
     only where `open_gate` lets it, under `held_back` on a Mac off the list,
     or not at all for a window not the operator's there (`no_fallback`): the view's `/health` `view.as`

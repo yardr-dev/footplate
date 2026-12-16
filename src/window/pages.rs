@@ -13,9 +13,9 @@
 //! read from the yard as any file is, so it draws the same on the yard's
 //! machine and through the edge. A native view stands over whatever gpui
 //! draws in its rectangle, so it is hidden (not unloaded) while a layer of
-//! the window's or another sheet stands. A page that asks to open an
-//! address is refused, and the head says so with Open in browser, which
-//! takes a press only once the address has stood a second.
+//! the window's, another sheet, or a hidden window stands. A page that asks
+//! to open an address is refused, and the head says so with Open in browser,
+//! which takes a press only once the address has stood a second.
 //!
 //! Elsewhere (Linux, Windows, a Mac whose build is not proved) a version's
 //! page opens in the browser on the yard's web view, and only where the
@@ -38,7 +38,7 @@
 //! a paired device the pages its user may read, with their versions and
 //! files.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
@@ -632,18 +632,21 @@ pub(crate) struct Pages {
     /// The web view, where one stands: shared with the element that places
     /// it at each frame.
     pub(crate) web: Rc<RefCell<Option<Live>>>,
-    /// The web view stands hidden this frame: a layer or another sheet is
-    /// over it, or the page stopped.
+    /// The web view stands hidden this frame: another sheet stands, the
+    /// window is out of view, or the page stopped. A painted page stays
+    /// mapped under layers drawn over it.
     pub(crate) hidden: bool,
+    /// The platform is not presenting this window's frames.
+    pub(crate) window_hidden: bool,
     /// A painted page's element holds the keys while this is focused: a
     /// press in it focuses it, and the page hears of each change.
     pub(crate) focus: Option<FocusHandle>,
     /// A painted page's text input, as gpui's input handler.
     pub(crate) text: Option<Entity<PageText>>,
     pub(crate) focus_heard: Vec<Subscription>,
-    /// The button pressed in a painted page and not yet let go, whose moves
-    /// and release go to the page wherever the pointer is.
-    pub(crate) pressed: Rc<Cell<Option<u32>>>,
+    /// The buttons pressed in a painted page and not yet let go, whose
+    /// moves and releases go to the page wherever the pointer is.
+    pub(crate) pressed: Rc<RefCell<Vec<u32>>>,
     /// The address the page last asked to open, and when the head came to
     /// show it; none while the head is hidden.
     pub(crate) asked: Option<(String, Option<Instant>)>,
@@ -661,6 +664,19 @@ impl Footplate {
     /// opened, and a yard answers.
     pub(crate) fn pages_shown(&self) -> bool {
         self.pages.open && self.model.is_some() && self.down.is_none() && self.first_run.is_none()
+    }
+
+    /// Whether the web view is hidden in this frame. A painted page is an
+    /// image, so the window's layers can draw over it without hiding it;
+    /// another sheet and a window the platform is not presenting still
+    /// unmap it.
+    pub(crate) fn page_hidden(&self) -> bool {
+        let painted = (self.pages.web.borrow().as_ref())
+            .is_some_and(|live| live.view.as_ref().is_ok_and(|view| view.painted()));
+        !self.pages_shown()
+            || (self.page_layer() && !painted)
+            || self.pages.stopped
+            || self.pages.window_hidden
     }
 
     /// Shows the Pages sheet where the conversation is, or what was open
@@ -1034,13 +1050,14 @@ impl Footplate {
     /// Keeps the web view in step with the pane, at the start of each
     /// frame: a page or version other than the one it draws takes it away,
     /// the version's page file is read where it was not, and the view is
-    /// hidden while the sheet is not shown, a layer stands over it or the
-    /// page stopped, and shown again after. What a view tells is waited on
-    /// from when it stands.
+    /// hidden while the sheet or window is hidden, a layer stands over a
+    /// native view, or the page stopped, and shown again after. What a view
+    /// tells is waited on from when it stands.
     pub(crate) fn sync_page_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for image in retired_images() {
             let _ = window.drop_image(image);
         }
+        self.pages.window_hidden = !window.is_visible();
         if !matches!((self.means.web)(), Engine::Proved(_)) {
             return;
         }
@@ -1055,9 +1072,9 @@ impl Footplate {
             self.read_page_bytes(hash, cx);
         }
         // The address must stand in the visible head for a second. A page
-        // may ask while a sheet or layer hides that head; start the hold
-        // when it comes back, and restart it when visibility is interrupted.
-        let head_visible = self.pages_shown() && !self.page_layer();
+        // may ask while a sheet, layer or hidden window hides that head;
+        // start the hold when it comes back, and restart it when interrupted.
+        let head_visible = self.pages_shown() && !self.page_layer() && !self.pages.window_hidden;
         let mut start_hold = false;
         if let Some((_, since)) = &mut self.pages.asked {
             if head_visible {
@@ -1072,12 +1089,7 @@ impl Footplate {
         if start_hold {
             self.page_asked_timer(cx);
         }
-        // A painted page is an image the layers draw over: it is hidden
-        // only where the sheet does not stand or the page stopped.
-        let painted = (self.pages.web.borrow().as_ref())
-            .is_some_and(|live| live.view.as_ref().is_ok_and(|view| view.painted()));
-        self.pages.hidden =
-            !self.pages_shown() || (self.page_layer() && !painted) || self.pages.stopped;
+        self.pages.hidden = self.page_hidden();
         let mut web = self.pages.web.borrow_mut();
         let Some(live) = web.as_mut() else {
             return;
@@ -1144,7 +1156,7 @@ impl Footplate {
         event: Event,
         cx: &mut Context<Self>,
     ) {
-        let head_visible = self.pages_shown() && !self.page_layer();
+        let head_visible = self.pages_shown() && !self.page_layer() && !self.pages.window_hidden;
         let now = (self.means.now)();
         let mut web = self.pages.web.borrow_mut();
         let Some(live) = web
@@ -2286,11 +2298,11 @@ fn page_pointer(
     hitbox: &Hitbox,
     bounds: Bounds<Pixels>,
     focus: Option<FocusHandle>,
-    pressed: &Rc<Cell<Option<u32>>>,
+    pressed: &Rc<RefCell<Vec<u32>>>,
     window: &mut Window,
 ) {
     use super::painted::{button, modifiers, page_point};
-    use crate::wpe::{Input, button_modifier};
+    use crate::wpe::Input;
     let send = |web: &Rc<RefCell<Option<Live>>>, input: Input| {
         if let Some(Live { view: Ok(view), .. }) = web.borrow().as_ref() {
             view.input(input);
@@ -2298,12 +2310,12 @@ fn page_pointer(
     };
     let (moved, hover, held) = (web.clone(), hitbox.clone(), pressed.clone());
     window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
-        let holding = held.get();
-        if phase != DispatchPhase::Bubble || !(hover.is_hovered(window) || holding.is_some()) {
+        let holding = held.borrow();
+        if phase != DispatchPhase::Bubble || !(hover.is_hovered(window) || !holding.is_empty()) {
             return;
         }
         let (x, y) = page_point(event.position, &bounds);
-        let modifiers = modifiers(&event.modifiers) | holding.map_or(0, button_modifier);
+        let modifiers = modifiers(&event.modifiers) | button_modifiers(holding.as_slice());
         send(&moved, Input::Move { x, y, modifiers });
     });
     let (pushed, hover, held) = (web.clone(), hitbox.clone(), pressed.clone());
@@ -2317,7 +2329,13 @@ fn page_pointer(
         if let Some(focus) = &focus {
             window.focus(focus, cx);
         }
-        held.set(Some(button));
+        let modifiers = {
+            let mut held = held.borrow_mut();
+            if !held.contains(&button) {
+                held.push(button);
+            }
+            modifiers(&event.modifiers) | button_modifiers(held.as_slice())
+        };
         let (x, y) = page_point(event.position, &bounds);
         send(
             &pushed,
@@ -2326,7 +2344,7 @@ fn page_pointer(
                 button,
                 x,
                 y,
-                modifiers: modifiers(&event.modifiers) | button_modifier(button),
+                modifiers,
             },
         );
     });
@@ -2335,10 +2353,18 @@ fn page_pointer(
         let Some(button) = button(event.button) else {
             return;
         };
-        if phase != DispatchPhase::Bubble || held.get() != Some(button) {
+        if phase != DispatchPhase::Bubble {
             return;
         }
-        held.set(None);
+        let modifiers = {
+            let mut held = held.borrow_mut();
+            if !held.contains(&button) {
+                return;
+            }
+            let modifiers = modifiers(&event.modifiers) | button_modifiers(held.as_slice());
+            held.retain(|pressed| *pressed != button);
+            modifiers
+        };
         let (x, y) = page_point(event.position, &bounds);
         send(
             &released,
@@ -2347,7 +2373,7 @@ fn page_pointer(
                 button,
                 x,
                 y,
-                modifiers: modifiers(&event.modifiers) | button_modifier(button),
+                modifiers,
             },
         );
     });
@@ -2374,6 +2400,13 @@ fn page_pointer(
             },
         );
     });
+}
+
+/// WPE's pointer-button modifiers for every button still down.
+fn button_modifiers(buttons: &[u32]) -> u32 {
+    buttons.iter().fold(0, |bits, button| {
+        bits | crate::wpe::button_modifier(*button)
+    })
 }
 
 fn comment_rows(page: &Bead, palette: Palette) -> Vec<Div> {

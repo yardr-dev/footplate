@@ -1271,6 +1271,26 @@ impl Footplate {
             this.front = window.is_window_active()
         })
         .detach();
+        // WebKit paints nothing while the platform is not presenting the
+        // window. Unmap the page at the visibility change, even where the
+        // compositor stops giving the window frames before it can render
+        // again.
+        cx.observe_window_visibility(window, |this, visibility, window, _| {
+            this.pages.window_hidden = !visibility.is_visible();
+            if this.pages.window_hidden
+                && let Some((_, since)) = &mut this.pages.asked
+            {
+                *since = None;
+            }
+            this.pages.hidden = this.page_hidden();
+            if let Some(live) = this.pages.web.borrow().as_ref()
+                && let Ok(view) = &live.view
+            {
+                view.hide(this.pages.hidden);
+            }
+            window.refresh();
+        })
+        .detach();
         // The window's close button asks here first. Where closing hides,
         // the window is kept and the application hidden with it, so this
         // view, its followers, its models and its drafts go on; else the
@@ -1430,7 +1450,10 @@ impl Footplate {
             unkept: None,
             settings_open: false,
             agents_open: false,
-            pages: pages::Pages::default(),
+            pages: pages::Pages {
+                window_hidden: !window.is_visible(),
+                ..pages::Pages::default()
+            },
             agents_entry: YardEntry::default(),
             agents_stage: None,
             providers_menu: None,
@@ -1668,6 +1691,9 @@ impl Render for Footplate {
             // A painted page holds the keys after a press in it: only what
             // is bound everywhere answers before the page.
             _ if self.pages_shown()
+                && !self.pages.stopped
+                && (self.pages.web.borrow().as_ref())
+                    .is_some_and(|live| live.view.as_ref().is_ok_and(|view| view.painted()))
                 && (self.pages.focus.as_ref()).is_some_and(|focus| focus.is_focused(window)) =>
             {
                 PAGE_WEB_CONTEXT
@@ -8992,6 +9018,18 @@ yardr.dev
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
         assert_eq!(seen.count(&Ask::Drawn), 2);
+        // A hidden window unmaps the page. A frame that arrives while it is
+        // out of view is left unacknowledged until the window is shown.
+        cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+        assert_eq!(seen.count(&Ask::Shown(false)), 1);
+        seen.tell(page_frame(4, 2, 0x50));
+        cx.run_until_parked();
+        assert_eq!(seen.count(&Ask::Drawn), 2);
+        cx.simulate_visibility_change(gpui::WindowVisibility::Visible);
+        wait(cx, "the hidden frame drawn on return", |_| {
+            seen.count(&Ask::Drawn) == 3
+        });
+        assert_eq!(seen.count(&Ask::Shown(true)), 2);
         // A press in the page is a button at the element's own coordinates,
         // after the move there, and gives it the keys (a window's focus is
         // told only while it is active).
@@ -9024,6 +9062,55 @@ yardr.dev
             Input::Focus(true),
         ] {
             assert!(inputs.contains(&input), "{input:?} in {inputs:?}");
+        }
+        // Chord two buttons and release them outside the page: each release
+        // reaches WPE, so neither button stays down.
+        let outside = bounds_of(cx, "page title").center();
+        cx.simulate_mouse_down(inside, gpui::MouseButton::Left, gpui::Modifiers::default());
+        cx.simulate_mouse_down(inside, gpui::MouseButton::Right, gpui::Modifiers::default());
+        cx.simulate_mouse_up(outside, gpui::MouseButton::Left, gpui::Modifiers::default());
+        cx.simulate_mouse_up(
+            outside,
+            gpui::MouseButton::Right,
+            gpui::Modifiers::default(),
+        );
+        cx.run_until_parked();
+        let buttons: Vec<_> = seen
+            .inputs()
+            .into_iter()
+            .filter_map(|input| match input {
+                Input::Button {
+                    down,
+                    button,
+                    modifiers,
+                    ..
+                } => Some((down, button, modifiers)),
+                _ => None,
+            })
+            .collect();
+        for event in [
+            (
+                true,
+                crate::wpe::BUTTON_PRIMARY,
+                crate::wpe::MODIFIER_BUTTON1,
+            ),
+            (
+                true,
+                crate::wpe::BUTTON_SECONDARY,
+                crate::wpe::MODIFIER_BUTTON1 | crate::wpe::MODIFIER_BUTTON3,
+            ),
+            (
+                false,
+                crate::wpe::BUTTON_PRIMARY,
+                crate::wpe::MODIFIER_BUTTON1 | crate::wpe::MODIFIER_BUTTON3,
+            ),
+            (
+                false,
+                crate::wpe::BUTTON_SECONDARY,
+                crate::wpe::MODIFIER_BUTTON3,
+            ),
+        ] {
+            assert!(buttons.contains(&event), "{event:?} in {buttons:?}");
         }
         // A key goes to the page as its keysym, and a letter the Pages
         // sheet has a key for (c folds the comments) is the page's now.
@@ -9064,28 +9151,30 @@ yardr.dev
         click_on(cx, "page title");
         assert!(seen.inputs().contains(&Input::Focus(false)));
         // A layer draws over the page, which is not hidden for it.
+        let hidden_before_layer = seen.count(&Ask::Shown(false));
         view.update(cx, |v, cx| v.toggle_keys(cx));
         cx.run_until_parked();
-        assert_eq!(seen.count(&Ask::Shown(false)), 0);
+        assert_eq!(seen.count(&Ask::Shown(false)), hidden_before_layer);
         view.update(cx, |v, cx| v.toggle_keys(cx));
         cx.run_until_parked();
         // The window's binding everywhere still answers with the page
         // holding the keys: the Pages sheet shuts, and the page is unmapped.
         cx.simulate_click(inside, gpui::Modifiers::default());
         cx.run_until_parked();
-        view.update_in(cx, |v, window, cx| v.toggle_pages(window, cx));
+        cx.simulate_keystrokes("secondary-shift-p");
         cx.run_until_parked();
-        assert_eq!(seen.count(&Ask::Shown(false)), 1);
+        assert!(!view.read_with(cx, |v, _| v.pages_shown()));
+        assert_eq!(seen.count(&Ask::Shown(false)), 2);
         // A frame painted while the sheet is away is drawn, and said drawn,
         // only once the sheet stands again.
         seen.tell(page_frame(4, 2, 0x60));
         cx.run_until_parked();
-        assert_eq!(seen.count(&Ask::Drawn), 2);
+        assert_eq!(seen.count(&Ask::Drawn), 3);
         view.update_in(cx, |v, window, cx| v.toggle_pages(window, cx));
         wait(cx, "the frame drawn on return", |_| {
-            seen.count(&Ask::Drawn) == 3
+            seen.count(&Ask::Drawn) == 4
         });
-        assert_eq!(seen.count(&Ask::Shown(true)), 2);
+        assert_eq!(seen.count(&Ask::Shown(true)), 3);
         // An address the page asked to open stands in the head, as on the
         // Mac.
         seen.tell(crate::wpe::Event::Asked("https://example.com/".into()));
@@ -9094,7 +9183,12 @@ yardr.dev
         assert!(seen.retired.borrow().is_empty());
         seen.tell(crate::wpe::Event::Stopped);
         wait(cx, "the page stopped", |cx| drawn(cx, "page stopped"));
-        click_on(cx, "page reload");
+        // After the web process stops, the page no longer owns the keys;
+        // the Pages context's reload key must work from the retained focus.
+        cx.simulate_keystrokes("r");
+        wait(cx, "the page reloaded by key", |_| {
+            seen.count(&Ask::Shown(true)) == 4
+        });
         wait(cx, "the image retired", |_| {
             seen.retired.borrow().len() == 1
         });
@@ -9431,6 +9525,34 @@ yardr.dev
         assert_eq!(
             opened.borrow().as_slice(),
             ["https://example.com/a?b=1", "https://example.com/e"]
+        );
+        // Hiding the window interrupts the hold too: a long time away does
+        // not make the address ready when the window comes back.
+        later.set(Duration::ZERO);
+        seen.tell(crate::webview::Event::Asked("https://example.com/f".into()));
+        wait(cx, "the address before the window is hidden", |cx| {
+            drawn(cx, "page asked")
+        });
+        cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+        later.set(Duration::from_secs(10));
+        cx.simulate_visibility_change(gpui::WindowVisibility::Visible);
+        wait(cx, "the address after the window returns", |cx| {
+            drawn(cx, "page asked")
+        });
+        click_on(cx, "page asked open");
+        cx.run_until_parked();
+        assert_eq!(opened.borrow().len(), 2);
+        assert!(drawn(cx, "page asked"));
+        later.set(Duration::from_secs(11));
+        click_on(cx, "page asked open");
+        cx.run_until_parked();
+        assert_eq!(
+            opened.borrow().as_slice(),
+            [
+                "https://example.com/a?b=1",
+                "https://example.com/e",
+                "https://example.com/f"
+            ]
         );
     }
 

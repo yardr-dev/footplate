@@ -1361,9 +1361,9 @@ or dark (a Mac's web view tells it the system's appearance instead).
 Because the page is a picture the window draws, nothing hides it: the
 cheatsheet, a menu or About draws over it as over the rest of the window.
 WebKit stops painting it only while the sheet is away (another sheet, or
-Pages shut) or the page stopped. A window that does not draw (minimised, or
-hidden by the desktop) does not take the next frame, so WebKit paints no more
-until it shows again.
+Pages shut), the page stopped, or the platform hides the window. A hidden
+window unmaps the page when its visibility changes; frames are not acknowledged
+while it is away, and painting resumes when the window returns.
 
 What you do in the page goes to it:
 

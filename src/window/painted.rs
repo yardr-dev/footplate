@@ -10,7 +10,8 @@
 //! newest kept until the pane paints it; it is acknowledged once drawn, so
 //! WebKit paints no faster than the window draws (pacing, 3.3). A layer of
 //! the window's draws over it as over any image, so it is never hidden for
-//! one; it is unmapped only where the sheet does not stand.
+//! one; it is unmapped where the sheet or window is hidden or the page
+//! stopped.
 //!
 //! The mappings from gpui's input to WPE's are plain functions, tested on
 //! any system: the cursor's CSS name, the buttons, the modifiers, a key's
@@ -181,7 +182,7 @@ impl<S: Source> Drawn for Painted<S> {
     /// Its size is told as it paints, where the window's scale is known.
     fn place(&self, _: Rect) {}
 
-    /// Unmapped where the sheet does not stand or the page stopped: a
+    /// Unmapped where the sheet or window is hidden, or the page stopped: a
     /// layer draws over the image, so none hides it.
     fn hide(&self, hidden: bool) {
         let mut state = self.state.borrow_mut();

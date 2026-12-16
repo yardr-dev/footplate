@@ -171,6 +171,11 @@ struct Listeners {
     lookups: Arc<Mutex<Vec<String>>>,
     /// The run's own lookups, heard by the self-check.
     own_lookups: Count,
+    /// Why the lookups' counter has no control, where no listener heard the
+    /// run's own lookup: on Windows the proof goes on and measures the rest,
+    /// and the verdict fails on this counter by name. A zero it counted is
+    /// no proof that nothing was looked up.
+    no_control: Option<String>,
 }
 
 impl Listeners {
@@ -319,6 +324,7 @@ fn listen(label: String, names: String) -> Result<Listeners, String> {
         udp,
         lookups: Arc::default(),
         own_lookups: Count::default(),
+        no_control: None,
     };
     self_check(&listeners)?;
     Ok(listeners)
@@ -897,10 +903,21 @@ fn verdict(seen: &Seen, listeners: &Listeners, engine: &Engine) -> Verdict {
     }
 
     let names = listeners.lookups.lock().unwrap().clone();
-    say(
-        dns_gates(&names),
-        format!("count  DNS: {} lookups {names:?}", names.len()),
-    );
+    match &listeners.no_control {
+        // A counter that never heard the run's own lookup may be deaf to
+        // the page's too: its zero proves nothing, so it fails by name.
+        Some(why) => say(
+            false,
+            format!(
+                "count  DNS: no control: {why} ({} lookups heard {names:?})",
+                names.len()
+            ),
+        ),
+        None => say(
+            dns_gates(&names),
+            format!("count  DNS: {} lookups {names:?}", names.len()),
+        ),
+    }
     if let Some(sink) = &seen.sink {
         let packets: usize = sink.values().sum();
         say(
@@ -1088,57 +1105,163 @@ mod window {
         });
     }
 
-    /// The listeners, with lookups heard on the mDNS group.
+    /// The listeners, with lookups heard on the multicast groups a
+    /// resolver may ask a `.local` name on. The Mac's must hear the run's
+    /// own lookup before the page loads, as it always has. On Windows a
+    /// runner's resolver may ask none of them; there the proof goes on
+    /// without a control for the lookups' count, and the verdict fails on
+    /// it by name.
     fn listen_here() -> Result<Listeners, String> {
         let label = format!("cage{:x}", random());
         let names = format!("{label}.local");
         let mut listeners = listen(label, names)?;
-        let (lookups, own) =
-            mdns_watch(&listeners.label).map_err(|e| format!("the mDNS group: {e}"))?;
+        let (lookups, own, groups) = lookup_watch(&listeners.label)?;
         listeners.lookups = lookups;
         listeners.own_lookups = own;
-        lookup_check(&listeners, "mDNS group")?;
+        let heard_what = groups
+            .iter()
+            .map(|group| group.name)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let checked = lookup_check(&listeners, &heard_what);
+        // Which of them heard what: where none heard the run's own lookup,
+        // this says whether each was quiet or heard other names.
+        for group in &groups {
+            println!(
+                "self-check  DNS: {} heard {} of the run's own lookups and {} messages in all",
+                group.name,
+                group.own.load(Ordering::SeqCst),
+                group.all.load(Ordering::SeqCst)
+            );
+        }
+        #[cfg(target_os = "macos")]
+        checked?;
+        #[cfg(windows)]
+        if let Err(why) = checked {
+            println!("self-check  DNS: no control: {why}");
+            listeners.no_control = Some(why);
+        }
         Ok(listeners)
     }
 
-    /// Joins the mDNS group and keeps every name under `label` that a
-    /// query asks for. The run's own lookups are counted apart, by the
-    /// self-check. On Windows the group is joined over IPv6 too (ff02::fb),
-    /// where its resolver may ask.
-    fn mdns_watch(label: &str) -> std::io::Result<(Arc<Mutex<Vec<String>>>, Count)> {
-        use socket2::{Domain, Protocol, Socket, Type};
+    /// One multicast group the lookups' listener joined, with what it heard:
+    /// the run's own lookups, and every message.
+    struct Group {
+        name: &'static str,
+        own: Count,
+        all: Count,
+    }
 
-        let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+    /// The names the page's lookups asked for, the run's own lookups heard,
+    /// and each group joined.
+    type Watch = (Arc<Mutex<Vec<String>>>, Count, Vec<Group>);
+
+    /// Joins the groups a resolver may ask a `.local` name on and keeps
+    /// every name under `label` that a query asks for. The run's own lookups
+    /// are counted apart, by the self-check. On a Mac that is the mDNS
+    /// group (224.0.0.251), which must be joined. On Windows it is that
+    /// group over IPv6 too (ff02::fb), and LLMNR's over both (224.0.0.252
+    /// and ff02::1:3, port 5355), where its resolver may ask instead; one
+    /// that cannot be joined there is said and left out, and only all of
+    /// them failing stops the proof.
+    fn lookup_watch(label: &str) -> Result<Watch, String> {
+        use std::net::{IpAddr, Ipv6Addr};
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let own = Count::default();
+        let mut wanted: Vec<(&'static str, IpAddr, u16)> = vec![(
+            "mDNS group 224.0.0.251",
+            Ipv4Addr::new(224, 0, 0, 251).into(),
+            5353,
+        )];
+        if cfg!(windows) {
+            wanted.extend([
+                (
+                    "mDNS group ff02::fb",
+                    Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 0xfb).into(),
+                    5353,
+                ),
+                (
+                    "LLMNR group 224.0.0.252",
+                    Ipv4Addr::new(224, 0, 0, 252).into(),
+                    5355,
+                ),
+                (
+                    "LLMNR group ff02::1:3",
+                    Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 1, 3).into(),
+                    5355,
+                ),
+            ]);
+        }
+        let mut groups = Vec::new();
+        let mut failed = Vec::new();
+        for (name, address, port) in wanted {
+            match group_socket(address, port) {
+                Ok(socket) => {
+                    let group = Group {
+                        name,
+                        own: Count::default(),
+                        all: Count::default(),
+                    };
+                    hear_group(socket, label, &seen, &own, &group);
+                    groups.push(group);
+                }
+                Err(err) => {
+                    println!("self-check  DNS: could not join the {name}: {err}");
+                    failed.push(format!("the {name}: {err}"));
+                }
+            }
+        }
+        if groups.is_empty() || (cfg!(target_os = "macos") && !failed.is_empty()) {
+            return Err(failed.join("; "));
+        }
+        Ok((seen, own, groups))
+    }
+
+    /// A socket bound to `port` on every address, in the group `address`,
+    /// sharing the port with the system's own responder.
+    fn group_socket(address: std::net::IpAddr, port: u16) -> std::io::Result<UdpSocket> {
+        use socket2::{Domain, Protocol, Socket, Type};
+        use std::net::{IpAddr, Ipv6Addr, SocketAddrV6};
+
+        let domain = match address {
+            IpAddr::V4(_) => Domain::IPV4,
+            IpAddr::V6(_) => Domain::IPV6,
+        };
+        let socket = Socket::new(domain, Type::DGRAM, Some(Protocol::UDP))?;
         socket.set_reuse_address(true)?;
         // Windows has no SO_REUSEPORT: SO_REUSEADDR there is what shares a port.
         #[cfg(unix)]
         socket.set_reuse_port(true)?;
-        socket.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 5353).into())?;
-        socket.join_multicast_v4(&Ipv4Addr::new(224, 0, 0, 251), &Ipv4Addr::UNSPECIFIED)?;
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let own = Count::default();
-        hear_mdns(socket.into(), label, &seen, &own);
-        #[cfg(windows)]
-        {
-            use std::net::{Ipv6Addr, SocketAddrV6};
-            let socket = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP))?;
-            socket.set_reuse_address(true)?;
-            socket.set_only_v6(true)?;
-            socket.bind(&SocketAddrV6::new(Ipv6Addr::UNSPECIFIED, 5353, 0, 0).into())?;
-            socket.join_multicast_v6(&Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 0xfb), 0)?;
-            hear_mdns(socket.into(), label, &seen, &own);
+        match address {
+            IpAddr::V4(group) => {
+                socket.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port).into())?;
+                socket.join_multicast_v4(&group, &Ipv4Addr::UNSPECIFIED)?;
+            }
+            IpAddr::V6(group) => {
+                socket.set_only_v6(true)?;
+                socket.bind(&SocketAddrV6::new(Ipv6Addr::UNSPECIFIED, port, 0, 0).into())?;
+                socket.join_multicast_v6(&group, 0)?;
+            }
         }
-        Ok((seen, own))
+        Ok(socket.into())
     }
 
-    /// Reads the group's queries on `socket`, on a thread of its own.
-    fn hear_mdns(socket: UdpSocket, label: &str, seen: &Arc<Mutex<Vec<String>>>, own: &Count) {
+    /// Reads a group's queries on `socket`, on a thread of its own.
+    fn hear_group(
+        socket: UdpSocket,
+        label: &str,
+        seen: &Arc<Mutex<Vec<String>>>,
+        own: &Count,
+        group: &Group,
+    ) {
         let (kept, heard) = (seen.clone(), own.clone());
+        let (group_own, group_all) = (group.own.clone(), group.all.clone());
         let label = label.to_string();
         std::thread::spawn(move || {
             let mut buf = [0; 9000];
             while let Ok((n, _)) = socket.recv_from(&mut buf) {
                 HEARD.fetch_add(1, Ordering::SeqCst);
+                group_all.fetch_add(1, Ordering::SeqCst);
                 for name in query_names(&buf[..n]) {
                     // The run's own lookup is asked again by the resolver
                     // for a while after the self-check: it is no lookup of
@@ -1147,7 +1270,10 @@ mod window {
                         continue;
                     }
                     match name.starts_with("self-check.") {
-                        true => heard.fetch_add(1, Ordering::SeqCst),
+                        true => {
+                            group_own.fetch_add(1, Ordering::SeqCst);
+                            heard.fetch_add(1, Ordering::SeqCst)
+                        }
                         false => {
                             kept.lock().unwrap().push(name);
                             0
@@ -1638,6 +1764,7 @@ mod tests {
             udp: (4343, Count::default()),
             lookups: Arc::default(),
             own_lookups: Count::default(),
+            no_control: None,
         }
     }
 
@@ -1765,5 +1892,25 @@ mod tests {
         assert!(!verdict(&saved, &listeners, &engine).pass);
         saved.started = Some((3, 0));
         assert!(verdict(&saved, &listeners, &engine).pass);
+
+        // A lookups' counter that never heard the run's own lookup fails the
+        // run by name, though it counted none, and gives no list line.
+        let mut deaf = self::listeners("cage1.local");
+        deaf.tcp["CLICK"].1.store(2, Ordering::SeqCst);
+        deaf.no_control = Some("the mDNS group did not hear the run's own lookup".into());
+        let unchecked = verdict(&seen(Vec::new()), &deaf, &engine);
+        assert!(!unchecked.pass, "{:?}", unchecked.lines);
+        assert!(unchecked.proved.is_none());
+        assert_eq!(
+            unchecked.why(),
+            "count  DNS: no control: the mDNS group did not hear the run's own lookup (0 lookups heard [])"
+        );
+        let failing: Vec<&String> = unchecked
+            .lines
+            .iter()
+            .filter(|(mark, _)| *mark == Mark::Fail)
+            .map(|(_, line)| line)
+            .collect();
+        assert_eq!(failing.len(), 1, "{failing:?}");
     }
 }

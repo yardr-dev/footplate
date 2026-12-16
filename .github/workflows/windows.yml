@@ -71,6 +71,39 @@ jobs:
         run: |
           reg query 'HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' //v pv || echo "no WebView2 runtime recorded for the machine"
 
+      # How the runner's resolver asks for a `.local` name, whatever the
+      # proof below comes to: its DNS client's settings and policy keys, and
+      # a capture of the packets two lookups send (pktmon, on DNS's, mDNS's
+      # and LLMNR's ports). The proof's lookups' counter hears the multicast
+      # groups alone; this says where a lookup goes where they hear none.
+      - name: Name resolution
+        if: ${{ !cancelled() && inputs.page_cage }}
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Get-DnsClientServerAddress | Format-Table -AutoSize | Out-String -Width 200
+          Get-DnsClientGlobalSetting | Format-List | Out-String -Width 200
+          reg query 'HKLM\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters'
+          reg query 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient'
+          Get-Service Dnscache | Format-List Name,Status | Out-String
+          Get-NetFirewallProfile | Format-Table Name,Enabled,DefaultInboundAction,DefaultOutboundAction | Out-String
+          $etl = Join-Path $env:RUNNER_TEMP 'names.etl'
+          pktmon filter remove
+          pktmon filter add -p 53
+          pktmon filter add -p 5353
+          pktmon filter add -p 5355
+          pktmon start --capture --pkt-size 0 --file-name $etl
+          $name = "probe$(Get-Random).cage.local"
+          Resolve-DnsName $name -ErrorAction SilentlyContinue | Out-String
+          try { [System.Net.Dns]::GetHostAddresses("again.$name") } catch { "GetHostAddresses: $($_.Exception.Message)" }
+          Start-Sleep -Seconds 5
+          pktmon stop
+          $txt = Join-Path $env:RUNNER_TEMP 'names.txt'
+          pktmon etl2txt $etl --out $txt
+          if (Test-Path $txt) { Get-Content $txt | Select-String -Pattern 'probe|5353|5355|\.53[ :]' | Select-Object -First 80 | Out-String -Width 300 }
+          pktmon counters
+
       # The debug build above is the one the proof runs, whatever the tests
       # came to; its output and the web view's picture are kept as the run's
       # page-cage artifact.

@@ -199,9 +199,20 @@ impl Means {
             #[cfg(test)]
             downloads: None,
             #[cfg(not(test))]
+            // Kept once it stands for the run; a build being checked is
+            // asked again, which reads where its check stands.
             web: {
-                let here: Rc<std::cell::OnceCell<super::pages::Engine>> = Rc::default();
-                Rc::new(move || here.get_or_init(super::pages::engine_here).clone())
+                let here: Rc<std::cell::RefCell<Option<super::pages::Engine>>> = Rc::default();
+                Rc::new(move || {
+                    if let Some(engine) = here.borrow().as_ref() {
+                        return engine.clone();
+                    }
+                    let engine = super::pages::engine_here();
+                    if engine.settled() {
+                        *here.borrow_mut() = Some(engine.clone());
+                    }
+                    engine
+                })
             },
             #[cfg(test)]
             web: Rc::new(|| super::pages::Engine::None),

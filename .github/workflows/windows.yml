@@ -66,15 +66,16 @@ jobs:
       # Which WebView2 runtime the runner has, as Edge's updater records it,
       # whatever the proof below comes to.
       - name: WebView2 runtime
-        if: inputs.page_cage
+        if: ${{ !cancelled() && inputs.page_cage }}
         continue-on-error: true
         run: |
           reg query 'HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' //v pv || echo "no WebView2 runtime recorded for the machine"
 
-      # The debug build above is the one the proof runs; its output and the
-      # web view's picture are kept as the run's page-cage artifact.
+      # The debug build above is the one the proof runs, whatever the tests
+      # came to; its output and the web view's picture are kept as the run's
+      # page-cage artifact.
       - name: Page cage
-        if: inputs.page_cage
+        if: ${{ !cancelled() && inputs.page_cage }}
         continue-on-error: true
         run: |
           mkdir -p page-cage
@@ -82,7 +83,7 @@ jobs:
           exit "${PIPESTATUS[0]}"
 
       - uses: actions/upload-artifact@v7
-        if: always() && inputs.page_cage
+        if: ${{ !cancelled() && inputs.page_cage }}
         with:
           name: page-cage
           path: page-cage

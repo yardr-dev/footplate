@@ -1290,6 +1290,47 @@ pub fn proof_here() -> Proving {
     Proving::Running
 }
 
+/// As the program starts, on the thread that reads what the system has
+/// (`main`): where a page would draw but for the build not being proved,
+/// the proof is started (`proof_here`), so that it has usually ended before
+/// the Pages sheet asks; where the build passed here before, the log says
+/// so. Nothing where WPE is missing, can draw nothing, or is on the list.
+#[cfg(target_os = "linux")]
+pub fn prove_if_unproved() {
+    let Some(found) = here() else { return };
+    let Some(hash) = found.hash.as_deref() else {
+        return;
+    };
+    if !found.platform || found.sandbox_off || found.inspector {
+        return;
+    }
+    if wpe_allowed(PROVED_WPE, &[], "", Some(hash)) {
+        return;
+    }
+    let folder = state_folder();
+    let proof = proof_hash();
+    let kept = folder.as_deref().map(kept_in).unwrap_or_default();
+    match kept.iter().find(|k| k.build == hash && k.proof == proof) {
+        Some(pass) => {
+            #[cfg(not(test))]
+            crate::log::say(
+                |text| eprintln!("{text}"),
+                crate::log::file().as_deref(),
+                &format!(
+                    "the page cage's proof passed on this WebKit build on {}, kept in {}: no proof runs",
+                    pass.date,
+                    folder.unwrap_or_default().join(KEPT_FILE).display()
+                ),
+            );
+            #[cfg(test)]
+            let _ = pass;
+        }
+        None => {
+            proof_here();
+        }
+    }
+}
+
 /// Runs the proof as a child and says how it ended. A pass counts only
 /// where the child kept it and the file, read again here, lets this build
 /// draw under this proof: the build's hash is the one this process read.

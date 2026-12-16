@@ -223,10 +223,12 @@ fn main() {
     cage_proof::run_if_asked();
     // What the system has for drawing a kept page is read on a thread of
     // its own as the program starts: the hash reads some hundred MB of
-    // WebKit's files, which the window's first frame should not wait on.
+    // WebKit's files, which the window's first frame should not wait on. A
+    // build not proved is then proved, once a run, in a child of its own.
     #[cfg(target_os = "linux")]
     std::thread::spawn(|| {
         wpe::here();
+        wpe::prove_if_unproved();
     });
     let env = yard::Env::read();
     // In a debug build only, a screenshot state starts a fake yard of its

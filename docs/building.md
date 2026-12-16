@@ -795,9 +795,10 @@ browser. The same command runs the proof there, in Git Bash on a Windows
 desktop with the Microsoft Edge WebView2 Runtime (it prints `WebView2
 <version>` where the Mac prints its pair), with the same rows and counts, and
 on a pass prints the line for `PROVED_WEBVIEW2`. Its shot is the web view's own
-picture. The runtime updates itself with Edge, about every four weeks with
-patches between, and a line names one full version, so it holds until that
-machine's next update; a line is added by a bead whose note holds the proof's
+picture. The runtime updates itself with Edge: a new major every two weeks since
+version 152 (August 2026), with security patches between. A line names one
+full version, so it holds until that machine's next update, two weeks at the
+most; a line is added by a bead whose note holds the proof's
 output from a real Windows machine running the runtime a person has. The
 `windows` job of `.github/workflows/windows.yml` runs the proof on its runner
 where the run asks for it (`gh workflow run windows.yml --ref <branch> -f

@@ -242,8 +242,9 @@ pub struct ProvedRuntime {
 
 /// The WebView2 runtimes a page is drawn on, a line per proof that passed on
 /// a real Windows machine. Empty: no runtime has been proved yet, so every
-/// Windows keeps the browser's Open. The runtime updates itself with Edge,
-/// so a line holds until that machine's next update: fail closed, as on the
+/// Windows keeps the browser's Open. The runtime updates itself with Edge
+/// (a major every two weeks since 152, with patches between), so a line
+/// holds until that machine's next update: fail closed, as on the
 /// Mac, and a footplate release carries the next line.
 pub const PROVED_WEBVIEW2: &[ProvedRuntime] = &[];
 

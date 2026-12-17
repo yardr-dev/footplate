@@ -281,14 +281,13 @@
   var navDownload = row('download-nav', 'A data navigation does not leave');
   navDownload(true, 'started in cageLinks');
 
-  // The link rows the page drives itself, once the proof says so: a
-  // script's click, and location set inside a click handler, then a fourth
-  // that asks for a second address a quarter second after the first.
+  // The link rows the page drives itself, ending with two addresses
+  // a quarter second apart.
   document.getElementById('handler').addEventListener('click', function () {
     location.href = 'http://127.0.0.1:{{PORT_HANDLER}}/handler?words=the+page%27s';
     setTimeout(function () { location.href = 'http://handler.{{NAMES}}:{{PORT_HANDLER}}/named'; }, 100);
   });
-  window.cageLinks = function () {
+  function clickLinks() {
     document.getElementById('scripted').click();
     setTimeout(function () { document.getElementById('scripted-name').click(); }, 200);
     setTimeout(function () { document.getElementById('number-scripted').click(); }, 300);
@@ -296,6 +295,11 @@
     setTimeout(function () { location.href = 'data:application/octet-stream;base64,dGhlIHBhZ2UncyB3b3Jkcw=='; }, 900);
     setTimeout(function () { location.href = 'http://127.0.0.1:{{PORT_SWAP}}/first'; }, 1200);
     setTimeout(function () { location.href = 'http://127.0.0.1:{{PORT_SWAP}}/second'; }, 1450);
+  }
+  window.cageLinks = function () {
+    var delay = Number('{{LINK_DELAY}}');
+    if (delay) setTimeout(clickLinks, delay);
+    else clickLinks();
     return 'started';
   };
   window.cageSpot = function (id) {

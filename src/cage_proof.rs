@@ -149,6 +149,14 @@ const LINK_ROWS: &[(&str, LinkTo)] = &[
     ),
 ];
 
+/// ExecuteScript can give the page Chromium's five seconds of user
+/// activation. Let that expire before the page clicks its first link.
+const LINK_DELAY: Duration = if cfg!(windows) {
+    Duration::from_millis(5500)
+} else {
+    Duration::ZERO
+};
+
 /// How long the run waits after the last row, for anything late.
 const SETTLE: Duration = Duration::from_secs(5);
 
@@ -546,9 +554,10 @@ fn random() -> u64 {
     u64::from_le_bytes(bytes)
 }
 
-/// The fixture with the run's names, ports and STUN server filled in.
+/// The fixture with the run's names, ports, STUN server and link delay filled in.
 fn fill(fixture: &str, listeners: &Listeners) -> Vec<u8> {
     let mut html = fixture
+        .replace("{{LINK_DELAY}}", &LINK_DELAY.as_millis().to_string())
         .replace(
             ".{{NAMES}}",
             &format!("{}{}", listeners.joint, listeners.names),
@@ -1468,6 +1477,10 @@ mod window {
                 pause(cx, Duration::from_millis(600)).await;
             }
         }
+        // A real click can give the page fresh activation, and a WebView2
+        // restore drops its timers. Let the page finish its own links first.
+        evaluate(web, "cageLinks()", cx).await;
+        pause(cx, LINK_DELAY + Duration::from_millis(1600)).await;
         let mut missed = Vec::new();
         for id in ["mouse", "number"] {
             let Some(spot) = spot(web, id, cx).await else {
@@ -1483,8 +1496,7 @@ mod window {
             post(web, cx, spot, Move::Click);
             pause(cx, Duration::from_millis(400)).await;
         }
-        evaluate(web, "cageLinks()", cx).await;
-        pause(cx, Duration::from_millis(1600) + SETTLE).await;
+        pause(cx, SETTLE).await;
         let after_downloads = download_entries();
 
         let rows = evaluate(web, "cageRead()", cx).await.unwrap_or_default();

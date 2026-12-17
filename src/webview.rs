@@ -1488,7 +1488,7 @@ mod win {
                 INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT,
                 SendInput,
             };
-            use windows::Win32::UI::WindowsAndMessaging::{GetDpiForWindow, SetCursorPos};
+            use windows::Win32::UI::WindowsAndMessaging::SetCursorPos;
             let parent = self.shared.parent;
             // SAFETY: the window's own DPI and coordinate transforms.
             let dpi = unsafe { GetDpiForWindow(parent) };

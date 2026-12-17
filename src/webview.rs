@@ -329,8 +329,8 @@ pub fn frame_in(rect: Rect, parent_height: f64, flipped: bool) -> Rect {
 }
 
 /// WebView2 158 can replace the page with an error document when a link
-/// is cancelled. Restore only after a person's click. A script that
-/// navigates on every load would otherwise keep the view loading forever.
+/// is cancelled. Restore only when WebView2 reports a user navigation.
+/// Restoring a script's own navigation on every load could loop forever.
 #[derive(Default)]
 struct WebView2Navigation {
     loaded: Cell<bool>,

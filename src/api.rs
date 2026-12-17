@@ -6902,11 +6902,20 @@ impl Iterator for Events {
 
 /// Whether a read gave up for its timeout: the system says so as a read
 /// that would block (macOS and Linux) or one that timed out.
-fn timed_out(err: &io::Error) -> bool {
+pub(crate) fn timed_out(err: &io::Error) -> bool {
     matches!(
         err.kind(),
         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-    )
+    ) || {
+        #[cfg(windows)]
+        {
+            matches!(err.raw_os_error(), Some(997))
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
 }
 
 /// The calls this client makes that only read, as the "It reads" table of
@@ -7308,6 +7317,13 @@ impl Read for Body {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_overlap_pending_is_a_timeout() {
+        assert!(timed_out(&io::Error::from_raw_os_error(997)));
+        assert!(!timed_out(&io::Error::from_raw_os_error(995)));
+    }
 
     thread_local! {
         /// The lines the requests of this test said on stderr.

@@ -98,6 +98,8 @@ jobs:
           $name = "probe$(Get-Random).cage.local"
           Resolve-DnsName $name -ErrorAction SilentlyContinue | Out-String
           try { [System.Net.Dns]::GetHostAddresses("again.$name") } catch { "GetHostAddresses: $($_.Exception.Message)" }
+          # Two labels under .local, as the proof names a row on Windows.
+          Resolve-DnsName "two$(Get-Random).local" -ErrorAction SilentlyContinue | Out-String
           # The capture's own control: a single label, asked on LLMNR alone.
           Resolve-DnsName "single$(Get-Random)" -LlmnrNetbiosOnly -ErrorAction SilentlyContinue | Out-String
           Start-Sleep -Seconds 5

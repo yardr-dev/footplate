@@ -1767,13 +1767,41 @@ mod win {
                     let mut uri = PWSTR::null();
                     args.Uri(&mut uri)?;
                     let uri = take_pwstr(uri);
-                    match navigation(&uri, !loaded.get()) {
+                    let decided = navigation(&uri, !loaded.get());
+                    // What the proof reads where a page went somewhere
+                    // the rule did not send it.
+                    #[cfg(debug_assertions)]
+                    say(&format!(
+                        "footplate: WebView2 navigation {decided:?}: {uri}"
+                    ));
+                    match decided {
                         Navigation::Load => loaded.set(true),
                         Navigation::Ask => {
                             send_event(&told, &heard, Event::Asked(uri));
                             args.SetCancel(true)?;
                         }
                         Navigation::Refuse => args.SetCancel(true)?,
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )
+            .map_err(said)?;
+            #[cfg(debug_assertions)]
+            view.add_NavigationCompleted(
+                &webview2_com::NavigationCompletedEventHandler::create(Box::new(|_, args| {
+                    if let Some(args) = args {
+                        let (mut ok, mut status) = (
+                            windows::core::BOOL::default(),
+                            webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_WEB_ERROR_STATUS::default(),
+                        );
+                        args.IsSuccess(&mut ok)?;
+                        args.WebErrorStatus(&mut status)?;
+                        say(&format!(
+                            "footplate: WebView2 navigation completed: success {}, status {}",
+                            ok.as_bool(),
+                            status.0
+                        ));
                     }
                     Ok(())
                 })),

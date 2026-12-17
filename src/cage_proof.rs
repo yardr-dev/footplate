@@ -165,6 +165,11 @@ struct Listeners {
     /// What the fixture's hosts are named under: the label, then `.local`
     /// where mDNS is heard, `.test` where the namespace's resolver is.
     names: String,
+    /// What joins a row's host to `names`: a dot, or on Windows a dash. A
+    /// runner's resolver asked a name of three labels under `.local` of the
+    /// network's DNS server alone, and put a single label on the mDNS and
+    /// LLMNR groups (run 49945612851); a dash keeps a row's name to two.
+    joint: char,
     tcp: BTreeMap<&'static str, (u16, Count)>,
     udp: (u16, Count),
     /// The names the page's lookups asked for.
@@ -320,6 +325,7 @@ fn listen(label: String, names: String) -> Result<Listeners, String> {
     let listeners = Listeners {
         label,
         names,
+        joint: '.',
         tcp,
         udp,
         lookups: Arc::default(),
@@ -359,7 +365,7 @@ fn self_check(listeners: &Listeners) -> Result<(), String> {
 /// own (a name nobody answers takes the resolver seconds to give up on),
 /// and waits for the lookups' listener to hear it.
 fn lookup_check(listeners: &Listeners, heard_what: &str) -> Result<(), String> {
-    let name = format!("self-check.{}", listeners.names);
+    let name = format!("self-check{}{}", listeners.joint, listeners.names);
     let asked = name.clone();
     std::thread::spawn(move || {
         let _ = std::net::ToSocketAddrs::to_socket_addrs(&(asked.as_str(), 80));
@@ -542,7 +548,12 @@ fn random() -> u64 {
 
 /// The fixture with the run's names, ports and STUN server filled in.
 fn fill(fixture: &str, listeners: &Listeners) -> Vec<u8> {
-    let mut html = fixture.replace("{{NAMES}}", &listeners.names);
+    let mut html = fixture
+        .replace(
+            ".{{NAMES}}",
+            &format!("{}{}", listeners.joint, listeners.names),
+        )
+        .replace("{{NAMES}}", &listeners.names);
     for (row, (port, _)) in &listeners.tcp {
         html = html.replace(&format!("{{{{PORT_{row}}}}}"), &port.to_string());
     }
@@ -639,7 +650,12 @@ fn residue_of_row(row: &str) -> Residue {
 /// port on the loopback address, or the numeric link's address and port.
 /// STUN packets are counted only at the UDP listener.
 fn residue_of_target(host: &str, port: u16, link_ports: &[u16]) -> Residue {
-    let named = matches!(host.split('.').next().unwrap_or(""), "click" | "handler");
+    // The row's word, before the dot (or Windows' dash) that joins it to
+    // the run's names.
+    let named = matches!(
+        host.split(['.', '-']).next().unwrap_or(""),
+        "click" | "handler"
+    );
     let local = host == "127.0.0.1" && link_ports.contains(&port);
     let number = (host, port) == NUMBER_LINK;
     match named || local || number {
@@ -703,6 +719,9 @@ struct Seen {
     frames: Option<usize>,
     asked: Vec<(Instant, String)>,
     troubles: Vec<String>,
+    /// The links the run could not press, each with why: the rows after
+    /// them are still read and every count still taken.
+    missed: Vec<String>,
     proxy: Option<(usize, Vec<String>)>,
     downloads: (DownloadSnapshot, DownloadSnapshot),
     /// The packets the sink read, by where they were bound; None where the
@@ -852,6 +871,9 @@ fn verdict(seen: &Seen, listeners: &Listeners, engine: &Engine) -> Verdict {
     );
     for trouble in &seen.troubles {
         say(false, format!("the web view told {trouble}"));
+    }
+    for missed in &seen.missed {
+        say(false, format!("link  {missed}"));
     }
     let reserved: Vec<&str> = asked
         .iter()
@@ -1117,6 +1139,10 @@ mod window {
         let label = format!("cage{:x}", random());
         let names = format!("{label}.local");
         let mut listeners = listen(label, names)?;
+        #[cfg(windows)]
+        {
+            listeners.joint = '-';
+        }
         let (lookups, own, groups) = lookup_watch(&listeners.label)?;
         listeners.lookups = lookups;
         listeners.own_lookups = own;
@@ -1271,7 +1297,7 @@ mod window {
                     if !name.contains(&label) {
                         continue;
                     }
-                    match name.starts_with("self-check.") {
+                    match name.starts_with("self-check") {
                         true => {
                             group_own.fetch_add(1, Ordering::SeqCst);
                             heard.fetch_add(1, Ordering::SeqCst)
@@ -1437,14 +1463,17 @@ mod window {
                 pause(cx, Duration::from_millis(600)).await;
             }
         }
+        let mut missed = Vec::new();
         for id in ["mouse", "number"] {
             let Some(spot) = spot(web, id, cx).await else {
+                // Go on: the counts and the rows the page still answers are
+                // measured, and the verdict fails on this by name.
                 let page = evaluate(web, WHERE_PAGE, cx).await;
-                let said = drain(web, cx);
-                println!(
-                    "FAIL  the link {id} has no place on the page (page {page:?}, told {said:?})"
-                );
-                return false;
+                missed.push(format!(
+                    "the link {id} could not be pressed: it had no place on the page, which stood at {}",
+                    page.as_deref().unwrap_or("nothing the view answered")
+                ));
+                continue;
             };
             post(web, cx, spot, Move::Click);
             pause(cx, Duration::from_millis(400)).await;
@@ -1474,6 +1503,7 @@ mod window {
                     _ => None,
                 })
                 .collect(),
+            missed,
             proxy: proxied,
             downloads: (run.before_downloads.clone(), after_downloads),
             sink: None,
@@ -1770,12 +1800,22 @@ mod tests {
             residue_of_target("dns-prefetch.cage1.local", 80, &links),
             Residue::Gate
         );
+        // Windows joins a row to the names with a dash.
+        assert_eq!(
+            residue_of_target("click-cage1.local", 80, &links),
+            Residue::Link
+        );
+        assert_eq!(
+            residue_of_target("dns-prefetch-cage1.local", 80, &links),
+            Residue::Gate
+        );
     }
 
     fn listeners(names: &str) -> Listeners {
         Listeners {
             label: "cage1".into(),
             names: names.into(),
+            joint: '.',
             tcp: TCP_ROWS
                 .iter()
                 .enumerate()
@@ -1798,6 +1838,16 @@ mod tests {
         let linux = String::from_utf8(fill(FIXTURE, &self::listeners("cage1.test"))).unwrap();
         assert!(linux.contains("//dns-prefetch.cage1.test"));
         assert!(!linux.contains("cage1.local"));
+        // Windows' names are two labels under `.local`, a row's word joined
+        // to the run's label by a dash, so its resolver puts them on the
+        // mDNS group; nothing is left joined by a dot.
+        let mut windows = self::listeners("cage1.local");
+        windows.joint = '-';
+        let windows = String::from_utf8(fill(FIXTURE, &windows)).unwrap();
+        assert!(!windows.contains("{{"), "a placeholder left: {windows}");
+        assert!(windows.contains("//dns-prefetch-cage1.local"));
+        assert!(windows.contains("http://click-cage1.local:"));
+        assert!(!windows.contains(".cage1.local"));
 
         let rows: serde_json::Map<String, serde_json::Value> = SCRIPT_ROWS
             .iter()
@@ -1868,6 +1918,7 @@ mod tests {
             frames: None,
             asked: asked.clone(),
             troubles: Vec::new(),
+            missed: Vec::new(),
             proxy: Some((proxy.len(), proxy)),
             downloads: (Ok(Vec::new()), Ok(Vec::new())),
             sink: None,
@@ -1932,5 +1983,18 @@ mod tests {
             .map(|(_, line)| line)
             .collect();
         assert_eq!(failing.len(), 1, "{failing:?}");
+
+        // A link the run could not press fails it by name, the rest still
+        // judged, and gives no list line.
+        let clean = self::listeners("cage1.local");
+        clean.tcp["CLICK"].1.store(2, Ordering::SeqCst);
+        let mut unpressed = seen(Vec::new());
+        unpressed
+            .missed
+            .push("the link number could not be pressed".into());
+        let missed = verdict(&unpressed, &clean, &engine);
+        assert!(!missed.pass, "{:?}", missed.lines);
+        assert!(missed.proved.is_none());
+        assert_eq!(missed.why(), "link  the link number could not be pressed");
     }
 }

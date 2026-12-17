@@ -1137,8 +1137,9 @@ Platform surface:
   both; `PROVED_WEBVIEW2` (empty) with `webview2_allowed(runtime)`, an exact
   match of the WebView2 runtime's full version, and `proved_runtime_line`;
   and WebView2's pieces (`browser_arguments`: the dead proxy, WebRTC's UDP
-  only through it, no background network; `user_data_folder`,
-  `header_block`, `reason`, `pixels`, `script_text`). Behind
+  only through it, no background network; `user_data_folder`, and `stale_folders`, the
+  `process-<pid>` folders of runs gone that a run's first view removes, its
+  own removed on `BrowserProcessExited`; `header_block`, `reason`, `pixels`, `script_text`). Behind
   `cfg(target_os = "macos")`, `WebView`: a `WKWebView` made as
   a subview of a raw AppKit handle at a `Rect` in window points (`place`,
   `hide`), with the nine belts (the headers on a real `NSHTTPURLResponse`
@@ -1268,7 +1269,11 @@ Platform surface:
   `canvas`'s bounds, its script rows read, its link rows driven (a script's
   click, a click handler, a mouse click posted, two addresses a quarter
   second apart), and every lookup (the mDNS group, under a random `.local`
-  label: no `sudo`), connection (a TCP listener per row, and the dead
+  label: no `sudo`; on Windows LLMNR's groups too, and a row's host joined
+  to the label by a dash, `Listeners::joint`, which Windows' resolver puts
+  on the mDNS group where it sends three labels to the DNS server alone; a
+  Windows run whose groups are all deaf goes on and fails by name,
+  `no_control`), connection (a TCP listener per row, and the dead
   proxy's port, with the `CONNECT` line each sent) and datagram (the STUN
   row's UDP listener) counted, each listener checked to hear first. It
   passes on every row held and every count zero but the two accepted

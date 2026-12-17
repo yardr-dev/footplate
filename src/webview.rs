@@ -1176,7 +1176,7 @@ mod win {
             Ok(()) => {}
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             Err(err) => say(&format!(
-                "footplate: WebView2's folder {} was left: {err}",
+                "WebView2's folder {} was left: {err}",
                 folder.display()
             )),
         }
@@ -1771,9 +1771,7 @@ mod win {
                     // What the proof reads where a page went somewhere
                     // the rule did not send it.
                     #[cfg(debug_assertions)]
-                    say(&format!(
-                        "footplate: WebView2 navigation {decided:?}: {uri}"
-                    ));
+                    say(&format!("WebView2 navigation {decided:?}: {uri}"));
                     match decided {
                         Navigation::Load => loaded.set(true),
                         Navigation::Ask => {
@@ -1798,7 +1796,7 @@ mod win {
                         args.IsSuccess(&mut ok)?;
                         args.WebErrorStatus(&mut status)?;
                         say(&format!(
-                            "footplate: WebView2 navigation completed: success {}, status {}",
+                            "WebView2 navigation completed: success {}, status {}",
                             ok.as_bool(),
                             status.0
                         ));

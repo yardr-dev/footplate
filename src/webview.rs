@@ -1476,22 +1476,58 @@ mod win {
             self.post(at, &[(WM_MOUSEMOVE, 0)]);
         }
 
-        /// Posts a person's click at `at`, in the page's points, to the
-        /// window under it, as the system hands a press: for the proof.
+        /// Sends a person's click at `at`, in the page's points, through the
+        /// system input queue. WebView2 treats posted mouse messages as a
+        /// script's navigation, which can replace the page when it is
+        /// cancelled; an input event must be a person's for that rule.
         #[cfg(debug_assertions)]
         pub fn click_at(&self, at: (f64, f64)) {
-            use windows::Win32::System::SystemServices::MK_LBUTTON;
-            use windows::Win32::UI::WindowsAndMessaging::{
-                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+            use windows::Win32::Foundation::POINT;
+            use windows::Win32::Graphics::Gdi::ClientToScreen;
+            use windows::Win32::UI::Input::KeyboardAndMouse::{
+                INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT,
+                SendInput,
             };
-            self.post(
-                at,
-                &[
-                    (WM_MOUSEMOVE, 0),
-                    (WM_LBUTTONDOWN, MK_LBUTTON.0 as usize),
-                    (WM_LBUTTONUP, 0),
-                ],
-            );
+            use windows::Win32::UI::WindowsAndMessaging::{GetDpiForWindow, SetCursorPos};
+            let parent = self.shared.parent;
+            // SAFETY: the window's own DPI and coordinate transforms.
+            let dpi = unsafe { GetDpiForWindow(parent) };
+            let scale = match dpi {
+                0 => 1.,
+                dpi => f64::from(dpi) / 96.,
+            };
+            let rect = self.shared.rect.get();
+            let mut point = POINT {
+                x: ((rect.x + at.0) * scale).round() as i32,
+                y: ((rect.y + at.1) * scale).round() as i32,
+            };
+            // SAFETY: the page rectangle is in the parent window's client
+            // coordinates; the cursor and mouse events are the proof's own.
+            unsafe {
+                if !ClientToScreen(parent, &mut point).as_bool()
+                    || SetCursorPos(point.x, point.y).is_err()
+                {
+                    return;
+                }
+                let input = |flags| INPUT {
+                    r#type: INPUT_MOUSE,
+                    Anonymous: INPUT_0 {
+                        mi: MOUSEINPUT {
+                            dwFlags: flags,
+                            ..Default::default()
+                        },
+                    },
+                };
+                let clicks = [input(MOUSEEVENTF_LEFTDOWN), input(MOUSEEVENTF_LEFTUP)];
+                if SendInput(&clicks, std::mem::size_of::<INPUT>() as i32) != clicks.len() as u32 {
+                    // If Windows accepted only the down event, let go of
+                    // the button before the proof carries on.
+                    let _ = SendInput(
+                        &[input(MOUSEEVENTF_LEFTUP)],
+                        std::mem::size_of::<INPUT>() as i32,
+                    );
+                }
+            }
         }
 
         #[cfg(debug_assertions)]
@@ -1771,7 +1807,7 @@ mod win {
                     // What the proof reads where a page went somewhere
                     // the rule did not send it.
                     #[cfg(debug_assertions)]
-                    say(&format!("WebView2 navigation {decided:?}: {uri}"));
+                    say(&format!("WebView2 navigation {decided:?}"));
                     match decided {
                         Navigation::Load => loaded.set(true),
                         Navigation::Ask => {

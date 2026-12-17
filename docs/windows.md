@@ -68,7 +68,9 @@ and offers to open the link outside the view if the cage allows it.
 WebView2 158 can replace the page with a blank error page. If WebView2
 reports that you started the navigation and that it failed, footplate
 reloads the kept page once from memory. You lose your scroll position
-and the page's scripts start over.
+and the page's scripts start over. A script could click a link on every
+load, so footplate limits each view to eight restore attempts. After
+that, reopen the page to see it again.
 
 **Left out of Windows for now.** The system's unlock before a weighty
 approval: the card asks for the ask's number typed back, as it does where a

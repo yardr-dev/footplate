@@ -328,14 +328,18 @@ pub fn frame_in(rect: Rect, parent_height: f64, flipped: bool) -> Rect {
     }
 }
 
+/// WebView2 can report even a scripted click as user initiated. Bound the
+/// attempts for the life of the view so a click on load cannot loop.
+const MAX_PAGE_RESTORES: u8 = 8;
+
 /// WebView2 158 can replace the page with an error document when a link
 /// is cancelled. Restore only when WebView2 reports a user navigation.
-/// Restoring a script's own navigation on every load could loop forever.
 #[derive(Default)]
 struct WebView2Navigation {
     loaded: Cell<bool>,
     restore: Cell<bool>,
     restoring: Cell<bool>,
+    attempts: Cell<u8>,
 }
 
 impl WebView2Navigation {
@@ -354,7 +358,11 @@ impl WebView2Navigation {
     }
 
     fn completed(&self, success: bool) -> bool {
-        let restore = self.restore.take() && !success;
+        let attempts = self.attempts.get();
+        let restore = self.restore.take() && !success && attempts < MAX_PAGE_RESTORES;
+        if restore {
+            self.attempts.set(attempts + 1);
+        }
         self.restoring.set(restore);
         restore
     }
@@ -2201,6 +2209,21 @@ mod tests {
         assert_eq!(start(link, true), Ask);
         assert!(!view.completed(true));
         assert!(!view.completed(false));
+
+        // A page clicks on every load and WebView2 attributes every click
+        // to the person. Each link is still asked, even at the limit.
+        let looping = WebView2Navigation::default();
+        for _ in 0..MAX_PAGE_RESTORES {
+            assert_eq!(looping.starting(&Cage::PAGE, PAGE_URL, true), Load);
+            assert!(!looping.completed(true));
+            assert_eq!(looping.starting(&Cage::PAGE, link, true), Ask);
+            assert!(looping.completed(false));
+        }
+        assert_eq!(looping.starting(&Cage::PAGE, PAGE_URL, true), Load);
+        assert!(!looping.completed(true));
+        assert_eq!(looping.starting(&Cage::PAGE, link, true), Ask);
+        assert!(!looping.completed(false));
+        assert_eq!(looping.starting(&Cage::PAGE, PAGE_URL, false), Refuse);
     }
 
     #[test]

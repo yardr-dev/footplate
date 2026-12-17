@@ -331,15 +331,18 @@ pub fn frame_in(rect: Rect, parent_height: f64, flipped: bool) -> Rect {
 /// WebView2 can report even a scripted click as user initiated. Bound the
 /// attempts for the life of the view so a click on load cannot loop.
 const MAX_PAGE_RESTORES: u8 = 8;
+const MAX_SCRIPT_RESTORES: u8 = 2;
 
 /// WebView2 158 can replace the page with an error document when a link
-/// is cancelled. Restore only when WebView2 reports a user navigation.
+/// is cancelled, even for the page's own script. Give scripts fewer
+/// attempts and keep them from spending the person's.
 #[derive(Default)]
 struct WebView2Navigation {
     loaded: Cell<bool>,
-    restore: Cell<bool>,
+    cancelled_by_user: Cell<Option<bool>>,
     restoring: Cell<bool>,
-    attempts: Cell<u8>,
+    user_attempts: Cell<u8>,
+    script_attempts: Cell<u8>,
 }
 
 impl WebView2Navigation {
@@ -352,17 +355,24 @@ impl WebView2Navigation {
         if decided == Navigation::Load {
             self.loaded.set(true);
         }
-        self.restore
-            .set(decided != Navigation::Load && user_initiated);
+        self.cancelled_by_user
+            .set((decided != Navigation::Load).then_some(user_initiated));
         decided
     }
 
     fn completed(&self, success: bool) -> bool {
-        let attempts = self.attempts.get();
-        let restore = self.restore.take() && !success && attempts < MAX_PAGE_RESTORES;
-        if restore {
-            self.attempts.set(attempts + 1);
-        }
+        let restore = self.cancelled_by_user.take().is_some_and(|user| {
+            let (attempts, limit) = if user {
+                (&self.user_attempts, MAX_PAGE_RESTORES)
+            } else {
+                (&self.script_attempts, MAX_SCRIPT_RESTORES)
+            };
+            if success || attempts.get() >= limit {
+                return false;
+            }
+            attempts.set(attempts.get() + 1);
+            true
+        });
         self.restoring.set(restore);
         restore
     }
@@ -2222,8 +2232,11 @@ mod tests {
         assert_eq!(start(PAGE_URL, true), Load);
         assert!(!view.completed(false));
         assert_eq!(start(PAGE_URL, false), Refuse);
-        assert!(!view.completed(false));
+        assert!(view.completed(false));
+        assert_eq!(start(PAGE_URL, false), Load);
+        assert!(!view.completed(true));
         assert_eq!(start(link, false), Ask);
+        assert!(!view.completed(true));
         assert!(!view.completed(false));
         assert_eq!(start("file:///private", true), Refuse);
         assert!(view.completed(false));
@@ -2235,19 +2248,21 @@ mod tests {
         assert!(!view.completed(true));
         assert!(!view.completed(false));
 
-        // A page clicks on every load and WebView2 attributes every click
-        // to the person. Each link is still asked, even at the limit.
+        // A page clicks on every load. Each link is still asked, even at
+        // the limit, and neither kind spends the other's attempts.
         let looping = WebView2Navigation::default();
-        for _ in 0..MAX_PAGE_RESTORES {
-            assert_eq!(looping.starting(&Cage::PAGE, PAGE_URL, true), Load);
-            assert!(!looping.completed(true));
-            assert_eq!(looping.starting(&Cage::PAGE, link, true), Ask);
-            assert!(looping.completed(false));
-        }
         assert_eq!(looping.starting(&Cage::PAGE, PAGE_URL, true), Load);
         assert!(!looping.completed(true));
-        assert_eq!(looping.starting(&Cage::PAGE, link, true), Ask);
-        assert!(!looping.completed(false));
+        for (user, limit) in [(false, 2), (true, 8)] {
+            for _ in 0..limit {
+                assert_eq!(looping.starting(&Cage::PAGE, link, user), Ask);
+                assert!(looping.completed(false));
+                assert_eq!(looping.starting(&Cage::PAGE, PAGE_URL, true), Load);
+                assert!(!looping.completed(true));
+            }
+            assert_eq!(looping.starting(&Cage::PAGE, link, user), Ask);
+            assert!(!looping.completed(false));
+        }
         assert_eq!(looping.starting(&Cage::PAGE, PAGE_URL, false), Refuse);
     }
 

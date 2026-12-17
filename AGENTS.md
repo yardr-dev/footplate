@@ -1283,7 +1283,11 @@ Platform surface:
   passes on every row held and every count zero but the two accepted
   residues (`Residue`: the STUN datagrams and a link's activation's
   connections, recorded and no gate) and prints the line for
-  `PROVED_WEBKIT` or `PROVED_WEBVIEW2` with both counts (`Engine` is which);
+  `PROVED_WEBKIT` or `PROVED_WEBVIEW2` with both counts (`Engine` is which).
+  On Windows `script_links` runs each pair in `LINK_PAIRS` in a fresh
+  `WebView::link_pair` before the real clicks. The proof alone fills a
+  different timer in the fixture for the first restore. All views share
+  the listeners and proxy and contribute their events and message counts;
   it shoots the window, or the web view's own picture where the screen
   cannot be shot (on Windows, always that picture). The `windows` job of
   `.github/workflows/windows.yml` runs it where a run asks (`page_cage`),

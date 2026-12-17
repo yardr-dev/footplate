@@ -1354,6 +1354,14 @@ mod win {
         events: async_channel::Receiver<(Instant, Event)>,
     }
 
+    struct Document {
+        page: Vec<u8>,
+        // Only the proof has a different timer to run on the first
+        // restore. The page itself has no storage across loads.
+        #[cfg(debug_assertions)]
+        links: Option<[Vec<u8>; 2]>,
+    }
+
     impl WebView {
         /// Makes the web view as a child of the window at `rect`, and loads
         /// `document` at the page's address once WebView2 has made it and
@@ -1370,6 +1378,39 @@ mod win {
                 return Err("a web view needs a Win32 window".into());
             };
             let parent = HWND(handle.hwnd.get() as *mut c_void);
+            Self::open(
+                parent,
+                rect,
+                cage,
+                Document {
+                    page: document,
+                    #[cfg(debug_assertions)]
+                    links: None,
+                },
+            )
+        }
+
+        /// A fresh view for two of the proof's scripted links. It shares
+        /// the window and the dead proxy, but has its own restore limits.
+        #[cfg(debug_assertions)]
+        pub fn link_pair(&self, page: Vec<u8>, links: [Vec<u8>; 2]) -> Result<WebView, String> {
+            Self::open(
+                self.shared.parent,
+                self.shared.rect.get(),
+                Cage::PAGE,
+                Document {
+                    page,
+                    links: Some(links),
+                },
+            )
+        }
+
+        fn open(
+            parent: HWND,
+            rect: Rect,
+            cage: Cage,
+            document: Document,
+        ) -> Result<WebView, String> {
             ensure_apartment()?;
             let proxy = dead_proxy()
                 .and_then(|p| p.local_addr().ok())
@@ -1714,7 +1755,7 @@ mod win {
         environment: &ICoreWebView2Environment,
         shared: Rc<Shared>,
         cage: Cage,
-        document: Rc<Vec<u8>>,
+        document: Rc<Document>,
         tell: async_channel::Sender<(Instant, Event)>,
         events: async_channel::Receiver<(Instant, Event)>,
     ) -> Result<(), String> {
@@ -1796,7 +1837,7 @@ mod win {
         controller: &ICoreWebView2Controller,
         #[cfg(debug_assertions)] web_messages: Rc<Cell<usize>>,
         cage: Cage,
-        document: Rc<Vec<u8>>,
+        document: Rc<Document>,
         tell: &async_channel::Sender<(Instant, Event)>,
         events: &async_channel::Receiver<(Instant, Event)>,
     ) -> Result<ICoreWebView2, String> {
@@ -1862,6 +1903,9 @@ mod win {
             )
             .map_err(said)?;
             let environment = environment.clone();
+            let navigation = Rc::new(WebView2Navigation::default());
+            #[cfg(debug_assertions)]
+            let progress = navigation.clone();
             view.add_WebResourceRequested(
                 &WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
                     let args = args.ok_or(windows::core::Error::from(E_POINTER))?;
@@ -1869,7 +1913,14 @@ mod win {
                     let mut uri = PWSTR::null();
                     request.Uri(&mut uri)?;
                     let uri = take_pwstr(uri);
-                    let said = answer(&cage, &uri, &document);
+                    let page = &document.page;
+                    #[cfg(debug_assertions)]
+                    let page = document
+                        .links
+                        .as_ref()
+                        .and_then(|links| links.get(usize::from(progress.script_attempts.get())))
+                        .unwrap_or(page);
+                    let said = answer(&cage, &uri, page);
                     let body = SHCreateMemStream(Some(said.body));
                     let response = environment.CreateWebResourceResponse(
                         body.as_ref(),
@@ -1884,7 +1935,6 @@ mod win {
             .map_err(said)?;
 
             // Belt 6: the Mac's rule, with one way back to the kept page.
-            let navigation = Rc::new(WebView2Navigation::default());
             let on_start = navigation.clone();
             let (told, heard) = (tell.clone(), events.clone());
             view.add_NavigationStarting(

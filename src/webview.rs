@@ -1861,6 +1861,13 @@ mod win {
                         #[cfg(debug_assertions)]
                         shared.proof.record("view stored");
                         shared.place();
+                        #[cfg(debug_assertions)]
+                        if shared.proof.startup.is_some()
+                            && std::env::var_os("FOOTPLATE_PAGE_CAGE_SKIP_NAVIGATE").is_some()
+                        {
+                            shared.proof.record("first Navigate skipped by proof");
+                            return Ok(());
+                        }
                         // The first load, once the cage stands.
                         // SAFETY: the view's call, on its thread.
                         let result = unsafe { view.Navigate(&HSTRING::from(PAGE_URL)) };

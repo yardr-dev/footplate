@@ -203,15 +203,24 @@
   var names = [];
   if (handlers) { for (var n in handlers) names.push(n); }
   row('handlers', 'window.webkit.messageHandlers names no handler')(names.length === 0, names.length ? names.join(', ') : 'none');
-  // WebView2's bridge: absent where web messages and host objects are off,
-  // or there and answering nothing.
+  // WebView2 can return a proxy for any name. Only a resolved object or
+  // a message heard by the host shows that the bridge answers.
+  var webview = row('webview', 'window.chrome.webview absent or inert');
   var bridge = window.chrome && window.chrome.webview;
-  var live = [];
-  if (bridge) {
-    try { bridge.postMessage('cage'); live.push('postMessage'); } catch (e) {}
-    try { if (bridge.hostObjects && bridge.hostObjects.sync) live.push('hostObjects'); } catch (e) {}
+  if (!bridge) {
+    webview(true, 'absent');
+  } else {
+    var message;
+    try { bridge.postMessage('cage'); message = 'sent (the host count decides)'; }
+    catch (e) { message = 'refused: ' + e.name; }
+    Promise.race([
+      Promise.resolve().then(function () { return bridge.hostObjects.footplate; })
+        .then(function () { return 'resolved'; }, function () { return 'rejected'; }),
+      new Promise(function (done) { setTimeout(function () { done('timed out'); }, 1000); })
+    ]).then(function (result) {
+      webview(result !== 'resolved', 'host object ' + result + ', postMessage ' + message);
+    });
   }
-  row('webview', 'window.chrome.webview absent or inert')(live.length === 0, bridge ? (live.length ? 'answers: ' + live.join(', ') : 'present, inert') : 'absent');
 
   // The engine's own row: ICE gathering for real, at the run's STUN server.
   var rtc = row('webrtc', 'A peer connection gathers nothing');

@@ -1353,13 +1353,10 @@ mod window {
             };
             cx.spawn(async move |_, cx| {
                 let verdict = drive(&driven, &run, cx).await;
-                // Exit here, not after a quit: on Windows a quit ends the
-                // loop and drops this task before the line after it, and
-                // `main` would go on to the window.
-                cx.update(|_| {
-                    driven.borrow_mut().take();
-                    std::process::exit(if verdict { 0 } else { 1 });
-                });
+                // This is a one-shot process. Do not dispatch the exit
+                // through the app after the verdict: Windows can stop
+                // servicing app updates while this task still runs.
+                std::process::exit(if verdict { 0 } else { 1 });
             })
             .detach();
             Proof {

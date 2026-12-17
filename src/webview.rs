@@ -1488,7 +1488,9 @@ mod win {
                 INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT,
                 SendInput,
             };
-            use windows::Win32::UI::WindowsAndMessaging::SetCursorPos;
+            use windows::Win32::UI::WindowsAndMessaging::{
+                GetForegroundWindow, SetCursorPos, SetForegroundWindow,
+            };
             let parent = self.shared.parent;
             // SAFETY: the window's own DPI and coordinate transforms.
             let dpi = unsafe { GetDpiForWindow(parent) };
@@ -1504,9 +1506,14 @@ mod win {
             // SAFETY: the page rectangle is in the parent window's client
             // coordinates; the cursor and mouse events are the proof's own.
             unsafe {
-                if !ClientToScreen(parent, &mut point).as_bool()
-                    || SetCursorPos(point.x, point.y).is_err()
-                {
+                if !ClientToScreen(parent, &mut point).as_bool() {
+                    say("WebView2 proof click: ClientToScreen failed");
+                    return;
+                }
+                let _ = SetForegroundWindow(parent);
+                let foreground = GetForegroundWindow() == parent;
+                if SetCursorPos(point.x, point.y).is_err() {
+                    say("WebView2 proof click: SetCursorPos failed");
                     return;
                 }
                 let input = |flags| INPUT {
@@ -1519,7 +1526,12 @@ mod win {
                     },
                 };
                 let clicks = [input(MOUSEEVENTF_LEFTDOWN), input(MOUSEEVENTF_LEFTUP)];
-                if SendInput(&clicks, std::mem::size_of::<INPUT>() as i32) != clicks.len() as u32 {
+                let sent = SendInput(&clicks, std::mem::size_of::<INPUT>() as i32);
+                say(&format!(
+                    "WebView2 proof click: foreground {foreground}, SendInput {sent}/{}",
+                    clicks.len()
+                ));
+                if sent != clicks.len() as u32 {
                     // If Windows accepted only the down event, let go of
                     // the button before the proof carries on.
                     let _ = SendInput(
@@ -1807,7 +1819,14 @@ mod win {
                     // What the proof reads where a page went somewhere
                     // the rule did not send it.
                     #[cfg(debug_assertions)]
-                    say(&format!("WebView2 navigation {decided:?}"));
+                    let user_initiated = {
+                        let mut value = windows::core::BOOL::default();
+                        args.IsUserInitiated(&mut value).is_ok() && value.as_bool()
+                    };
+                    #[cfg(debug_assertions)]
+                    say(&format!(
+                        "WebView2 navigation {decided:?}, user initiated {user_initiated}"
+                    ));
                     match decided {
                         Navigation::Load => loaded.set(true),
                         Navigation::Ask => {

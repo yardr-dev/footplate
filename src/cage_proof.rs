@@ -1387,11 +1387,7 @@ mod window {
                 shot,
             };
             cx.spawn(async move |_, cx| {
-                let verdict = drive(&driven, &run, cx).await;
-                // This is a one-shot process. Do not dispatch the exit
-                // through the app after the verdict: Windows can stop
-                // servicing app updates while this task still runs.
-                std::process::exit(if verdict { 0 } else { 1 });
+                drive(&driven, &run, cx).await;
             })
             .detach();
             Proof {
@@ -1470,11 +1466,7 @@ mod window {
 
     /// The run: waits for the page, makes the person's moves, waits for the
     /// rows and anything late, then reads it all and says the verdict.
-    async fn drive(
-        web: &Rc<RefCell<Option<WebView>>>,
-        run: &ProofRun,
-        cx: &mut gpui::AsyncApp,
-    ) -> bool {
+    async fn drive(web: &Rc<RefCell<Option<WebView>>>, run: &ProofRun, cx: &mut gpui::AsyncApp) {
         let mut ready = false;
         for _ in 0..100 {
             pause(cx, Duration::from_millis(200)).await;
@@ -1486,7 +1478,7 @@ mod window {
         if !ready {
             let said = drain(web, cx);
             println!("FAIL  the page did not load ({said:?})");
-            return false;
+            std::process::exit(1);
         }
         pause(cx, Duration::from_millis(1500)).await;
         for id in ["hover", "hover-ip"] {
@@ -1566,7 +1558,10 @@ mod window {
         };
         let verdict = verdict(&seen, &run.listeners, &run.engine);
         verdict.print();
-        verdict.pass
+        // Exit this one-shot process with all views still alive. Windows
+        // can stall after the verdict if we dispatch another app update
+        // or close the pairs' WebView2 controllers on the way out.
+        std::process::exit(if verdict.pass { 0 } else { 1 });
     }
 
     /// The proof's other views stay alive through SETTLE so late messages

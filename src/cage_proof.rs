@@ -1856,6 +1856,11 @@ mod tests {
         let listeners = listeners("cage1.local");
         let html = String::from_utf8(fill(FIXTURE, &listeners)).unwrap();
         assert!(!html.contains("{{"), "a placeholder left: {html}");
+        // The first click must wait out ExecuteScript on WebView2.
+        // WebKit's proofs still start the sequence at once.
+        let delay = if cfg!(windows) { 5500 } else { 0 };
+        assert!(html.contains(&format!("var delay = Number('{delay}')")));
+        assert!(html.contains("if (delay) setTimeout(clickLinks, delay)"));
         assert!(html.contains("stun:127.0.0.1:4343"));
         assert!(html.contains("//dns-prefetch.cage1.local"));
         let linux = String::from_utf8(fill(FIXTURE, &self::listeners("cage1.test"))).unwrap();
@@ -1898,7 +1903,16 @@ mod tests {
                 assert!(url.starts_with(&host), "{url}");
             }
         }
-        for id in ["mouse", "number", "number-scripted", "hover", "hover-ip"] {
+        for id in [
+            "mouse",
+            "number",
+            "scripted",
+            "scripted-name",
+            "number-scripted",
+            "handler",
+            "hover",
+            "hover-ip",
+        ] {
             assert!(FIXTURE.contains(&format!("id=\"{id}\"")), "{id}");
         }
         assert!(dns_gates(&[]));

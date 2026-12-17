@@ -2548,7 +2548,13 @@ impl WsConn {
                     err.kind(),
                     io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                 ) => {}
-            Err(err) => return Err(err.into()),
+            Err(err) => {
+                eprintln!(
+                    "voice poll read error raw_os_error={:?}",
+                    err.raw_os_error()
+                );
+                return Err(err.into());
+            }
         }
         let mut out = Vec::new();
         while let Some(frame) = self.decoder.next_frame()? {

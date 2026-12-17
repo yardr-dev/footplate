@@ -280,6 +280,11 @@
     return JSON.stringify({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
   };
   window.cageRead = function () { return JSON.stringify(rows); };
+  // Temporary probe: the page clicks on every load, without ExecuteScript
+  // or a preceding gesture. The view limits how often it can restore.
+  window.addEventListener('load', function () {
+    document.getElementById('scripted').click();
+  });
 })();
 </script>
 </body>

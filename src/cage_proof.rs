@@ -1103,6 +1103,8 @@ mod window {
             }
             cx.activate(true);
         });
+        println!("FAIL  the window's loop ended before the verdict");
+        std::process::exit(1);
     }
 
     /// The listeners, with lookups heard on the multicast groups a
@@ -1325,11 +1327,13 @@ mod window {
             };
             cx.spawn(async move |_, cx| {
                 let verdict = drive(&driven, &run, cx).await;
-                cx.update(|cx| {
+                // Exit here, not after a quit: on Windows a quit ends the
+                // loop and drops this task before the line after it, and
+                // `main` would go on to the window.
+                cx.update(|_| {
                     driven.borrow_mut().take();
-                    cx.quit();
+                    std::process::exit(if verdict { 0 } else { 1 });
                 });
-                std::process::exit(if verdict { 0 } else { 1 });
             })
             .detach();
             Proof {
@@ -1435,7 +1439,11 @@ mod window {
         }
         for id in ["mouse", "number"] {
             let Some(spot) = spot(web, id, cx).await else {
-                println!("FAIL  the link {id} has no place on the page");
+                let page = evaluate(web, WHERE_PAGE, cx).await;
+                let said = drain(web, cx);
+                println!(
+                    "FAIL  the link {id} has no place on the page (page {page:?}, told {said:?})"
+                );
                 return false;
             };
             post(web, cx, spot, Move::Click);
@@ -1571,9 +1579,21 @@ mod window {
         id: &str,
         cx: &mut gpui::AsyncApp,
     ) -> Option<(f64, f64)> {
-        let text = evaluate(web, &format!("cageSpot({id:?})"), cx).await?;
-        super::spot_of(&text)
+        // A press just posted may hold the engine a moment (a navigation
+        // it refused); ask again for a while before giving up.
+        for _ in 0..10 {
+            let text = evaluate(web, &format!("cageSpot({id:?})"), cx).await;
+            if let Some(spot) = text.as_deref().and_then(super::spot_of) {
+                return Some(spot);
+            }
+            pause(cx, Duration::from_millis(200)).await;
+        }
+        None
     }
+
+    /// Where the page stands, for a failure's line.
+    const WHERE_PAGE: &str =
+        "JSON.stringify([location.href, document.readyState, typeof cageSpot])";
 
     fn post(
         web: &Rc<RefCell<Option<WebView>>>,

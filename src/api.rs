@@ -6903,19 +6903,18 @@ impl Iterator for Events {
 /// Whether a read gave up for its timeout: the system says so as a read
 /// that would block (macOS and Linux) or one that timed out.
 pub(crate) fn timed_out(err: &io::Error) -> bool {
+    #[cfg(windows)]
+    if matches!(err.raw_os_error(), Some(995)) {
+        return false;
+    }
+    #[cfg(windows)]
+    if matches!(err.raw_os_error(), Some(997)) {
+        return true;
+    }
     matches!(
         err.kind(),
         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-    ) || {
-        #[cfg(windows)]
-        {
-            matches!(err.raw_os_error(), Some(997))
-        }
-        #[cfg(not(windows))]
-        {
-            false
-        }
-    }
+    )
 }
 
 /// The calls this client makes that only read, as the "It reads" table of

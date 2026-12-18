@@ -167,7 +167,7 @@ def run(home, port, dwell, quit_action=False):
             if profile.exists():
                 waited_line = (
                     "WebView2's browser process had not exited 1.75 s after "
-                    "the window closed;"
+                    f"the window closed; its folder {profile} is left for the next run"
                 )
                 output = log.read_text(errors="replace")
                 if waited_line not in output:

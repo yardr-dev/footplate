@@ -5217,6 +5217,11 @@ impl Model {
         self.line.as_ref().filter(|line| line.depot == depot)
     }
 
+    /// Cache key for a view that also projects the served stage connections.
+    pub fn line_revision_for(&self, depot: &str) -> Option<u64> {
+        self.line_read_for(depot).map(|_| self.line_generation)
+    }
+
     /// The newest event of the yard's stream this model has taken in: what
     /// the window marks a mail it sends with, so that only mail after it
     /// can be the answer.

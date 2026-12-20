@@ -142,6 +142,13 @@ The host omits titles, notes, prompts, credentials and source paths.
 When data is null, reuse the last snapshot. The host sends a full snapshot
 on a new connection or a selection change.
 
+When a matching line graph is available, a stage can also include
+`next` (visible stage names), `done` (a visible destination) and
+`runner` (`herdr`, `manual`, `exec` or `peer`). The runner is sent only
+when the route head matches the visible group. A bead can include
+`type` and a `train` ID from the same visible flow. Treat all these fields
+as optional and use the served order when the graph is absent.
+
 ## Reply
 
 Reply in order. Write a four-byte unsigned little-endian length, that many
@@ -165,6 +172,21 @@ pair labels with points. Footplate draws the labels and may omit those that
 overlap. Always send all four arrays, even if empty. Metadata is limited to
 1 MiB and 8192 entries combined. The renderer cannot request yard operations
 over this protocol. The executable itself remains trusted local code.
+
+## Optional tours and landings
+
+Return `"tour":false` in a frame header to offer a camera ride. When the
+user starts it with the button or R, requests include `tour` as elapsed
+seconds. Return `"tour":true` and a visible motion rectangle while the ride
+runs. Return false to finish, or omit the field to withdraw the offer.
+Resume the ordinary camera whenever a request omits `tour`.
+
+A reply can include `"landing_areas":[[0,[20,35,80,40]]]`. Each entry
+pairs a zero-based flow index in the current snapshot with a rectangle
+in logical pixels, given as left, top, width and height. Both dimensions
+must be positive. Footplate checks the index and coordinates and opens
+the recent landings for that flow on click. The host supplies the titles,
+times and actions.
 
 ## Optional IOSurface frames on macOS
 

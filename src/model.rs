@@ -1388,6 +1388,38 @@ pub struct Notice {
     pub text: String,
     pub fault: bool,
     pub approval: Option<ApprovalNotice>,
+    pub restore_flow: Option<Box<FlowRestore>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FlowRestore {
+    pub depot: String,
+    pub flow: String,
+    pub stage: String,
+    pub text: String,
+    pub after: String,
+    /// Only a route made by Add can be removed by its Undo.
+    pub added: Option<AddedStation>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AddedStation {
+    pub group: String,
+    pub route_ids: Vec<String>,
+    pub message: String,
+}
+
+impl FlowRestore {
+    pub fn applied(self) -> Notice {
+        Notice {
+            text: self
+                .added
+                .as_ref()
+                .map_or_else(|| format!("{} deleted.", self.stage), |a| a.message.clone()),
+            restore_flow: Some(Box::new(self)),
+            ..Notice::default()
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1402,7 +1434,7 @@ impl Notice {
         Self {
             text,
             fault: true,
-            approval: None,
+            ..Self::default()
         }
     }
 
@@ -1710,10 +1742,10 @@ pub enum Effect {
     /// [`Model::line_failed`]. `generation` keeps an older answer from
     /// replacing the line most recently opened.
     Line { depot: String, generation: u64 },
-    /// `ReadyStages` of `kind`, the type a "+" picked; answered to
+    /// `ReadyStages` for the open add box, answered to
     /// [`Model::ready_read`] or [`Model::ready_failed`]. `generation` keeps
     /// an older answer from standing for the newest pick.
-    ReadyStages { kind: StageType, generation: u64 },
+    ReadyStages { generation: u64 },
     /// `Prime` with `crew`, the member whose context drawer stands open;
     /// answered to [`Model::prime_read`] or [`Model::prime_failed`].
     /// `generation` keeps an older answer from replacing the prime most
@@ -2461,9 +2493,8 @@ pub struct Model {
     line_unserved: bool,
     /// A newer Line read supersedes every answer from an earlier open.
     line_generation: u64,
-    /// The ready stages `ReadyStages` last answered, with the type they
-    /// were asked for: read each time a "+" picks a type.
-    ready: Option<(StageType, Vec<ReadyStage>)>,
+    /// All ready stations, read on each press of +.
+    ready: Option<Vec<ReadyStage>>,
     /// Why the ready stages could not be read; `None` where they were, or
     /// the yard serves no such call.
     ready_notice: Option<String>,
@@ -9777,6 +9808,7 @@ impl Model {
     /// shows it, over the yard's read): the one change to the flow, which
     /// holds every stage added to it, in place of the one that stood. Held,
     /// and nothing changes, where the name is not one the flow may have.
+    #[cfg(any(test, debug_assertions))]
     pub fn build_add_stage(
         &mut self,
         depot: &str,
@@ -9807,6 +9839,7 @@ impl Model {
     /// chosen, and the route card where no rule of the line sends a stage of
     /// that name to the group that works it. Held, and nothing changes,
     /// where the stage's name or a new group's is held.
+    #[cfg(test)]
     pub fn build_add_ready(
         &mut self,
         depot: &str,
@@ -9830,7 +9863,17 @@ impl Model {
         let mut moves = self
             .flow_change(depot, flow)
             .map_or(Vec::new(), |change| change.moves.clone());
-        moves.push(ready_stage_moves(&name, &pick.outcomes));
+        // A destination may have been taken back while the picker was open.
+        let mut ready = ready_stage_moves(&name, &pick.outcomes);
+        ready.next.retain(|to| {
+            shown
+                .stages
+                .iter()
+                .chain(&flow.stages)
+                .any(|s| s.stage == *to)
+        });
+        ready.outcomes.retain(|o| ready.next.contains(&o.to));
+        moves.push(ready);
         let proposed = line_stage_added(&shown.stages, after, &name);
         self.propose_with(
             depot,
@@ -9877,6 +9920,7 @@ impl Model {
     /// may add a group of it: held while blank, where it breaks the yard's
     /// rule for a name, and where a group of the line, or a new group on the
     /// line, has it.
+    #[cfg(test)]
     pub fn build_group_held(&self, depot: &str, line: &Line, typed: &str) -> Option<StageNameHeld> {
         let name = typed.trim();
         match build_stage_held(name, &[]) {
@@ -9889,6 +9933,80 @@ impl Model {
             .any(|change| matches!(&change.key, ChangeKey::GroupAdd { name: n, .. } if n == name));
         (pending || line_groups(line).iter().any(|(n, _)| n == name))
             .then_some(StageNameHeld::Taken)
+    }
+
+    /// A proposed addition can simply be taken back. For an existing
+    /// station, check the remaining flow and the yard's last occupancy.
+    pub fn build_delete_held(&self, depot: &str, flow: &LineFlow, name: &str) -> Option<String> {
+        if line_flow_door(flow) == FlowDoor::Closed {
+            return Some("This flow can't be changed from footplate.".into());
+        }
+        if let Some(change) = self.flow_change(depot, flow) {
+            if change.now == ChangeNow::Filed {
+                return Some("A change to this flow is waiting for a decision. Delete again once it's decided.".into());
+            }
+            if build_flow_new(change).contains(&name) {
+                return None;
+            }
+        }
+        let stages = &flow.stages;
+        let Some(at) = stages.iter().position(|s| s.stage == name) else {
+            return Some("This flow can't be changed from footplate.".into());
+        };
+        let stage = &stages[at];
+        // Flows follows bead events while the line stays open. A store
+        // flow is shared across depots, a repository file is local to one.
+        let mut open = 0;
+        let mut counted = false;
+        for owner in self.depots() {
+            if owner.name != depot && flow.source != "store" {
+                continue;
+            }
+            for other in &owner.flows {
+                if other.name == flow.name
+                    && other.source == flow.source
+                    && let Some(at) = other.stages.iter().find(|s| s.stage == name)
+                {
+                    open += at.beads.len();
+                    counted |= owner.name == depot && other.flow_type == flow.flow_type;
+                }
+            }
+        }
+        if !counted {
+            open += stage.open;
+        }
+        let finish = |s: &LineStage| {
+            s.terminal
+                || (s.next.is_empty()
+                    && s.outcomes.is_empty()
+                    && stages.last().is_some_and(|last| last.stage == s.stage))
+        };
+        if at == 0 {
+            Some(format!(
+                "{name} is where every bead starts. It can't be deleted."
+            ))
+        } else if finish(stage) {
+            Some(format!(
+                "{name} is where beads finish. It can't be deleted."
+            ))
+        } else if open > 0 {
+            Some(match open {
+                1 => format!("1 bead is still in {name}. Move it to another station first."),
+                n => format!("{n} beads are still in {name}. Move them to another station first."),
+            })
+        } else if stages.iter().skip(1).filter(|s| !finish(s)).count() <= 1 {
+            Some(format!(
+                "A flow needs at least one station between {} and {}.",
+                stages[0].stage,
+                stages.last()?.stage
+            ))
+        } else if build_success(stage).is_none_or(|to| to == name) {
+            Some(format!(
+                "Beads in {name} have no other station to go to, so it can't be deleted."
+            ))
+        } else {
+            None
+        }
     }
 
     /// Takes the stage `stage` back off the flow `flow`'s change, with what
@@ -9913,6 +10031,12 @@ impl Model {
                 .collect();
             change.proposed = kept.join("\n");
             change.moves.retain(|moved| moved.stage != stage);
+            // An addition has no original exit to redirect through. Return
+            // outcomes that picked it to the ready picker's None.
+            for moved in &mut change.moves {
+                moved.next.retain(|to| to != stage);
+                moved.outcomes.retain(|o| o.to != stage);
+            }
         }
         let routed = self
             .changes
@@ -9946,13 +10070,8 @@ impl Model {
         }
     }
 
-    /// The ready stages of `kind` as `ReadyStages` last answered, where it
-    /// was asked for that type and answered.
-    pub fn ready_stages(&self, kind: StageType) -> Option<&[ReadyStage]> {
-        self.ready
-            .as_ref()
-            .filter(|(of, _)| *of == kind)
-            .map(|(_, rows)| rows.as_slice())
+    pub fn ready_stages(&self) -> Option<&[ReadyStage]> {
+        self.ready.as_deref()
     }
 
     /// Why the ready stages could not be read, in the window's words.
@@ -9966,11 +10085,8 @@ impl Model {
         self.ready_unserved
     }
 
-    /// Asks for the ready stages of `kind`, which the "+" shows once its
-    /// type is picked: each time one is, since a line may have come since.
-    /// Not asked of a yard that said it has no such call, nor where the
-    /// window is not the operator's.
-    pub fn ask_ready(&mut self, kind: StageType) -> Vec<Effect> {
+    /// Reopen the list from the yard each time the person presses +.
+    pub fn ask_ready(&mut self) -> Vec<Effect> {
         if self.ready_unserved || !self.is_operator() {
             return Vec::new();
         }
@@ -9978,18 +10094,17 @@ impl Model {
         self.ready_notice = None;
         self.ready = None;
         vec![Effect::ReadyStages {
-            kind,
             generation: self.ready_generation,
         }]
     }
 
     /// The ready stages as answered. An answer to an older ask says
     /// nothing.
-    pub fn ready_read(&mut self, kind: StageType, generation: u64, rows: Vec<ReadyStage>) {
+    pub fn ready_read(&mut self, generation: u64, rows: Vec<ReadyStage>) {
         if generation != self.ready_generation {
             return;
         }
-        self.ready = Some((kind, rows));
+        self.ready = Some(rows);
         self.ready_notice = None;
     }
 
@@ -12398,6 +12513,7 @@ fn approval_notice(ran: &Ran, command: String, follows: Option<&api::FollowsRan>
     Notice {
         text: approval_state(ran, &command),
         fault: ran.failed,
+        restore_flow: None,
         approval: Some(ApprovalNotice {
             headline,
             command,
@@ -13203,6 +13319,7 @@ pub enum ChangeKey {
     /// A new group, the line's group of a ready stage: its name, runner,
     /// kind and command, with its prompt (its role, never a stage file) as
     /// the text proposed.
+    #[cfg_attr(not(test), allow(dead_code))]
     GroupAdd {
         name: String,
         runner: String,
@@ -13211,6 +13328,7 @@ pub enum ChangeKey {
     },
     /// A route card that sends a stage a ready stage added to `flow` to the
     /// group named as the text proposed, where no rule of the line does.
+    #[cfg_attr(not(test), allow(dead_code))]
     Route { flow: String, stage: String },
 }
 
@@ -13502,6 +13620,7 @@ pub fn line_stage_named<'a>(line: &'a Line, flow: &str, stage: &str) -> Option<&
 /// `group`: the representative route's chain or another effective route.
 /// A rule serves a stage by its name, so a stage added under a name the line
 /// serves is served as that one is.
+#[cfg(test)]
 pub fn line_routes_to(line: &Line, stage: &str, group: &str) -> bool {
     line.flows
         .iter()
@@ -13707,6 +13826,111 @@ pub fn line_flow_names(stages: &[LineStage]) -> String {
         .join("\n")
 }
 
+fn build_success(stage: &LineStage) -> Option<&str> {
+    stage
+        .outcomes
+        .iter()
+        .find(|o| o.name == "done")
+        .or_else(|| stage.outcomes.first())
+        .map(|o| o.to.as_str())
+        .or_else(|| stage.next.first().map(String::as_str))
+}
+
+pub fn build_delete_question(
+    depots: &[FlowDepot],
+    current: &str,
+    read: &LineFlow,
+    name: &str,
+) -> Option<String> {
+    let target = build_success(read.stages.iter().find(|stage| stage.stage == name)?)?;
+    let mut incoming = read.stages.iter().filter(|s| {
+        s.stage != name
+            && (s.next.iter().any(|to| to == name)
+                || s.outcomes
+                    .iter()
+                    .any(|o| o.to == name || o.then_stage == name))
+    });
+    let work = match (incoming.next(), incoming.next()) {
+        (Some(from), None) => format!(
+            "Beads that finish {} will go straight to {target}.",
+            from.stage
+        ),
+        _ => format!("Beads that would come to {name} will go to {target} instead."),
+    };
+    let mut question = format!("Delete {name}?\n{work}");
+    let mut followers = Vec::new();
+    for depot in depots {
+        let types: Vec<_> = depot
+            .flows
+            .iter()
+            .filter(|flow| flow.source == "store" && flow.name == read.name)
+            .map(|flow| flow.flow_type.as_str())
+            .collect();
+        let mut others: Vec<_> = types
+            .iter()
+            .copied()
+            .filter(|kind| depot.name != current || *kind != read.flow_type)
+            .map(|kind| if kind.is_empty() { "default" } else { kind })
+            .collect();
+        if others.is_empty() {
+            continue;
+        }
+        if types.len() > 1 {
+            others.sort_unstable();
+            followers.push(format!("{} ({})", depot.name, build_names(&others)));
+        } else {
+            followers.push(depot.name.clone());
+        }
+    }
+    if !followers.is_empty() {
+        let names = build_names(&followers.iter().map(String::as_str).collect::<Vec<_>>());
+        let verb = if followers.len() == 1 {
+            "depot uses"
+        } else {
+            "depots use"
+        };
+        question.push_str(&format!(
+            "\nThe {names} {verb} this flow too. It changes there as well."
+        ));
+    }
+    Some(question)
+}
+
+/// Redirect every incoming move, including a capped outcome's fallback.
+pub fn without_stage(flow: &LineFlow, from: &str) -> Option<Vec<LineStage>> {
+    let to = build_success(flow.stages.iter().find(|s| s.stage == from)?)?;
+    if to == from {
+        return None;
+    }
+    let mut stages = flow.stages.clone();
+    stages.retain(|s| s.stage != from);
+    for stage in &mut stages {
+        redirect_moves(stage, from, to);
+    }
+    Some(stages)
+}
+
+fn redirect_moves(stage: &mut LineStage, from: &str, to: &str) {
+    let redirect = |target: &mut String| {
+        if target == from {
+            *target = to.to_string();
+        }
+    };
+    stage.next.iter_mut().for_each(redirect);
+    let mut seen = HashSet::new();
+    stage.next.retain(|target| seen.insert(target.clone()));
+    for outcome in &mut stage.outcomes {
+        redirect(&mut outcome.to);
+        redirect(&mut outcome.then_stage);
+        // A cap whose two exits now coincide no longer changes
+        // where a bead goes, and flow set refuses such a limit.
+        if outcome.max.is_some() && outcome.to == outcome.then_stage {
+            outcome.max = None;
+            outcome.then_stage.clear();
+        }
+    }
+}
+
 /// `flow` read by the yard with the stages `change` adds to it, each one
 /// after the stage before it in the stages proposed, with no moves (a ready
 /// stage's own moves out, from `Change::moves`), no stage file and no route
@@ -13746,61 +13970,11 @@ pub fn build_flow_added(flow: &LineFlow, change: &Change) -> Vec<LineStage> {
     stages
 }
 
-/// Who works a stage, as the "+" asks it first: the four types the yard
-/// maps a stage to, each with its tile's word, the word `ReadyStages`
-/// takes, and the runner of a group of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StageType {
-    Ai,
-    Person,
-    Script,
-    Linked,
-}
-
-impl StageType {
-    /// The tiles, in the order the "+" shows them.
-    pub const ALL: [StageType; 4] = [
-        StageType::Ai,
-        StageType::Person,
-        StageType::Script,
-        StageType::Linked,
-    ];
-
-    /// The tile's word.
-    pub fn word(self) -> &'static str {
-        match self {
-            StageType::Ai => "AI",
-            StageType::Person => "Person",
-            StageType::Script => "Script",
-            StageType::Linked => "Linked yard",
-        }
-    }
-
-    /// The word `ReadyStages` filters by.
-    pub fn wire(self) -> &'static str {
-        match self {
-            StageType::Ai => "ai",
-            StageType::Person => "human",
-            StageType::Script => "script",
-            StageType::Linked => "peer",
-        }
-    }
-
-    /// The runner of a group that works a stage of this type.
-    pub fn runner(self) -> &'static str {
-        match self {
-            StageType::Ai => "herdr",
-            StageType::Person => "manual",
-            StageType::Script => "exec",
-            StageType::Linked => "peer",
-        }
-    }
-}
-
 /// A ready stage as the "+" adds it: its name (the line's, or another the
 /// person typed), where each of its outcomes leads (a stage of the flow, or
 /// none), its stage file and who works it.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg(test)]
 pub struct ReadyPick {
     pub name: String,
     pub outcomes: Vec<(String, Option<String>)>,
@@ -13812,6 +13986,7 @@ pub struct ReadyPick {
 /// Who works a ready stage: a group the yard has, or the line's group
 /// added as a new group.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg(test)]
 pub enum ReadyWorks {
     Group(String),
     New(NewGroup),
@@ -13870,6 +14045,7 @@ pub fn ready_first_line(row: &ReadyStage) -> Option<String> {
 /// read or a script's with a command, never a person's or another yard's
 /// (the card carries no members and no peer). `None` where it is not
 /// offered. The prompt is the group's role, and never the stage file.
+#[cfg(test)]
 pub fn ready_new_group(row: &ReadyStage) -> Option<NewGroup> {
     let group = row.group.as_ref()?;
     let offered = group.card
@@ -13887,25 +14063,6 @@ pub fn ready_new_group(row: &ReadyStage) -> Option<NewGroup> {
     })
 }
 
-/// The groups of the line whose runner is `runner`, by name, each once:
-/// the existing groups a ready stage of that type may be worked by. The
-/// line is the window's only list of the yard's groups.
-pub fn line_groups_of(line: &Line, runner: &str) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    for group in line
-        .flows
-        .iter()
-        .flat_map(|flow| &flow.stages)
-        .filter_map(|stage| stage.route.as_ref())
-        .flat_map(|route| &route.chain)
-    {
-        if group.runner == runner && !group.name.is_empty() && !names.contains(&group.name) {
-            names.push(group.name.clone());
-        }
-    }
-    names
-}
-
 /// The stages `change` adds to the flow it is to: the names it proposes that
 /// it was not read over.
 pub fn build_flow_new(change: &Change) -> Vec<&str> {
@@ -13919,6 +14076,7 @@ pub fn build_flow_new(change: &Change) -> Vec<&str> {
 /// Why a new stage's name is held, where the yard would refuse it or the
 /// flow has a stage of it already.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg(any(test, debug_assertions))]
 pub enum StageNameHeld {
     Blank,
     /// The yard's rule for a stage's name is not kept.
@@ -13929,12 +14087,14 @@ pub enum StageNameHeld {
 
 /// What the naming says of the yard's rule for a stage's name
 /// (`validStage` in the yardr repository's `internal/store/flows.go`).
+#[cfg(test)]
 pub const STAGE_NAME_RULE: &str =
     "A stage's name is letters, digits and . _ / -, and starts with a letter or a digit.";
 
 /// Why the name `typed` is held, or `None` where the flow may have a stage
 /// of it: held while blank, where it breaks the yard's rule (so that the
 /// yard would refuse the card) and where a stage of `stages` has it.
+#[cfg(any(test, debug_assertions))]
 pub fn build_stage_held(typed: &str, stages: &[LineStage]) -> Option<StageNameHeld> {
     let name = typed.trim();
     let mut chars = name.chars();
@@ -14060,7 +14220,7 @@ fn build_change_rows(over: &str, proposed: &str) -> (Vec<DiffRow>, String) {
 }
 
 /// Names as a sentence has them: `a`, `a and b`, `a, b and c`.
-fn build_names(names: &[&str]) -> String {
+pub(crate) fn build_names(names: &[&str]) -> String {
     match names {
         [] => String::new(),
         [one] => one.to_string(),
@@ -15409,19 +15569,40 @@ pub fn line_flow_json(stages: &[LineStage]) -> String {
 /// end where no stage of the flow is so named): it has no moves, no
 /// stage file and no route yet, as a stage added on a card stands.
 pub fn line_stage_added(stages: &[LineStage], after: &str, name: &str) -> Vec<LineStage> {
+    insert_stage(stages, after, name, None).unwrap()
+}
+
+/// A card can propose a station without moves. A direct insertion needs
+/// the same pair of neighbours the person saw and a move between them.
+pub fn insert_stage(
+    stages: &[LineStage],
+    after: &str,
+    name: &str,
+    before: Option<&str>,
+) -> Option<Vec<LineStage>> {
     let mut out = stages.to_vec();
     let at = out
         .iter()
         .position(|s| s.stage == after)
         .map_or(out.len(), |i| i + 1);
-    out.insert(
-        at,
+    let added = if let Some(before) = before {
+        if out.get(at)?.stage != before || stages.iter().any(|s| s.stage == name) {
+            return None;
+        }
+        let from = &mut out[at - 1];
+        if !from.next.iter().any(|to| to == before) {
+            return None;
+        }
+        redirect_moves(from, before, name);
+        ready_stage_moves(name, &[("done".into(), Some(before.into()))])
+    } else {
         LineStage {
             stage: name.to_string(),
             ..LineStage::default()
-        },
-    );
-    out
+        }
+    };
+    out.insert(at, added);
+    Some(out)
 }
 
 /// Where the command change read over `over` and mailed as `proposed`
@@ -25594,12 +25775,191 @@ mod tests {
             Some(ChangeKey::of_flow(&read))
         );
         assert_eq!(names(&m), "review\nmerged");
+        // A direct deletion leaves the proposed changes alone.
+        let mut route = LineFlow {
+            stages: stages_of(&[
+                "backlog -> check",
+                "check -> review on pass | merged on retry",
+                "review -> check on changes | ship on done",
+                "ship -> review on back | merged on accept",
+                "merged",
+            ]),
+            ..read.clone()
+        };
+        route.stages[1].outcomes[1].max = Some(2);
+        route.stages[1].outcomes[1].then_stage = "review".into();
+        route.stages[2].open = 3;
+        for (name, reason) in [
+            (
+                "backlog",
+                "backlog is where every bead starts. It can't be deleted.",
+            ),
+            (
+                "merged",
+                "merged is where beads finish. It can't be deleted.",
+            ),
+            (
+                "review",
+                "3 beads are still in review. Move them to another station first.",
+            ),
+        ] {
+            assert_eq!(
+                m.build_delete_held("yardr", &route, name).as_deref(),
+                Some(reason)
+            );
+        }
+        let closed = LineFlow {
+            source: "unknown".into(),
+            ..route.clone()
+        };
+        assert_eq!(
+            m.build_delete_held("yardr", &closed, "review").as_deref(),
+            Some("This flow can't be changed from footplate.")
+        );
+        route.stages[2].open = 0;
+        let mut changed = route.clone();
+        changed.stages = without_stage(&route, "review").unwrap();
+        assert_eq!(
+            line_flow_names(&changed.stages),
+            "backlog\ncheck\nship\nmerged"
+        );
+        assert_eq!(changed.stages[1].next, ["ship", "merged"]);
+        assert_eq!(changed.stages[1].outcomes[0].to, "ship");
+        assert_eq!(changed.stages[1].outcomes[1].then_stage, "ship");
+        assert_eq!(changed.stages[2].next[0], "ship");
+        // Only check's moves to ship take the new station. Even the
+        // capped fallback moves with them, while ship's own loop stays.
+        let wired = insert_stage(&changed.stages, "check", "approve", Some("ship")).unwrap();
+        let text: serde_json::Value = serde_json::from_str(&line_flow_json(&wired)).unwrap();
+        assert_eq!(
+            text["stages"],
+            serde_json::json!(["backlog", "check", "approve", "ship", "merged"])
+        );
+        assert_eq!(
+            text["transitions"]["check"],
+            serde_json::json!(["approve", "merged"])
+        );
+        assert_eq!(
+            text["outcomes"]["check"],
+            serde_json::json!([
+                {"name":"pass","to":"approve"},
+                {"name":"retry","to":"merged","max":2,"then":"approve"}
+            ])
+        );
+        assert_eq!(text["transitions"]["approve"], serde_json::json!(["ship"]));
+        assert_eq!(
+            text["outcomes"]["approve"],
+            serde_json::json!([{"name":"done","to":"ship"}])
+        );
+        assert_eq!(wired[3..], changed.stages[2..]);
+        for (after, before, name) in [
+            ("check", "merged", "approve"),
+            ("check", "ship", "merged"),
+            ("gone", "ship", "approve"),
+        ] {
+            assert!(insert_stage(&changed.stages, after, name, Some(before)).is_none());
+        }
+        let shared = Flow {
+            name: route.name.clone(),
+            source: "store".into(),
+            stages: vec![api::FlowStage {
+                stage: "review".into(),
+                beads: vec![FlowBead::default()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let followers = [
+            FlowDepot {
+                name: "yardr".into(),
+                flows: vec![shared.clone()],
+                ..Default::default()
+            },
+            FlowDepot {
+                name: "footplate".into(),
+                flows: vec![
+                    Flow {
+                        source: "repo@abc".into(),
+                        ..shared.clone()
+                    },
+                    Flow {
+                        flow_type: "task".into(),
+                        ..shared
+                    },
+                ],
+                ..Default::default()
+            },
+        ];
+        assert_eq!(
+            build_delete_question(&followers, "yardr", &route, "review").unwrap(),
+            "Delete review?\nBeads that would come to review will go to ship instead.\nThe footplate depot uses this flow too. It changes there as well."
+        );
+        let mut busy = build_model(build_state());
+        busy.flows.depots = followers.to_vec();
+        assert_eq!(
+            busy.build_delete_held("yardr", &route, "review").as_deref(),
+            Some("2 beads are still in review. Move them to another station first.")
+        );
+        busy.flows.depots[0].flows[0].stages[0].beads.clear();
+        assert_eq!(
+            busy.build_delete_held("yardr", &route, "review").as_deref(),
+            Some("1 bead is still in review. Move it to another station first.")
+        );
+        busy.flows.depots[1].flows[1].stages[0].beads.clear();
+        assert!(busy.build_delete_held("yardr", &route, "review").is_none());
+        let question =
+            |depots: &[FlowDepot]| build_delete_question(depots, "yardr", &route, "ship").unwrap();
+        assert_eq!(
+            question(&followers[..1]),
+            "Delete ship?\nBeads that finish review will go straight to review."
+        );
+        let mut many = followers.to_vec();
+        many.push(FlowDepot {
+            name: "jbb".into(),
+            ..followers[1].clone()
+        });
+        assert!(question(&many).ends_with(
+            "The footplate and jbb depots use this flow too. It changes there as well."
+        ));
+        many[1].flows[0].source = "store".into();
+        assert!(
+            question(&many)
+                .ends_with("The footplate (default and task) and jbb depots use this flow too. It changes there as well.")
+        );
+        // Ship's first exit loops back through review. With accept
+        // first instead, retry and its fallback both reach merged.
+        assert_eq!(
+            m.build_delete_held("yardr", &changed, "ship").as_deref(),
+            Some("Beads in ship have no other station to go to, so it can't be deleted.")
+        );
+        assert!(without_stage(&changed, "ship").is_none());
+        let mut short = changed.clone();
+        short.stages = without_stage(&changed, "check").unwrap();
+        assert_eq!(short.stages[0].next, ["ship"]);
+        assert_eq!(
+            m.build_delete_held("yardr", &short, "ship").as_deref(),
+            Some("A flow needs at least one station between backlog and merged.")
+        );
+        changed.stages[2].outcomes.swap(0, 1);
+        changed.stages[2].next.swap(0, 1);
+        let last = without_stage(&changed, "ship").unwrap();
+        assert_eq!(last[1].next, ["merged"]);
+        let retry = &last[1].outcomes[1];
+        assert_eq!(retry.to, "merged");
+        assert!(retry.max.is_none() && retry.then_stage.is_empty());
+        assert_eq!(m.changes_count("yardr"), (0, 0));
         // Mailed, a flow's change stays on the line until a read says: the
         // flow as it was is waiting, the flow with the stages landed, and
         // another flow moved.
         assert!(m.build_add_stage("yardr", &read, "review", "lint"));
         let sent: Vec<Change> = m.changes("yardr").cloned().collect();
         m.filed("yardr", &sent);
+        assert_eq!(
+            m.build_delete_held("yardr", &read, "review").as_deref(),
+            Some(
+                "A change to this flow is waiting for a decision. Delete again once it's decided."
+            )
+        );
         assert_eq!(names(&m), "review\nlint\nmerged");
         assert_eq!(m.reread_line("yardr"), ask("yardr", 2));
         m.line_read("yardr", 2, prompted("Review it.\n", "aa"));
@@ -26332,6 +26692,19 @@ mod tests {
             line_flow_names(&m.build_flow("yardr", &read).stages),
             "review\nlint\nmerged"
         );
+        // Taking back lint must not leave a move to it in the flow mail.
+        let mut m = opened(line_of("store"));
+        assert!(m.build_add_stage("yardr", &read, "review", "lint"));
+        let mut linked = pick.clone();
+        linked.outcomes[1].1 = Some("lint".into());
+        assert!(m.build_add_ready("yardr", &read, "review", &linked));
+        assert_eq!(
+            m.build_flow("yardr", &read).stages[1].next,
+            ["merged", "lint"]
+        );
+        m.build_remove_stage("yardr", &read.name, "lint");
+        let shown = m.build_flow("yardr", &read);
+        assert_eq!(shown.stages[1], ready_stage_moves("check", &pick.outcomes));
         // An existing group that a rule of the line already sends a stage
         // of that name to needs no route; one no rule does needs it.
         let mut m = opened(line_of("store"));
@@ -26579,43 +26952,21 @@ mod tests {
         assert_eq!(build_cards("yardr", &to_file, &line).len(), 3);
     }
 
-    /// The ready stages are read for the type a "+" picks, an older pick's
-    /// answer says nothing, and a yard without the call leaves "Write a new
-    /// one" alone and is not asked again.
     #[test]
-    fn ready_stages_are_read_by_type_and_an_old_yard_offers_write_a_new_one_alone() {
+    fn ready_stages_ignore_old_answers_and_an_old_yard_is_not_asked_twice() {
         let mut state = yard(&[]);
         state.operator = "jo".into();
         let (mut m, _) = Model::new(state, Mode::Timetable, None);
-        assert_eq!(
-            m.ask_ready(StageType::Ai),
-            vec![Effect::ReadyStages {
-                kind: StageType::Ai,
-                generation: 1
-            }]
-        );
-        assert_eq!(
-            m.ask_ready(StageType::Script),
-            vec![Effect::ReadyStages {
-                kind: StageType::Script,
-                generation: 2
-            }]
-        );
-        m.ready_read(StageType::Ai, 1, vec![ReadyStage::default()]);
-        assert_eq!(m.ready_stages(StageType::Ai), None);
-        m.ready_read(StageType::Script, 2, vec![ReadyStage::default()]);
-        assert_eq!(m.ready_stages(StageType::Script).map(<[_]>::len), Some(1));
-        assert_eq!(m.ready_stages(StageType::Ai), None);
-        assert_eq!(
-            m.ask_ready(StageType::Script),
-            vec![Effect::ReadyStages {
-                kind: StageType::Script,
-                generation: 3
-            }]
-        );
-        assert_eq!(m.ready_stages(StageType::Script), None);
-        m.ready_read(StageType::Script, 3, vec![ReadyStage::default()]);
-        m.ask_ready(StageType::Ai);
+        assert_eq!(m.ask_ready(), vec![Effect::ReadyStages { generation: 1 }]);
+        assert_eq!(m.ask_ready(), vec![Effect::ReadyStages { generation: 2 }]);
+        m.ready_read(1, vec![ReadyStage::default()]);
+        assert_eq!(m.ready_stages(), None);
+        m.ready_read(2, vec![ReadyStage::default()]);
+        assert_eq!(m.ready_stages().map(<[_]>::len), Some(1));
+        assert_eq!(m.ask_ready(), vec![Effect::ReadyStages { generation: 3 }]);
+        assert_eq!(m.ready_stages(), None);
+        m.ready_read(3, vec![ReadyStage::default()]);
+        m.ask_ready();
         m.ready_failed(
             4,
             &api::Error::Refused {
@@ -26625,7 +26976,7 @@ mod tests {
         );
         assert!(m.ready_notice().is_some());
         assert!(!m.ready_unserved());
-        m.ask_ready(StageType::Ai);
+        m.ask_ready();
         m.ready_failed(
             5,
             &api::Error::Refused {
@@ -26634,19 +26985,11 @@ mod tests {
             },
         );
         assert!(m.ready_unserved());
-        assert_eq!(m.ready_stages(StageType::Ai), None);
-        assert_eq!(m.ask_ready(StageType::Ai), Vec::new());
+        assert_eq!(m.ready_stages(), None);
+        assert_eq!(m.ask_ready(), Vec::new());
         // Not the operator's: never asked.
         let (mut m, _) = Model::new(yard(&[]), Mode::Timetable, None);
-        assert_eq!(m.ask_ready(StageType::Ai), Vec::new());
-        assert_eq!(
-            StageType::ALL.map(StageType::word),
-            ["AI", "Person", "Script", "Linked yard"]
-        );
-        assert_eq!(
-            StageType::ALL.map(StageType::wire),
-            ["ai", "human", "script", "peer"]
-        );
+        assert_eq!(m.ask_ready(), Vec::new());
     }
 
     /// Slice C's mails name their rule, scope and filters first, and

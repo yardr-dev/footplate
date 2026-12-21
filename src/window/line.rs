@@ -474,9 +474,13 @@ impl Footplate {
                 | "build-prompt-review"
                 | "build-command-card"
                 | "build-flow-card"
-                | "build-plus-types"
-                | "build-plus-ready"
-                | "build-plus-pick"
+                | "build-delete-held"
+                | "build-delete-confirm"
+                | "build-delete-confirm-shared"
+                | "build-deleted-toast"
+                | "build-add-box"
+                | "build-add-new-group"
+                | "build-added-toast"
                 | "build-typed-added"
         ) || self.stage_edit.is_some()
             || self.stage_copy.is_some()
@@ -511,9 +515,13 @@ impl Footplate {
             | "build-prompt-review"
             | "build-command-card"
             | "build-flow-card"
-            | "build-plus-types"
-            | "build-plus-ready"
-            | "build-plus-pick"
+            | "build-delete-held"
+            | "build-delete-confirm"
+            | "build-delete-confirm-shared"
+            | "build-deleted-toast"
+            | "build-add-box"
+            | "build-add-new-group"
+            | "build-added-toast"
             | "build-typed-added" => {
                 self.shot_build_changes(shot, window, cx);
                 cx.notify();
@@ -637,12 +645,62 @@ impl Footplate {
         else {
             return;
         };
+        // A flow set reads the line again. Never reopen the initial
+        // question or overwrite the toast after Delete or Undo.
+        if (shot.starts_with("build-delete") || shot.starts_with("build-add"))
+            && std::mem::replace(&mut self.build_delete_posed, true)
+        {
+            return;
+        }
         let carding = shot.ends_with("-card");
         match shot {
             "build-hover" => self.build_hot = Some(2),
-            "build-plus-types" | "build-plus-ready" | "build-plus-pick" => {
+            "build-add-box" | "build-add-new-group" => {
                 self.shot_build_plus(shot, window, cx);
                 return;
+            }
+            "build-delete-held" | "build-delete-confirm" | "build-delete-confirm-shared" => {
+                self.build_delete = Some(super::build::BuildPick {
+                    depot: "yardr".into(),
+                    flow: read.name.clone(),
+                    flow_type: String::new(),
+                    stage: if shot == "build-delete-held" {
+                        "review"
+                    } else {
+                        "approved"
+                    }
+                    .into(),
+                });
+            }
+            #[cfg(unix)]
+            "build-deleted-toast" | "build-added-toast" => {
+                let added = shot == "build-added-toast";
+                let before: crate::api::Line = serde_json::from_value(
+                    crate::shot::build_line(if added {
+                        "build-deleted-toast"
+                    } else {
+                        "build-rest"
+                    })["result"]
+                        .clone(),
+                )
+                .unwrap();
+                self.say_in(
+                    self.session,
+                    model::FlowRestore {
+                        added: added.then(|| model::AddedStation {
+                            group: "approvers".into(),
+                            route_ids: vec!["r-approved".into()],
+                            message: "approve added between review and merged.".into(),
+                        }),
+                        depot: "yardr".into(),
+                        flow: read.name.clone(),
+                        stage: if added { "approve" } else { "approved" }.into(),
+                        text: model::line_flow_json(&before.flows[0].stages),
+                        after: model::line_flow_json(&read.stages),
+                    }
+                    .applied(),
+                    cx,
+                );
             }
             "build-added" | "build-flow-card" => {
                 self.change(cx, |m| {

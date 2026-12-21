@@ -1648,8 +1648,8 @@ impl Footplate {
     pub(crate) fn sway_window(window: &Window) -> (u32, Option<u32>) {
         use raw_window_handle::HasWindowHandle;
 
-        let x11 = window
-            .window_handle()
+        // The trait's, not the window's own handle of the same name.
+        let x11 = HasWindowHandle::window_handle(window)
             .ok()
             .and_then(|handle| crate::taskbar::xcb_window(handle.as_raw()));
         (std::process::id(), x11)

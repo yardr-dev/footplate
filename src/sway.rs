@@ -22,10 +22,11 @@ use std::path::PathBuf;
 /// The socket of the sway, or the i3, footplate runs under: where it names
 /// one in the environment, as each does for what it starts. On Linux alone.
 pub fn socket() -> Option<PathBuf> {
-    #[cfg(target_os = "linux")]
-    return socket_in(std::env::var_os("SWAYSOCK"), std::env::var_os("I3SOCK"));
-    #[cfg(not(target_os = "linux"))]
-    None
+    if cfg!(target_os = "linux") {
+        socket_in(std::env::var_os("SWAYSOCK"), std::env::var_os("I3SOCK"))
+    } else {
+        None
+    }
 }
 
 /// The socket `SWAYSOCK` names, else `I3SOCK`'s; an empty one is none.
@@ -129,7 +130,8 @@ pub fn show_words(found: Found, was_floating: bool) -> String {
     if was_floating {
         format!("[con_id={id}] scratchpad show")
     } else {
-        format!("[con_id={id}] scratchpad show, [con_id={id}] floating disable")
+        // A comma keeps the criteria for the command after it.
+        format!("[con_id={id}] scratchpad show, floating disable")
     }
 }
 
@@ -352,7 +354,7 @@ mod tests {
         // again, which takes it out of the scratchpad.
         assert_eq!(
             show_words(found, false),
-            "[con_id=12] scratchpad show, [con_id=12] floating disable"
+            "[con_id=12] scratchpad show, floating disable"
         );
         assert_eq!(show_words(found, true), "[con_id=12] scratchpad show");
         assert!(succeeded(&json!([{"success": true}, {"success": true}])));
@@ -421,7 +423,7 @@ mod tests {
         assert!(show(&socket, 4242, None, stowed).unwrap());
         assert_eq!(
             commands()[1..],
-            ["[con_id=12] scratchpad show, [con_id=12] floating disable"]
+            ["[con_id=12] scratchpad show, floating disable"]
         );
         // Out of the scratchpad, a show again sends nothing: scratchpad show
         // would hide it.

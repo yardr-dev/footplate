@@ -409,12 +409,14 @@ impl Tray {
     /// Without either the item is the way back nobody sees. KDE's and
     /// GNOME's watchers say there is a host whatever there is, which is
     /// taken as said. Linux's alone: a Mac's menu bar always draws it.
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", not(test)))]
     pub fn drawn(&self) -> bool {
-        #[cfg(not(test))]
-        return self.item.is_some() && linux::host_registered();
-        // A test's item is none.
-        #[cfg(test)]
+        self.item.is_some() && linux::host_registered()
+    }
+
+    /// A test's item is none.
+    #[cfg(all(target_os = "linux", test))]
+    pub fn drawn(&self) -> bool {
         false
     }
 

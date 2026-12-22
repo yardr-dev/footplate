@@ -37,7 +37,7 @@ const NO_LAUNCHER: &str = "This build has no launcher for views on this system";
 
 #[cfg(any(target_os = "linux", test, all(debug_assertions, unix)))]
 const NAMESPACES_REFUSED: &str =
-    "The kernel or a security module refused user namespaces for bubblewrap";
+    "Views need bubblewrap 0.8 or later and permission to create user namespaces";
 
 /// Only opening the view needs a launcher. Its signed package can still
 /// be inspected, installed and managed.
@@ -734,25 +734,33 @@ mod linux {
         PROBE.get_or_init(probe).result()
     }
 
+    // --unshare-all alone only tries to create a user namespace. Require
+    // one and forbid nesting, both for the check and for every view.
+    fn bubblewrap() -> Command {
+        let mut cmd = Command::new(BWRAP);
+        cmd.env_clear().args([
+            "--unshare-all",
+            "--unshare-user",
+            "--disable-userns",
+            "--die-with-parent",
+        ]);
+        cmd
+    }
+
+    pub(super) fn probe_command() -> Command {
+        let mut cmd = bubblewrap();
+        cmd.args(["--ro-bind", "/", "/", "/bin/true"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        cmd
+    }
+
     #[cfg(target_os = "linux")]
     fn probe() -> Probe {
         use std::time::{Duration, Instant};
 
-        let mut child = match Command::new(BWRAP)
-            .env_clear()
-            .args([
-                "--unshare-all",
-                "--die-with-parent",
-                "--ro-bind",
-                "/",
-                "/",
-                "/bin/true",
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-        {
+        let mut child = match probe_command().spawn() {
             Ok(child) => child,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Probe::Missing,
             Err(_) => return Probe::Failed,
@@ -792,17 +800,11 @@ mod linux {
         nodes: &[String],
         read_link: impl Fn(&str) -> Option<PathBuf>,
     ) -> Result<Command, &'static str> {
-        let mut cmd = Command::new(BWRAP);
-        cmd.env_clear()
-            .stdin(Stdio::piped())
+        let mut cmd = bubblewrap();
+        cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .args([
-                "--unshare-all",
-                "--die-with-parent",
-                "--new-session",
-                "--clearenv",
-            ])
+            .args(["--new-session", "--clearenv"])
             .args(["--ro-bind", "/usr/lib", "/usr/lib"])
             .args(["--ro-bind-try", "/usr/lib64", "/usr/lib64"])
             .args(["--ro-bind", "/usr/share", "/usr/share"]);
@@ -1065,10 +1067,21 @@ pub(crate) mod tests {
     #[test]
     fn bubblewrap_refusals_say_which_check_failed() {
         use linux::Probe;
+        let cmd = linux::probe_command();
+        assert_eq!(cmd.get_program(), "/usr/bin/bwrap");
+        assert_eq!(cmd.get_envs().count(), 0);
+        assert!(
+            cmd.get_args().eq(
+                "--unshare-all --unshare-user --disable-userns --die-with-parent
+                --ro-bind / / /bin/true"
+                    .split_whitespace()
+            )
+        );
         assert_eq!(Probe::Ready.result(), Ok(()));
         for (outcome, words) in [
             (Probe::Missing, "Install bubblewrap at /usr/bin/bwrap"),
-            (Probe::Refused, "refused user namespaces"),
+            (Probe::Refused, "bubblewrap 0.8 or later"),
+            (Probe::Refused, "user namespaces"),
             (Probe::TimedOut, "timed out"),
             (Probe::Failed, "Could not run"),
         ] {
@@ -1103,7 +1116,8 @@ pub(crate) mod tests {
                 .map(|a| a.to_str().unwrap().to_owned())
                 .collect::<Vec<_>>()
         };
-        let common = "--unshare-all --die-with-parent --new-session --clearenv
+        let common = "--unshare-all --unshare-user --disable-userns --die-with-parent
+            --new-session --clearenv
             --ro-bind /usr/lib /usr/lib --ro-bind-try /usr/lib64 /usr/lib64
             --ro-bind /usr/share /usr/share";
         let split = "--ro-bind /lib /lib --ro-bind-try /lib64 /lib64";

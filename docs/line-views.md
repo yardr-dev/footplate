@@ -12,11 +12,11 @@ current depot or flow in its pane. If a check fails, the pane and the
 installed row in Settings show why. Where the pane offers Retry, press
 0 to try again. There are no packages for Intel Macs or Windows.
 
-On Linux, install bubblewrap at `/usr/bin/bwrap`. Footplate checks that
-bubblewrap can create the required namespaces on the first launch and
-keeps the result until you quit. If the check times out or the system
-refuses it, the view stays closed. Restart Footplate after fixing the
-problem to run the check again.
+On Linux, install bubblewrap 0.8 or later at `/usr/bin/bwrap`. On the first
+launch, Footplate checks that bubblewrap can create the required namespaces
+and prevent the view from creating nested user namespaces. If the check
+fails or times out, the view stays closed. Footplate keeps the result
+until you quit. Restart it after fixing the problem to run the check again.
 
 Each Linux launch checks the signed package and checksum again and
 expands it into a fresh directory. The view runs as `/view/render` with

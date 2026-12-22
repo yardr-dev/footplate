@@ -33,10 +33,11 @@ directories, so the view cannot run `/bin/sh`. Linux limits what the view
 can run by which files it can see. Executables in the library and data
 directories may still run.
 
-Only a view with the `gpu` permission gets the GPU render nodes
-(`/dev/dri/renderD<number>`) and read-only access to `/sys/dev`,
-`/sys/devices` and `/sys/class/drm`. It needs at least one render node
-to start.
+Only a view with the `gpu` permission gets GPU render nodes
+(`/dev/dri/renderD<number>`). For each node, it can follow
+`/sys/dev/char/<major>:<minor>` into the device's read-only directory
+under `/sys/devices`. The rest of sysfs stays hidden. A GPU view needs
+at least one render node with a matching sysfs entry to start.
 
 On an Apple silicon Mac, Footplate starts the view in a fresh Seatbelt sandbox
 and checks the sandbox before sending the first request. Seatbelt denies

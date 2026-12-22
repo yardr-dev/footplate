@@ -84,10 +84,13 @@ impl Yardr {
     /// The command line of `words` (a command and its flags) with `names`
     /// after them: what a flag could be taken for stands behind `--`, so a
     /// title that starts with a dash is a title.
-    fn command(&self, words: &[&str], names: &[&str]) -> Command {
+    fn command(&self, words: &[&str], names: &[&str]) -> Result<Command, String> {
         let mut command = Command::new(&self.program);
         command.args(words).arg("--json");
-        if let Some(home) = &self.home {
+        let home = self.home.as_deref();
+        #[cfg(all(debug_assertions, unix))]
+        let home = crate::shot::command_home()?.or(home);
+        if let Some(home) = home {
             command.arg("--home").arg(home);
         }
         if let Some(actor) = &self.actor {
@@ -97,7 +100,7 @@ impl Yardr {
             command.arg("--").args(names);
         }
         command.env("PATH", &self.path);
-        command
+        Ok(command)
     }
 
     /// Runs one command to its end, with nothing to read, and reads the
@@ -105,7 +108,7 @@ impl Yardr {
     pub fn run(&self, words: &[&str], names: &[&str]) -> Result<Ran, String> {
         let what = words.first().copied().unwrap_or_default();
         let mut child = started(
-            self.command(words, names)
+            self.command(words, names)?
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null()),
@@ -146,6 +149,22 @@ impl Yardr {
             status: status.code().unwrap_or(-1),
             json,
         })
+    }
+
+    /// Keep the whole flow off the command line and the file alive only
+    /// until yardr has read it. The name follows -- like the other names.
+    pub fn set_flow(&self, name: &str, text: &str) -> Result<(), String> {
+        let mut file = tempfile::NamedTempFile::new()
+            .map_err(|err| format!("Could not create the flow file ({err})."))?;
+        file.write_all(text.as_bytes())
+            .map_err(|err| format!("Could not write the flow file ({err})."))?;
+        let path = file
+            .path()
+            .to_str()
+            .ok_or("The flow file path is not UTF-8.")?;
+        self.run(&["flow", "set", "-f", path], &[name])?
+            .done("flow set")?;
+        Ok(())
     }
 
     /// What this machine has of what a yard needs. Asking creates nothing.
@@ -1561,7 +1580,7 @@ impl Login {
     pub fn start(yardr: &Yardr, kind: &str) -> Result<Login, String> {
         let mut child = started(
             yardr
-                .command(&["harness", "login"], &[kind])
+                .command(&["harness", "login"], &[kind])?
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null()),
@@ -1667,6 +1686,9 @@ case "$2" in ''|-*) ;; *) key="$1-$2" ;; esac
     fi
     printf '\n'
 } >> "$D/calls"
+if [ "$key" = flow-set ]; then
+    cat "$4" > "$D/flow"
+fi
 if [ "$key" = harness-login ]; then
     echo '{"need":"choose","text":"How do you log in to Claude Code?","options":["Claude subscription","Anthropic Console (API usage billing)"]}'
     IFS= read -r line || { echo '{"error":"stdin closed before a method was chosen"}'; exit 1; }
@@ -2399,6 +2421,30 @@ mod tests {
                 format!("[subscribe] [--done] [--where=depot=essays] {tail} [--] [Jo] [yardr]"),
             ]
         );
+
+        let text = "backlog -> check\ncheck -> merged\nmerged terminal\n";
+        for error in [None, Some("open beads in review: essays-1a2b")] {
+            standin::answers(
+                &program,
+                "flow-set",
+                i32::from(error.is_some()),
+                &json!({"error": error}),
+            );
+            assert_eq!(
+                yardr.set_flow("starter.default", text),
+                error.map_or(Ok(()), |why| Err(why.to_string()))
+            );
+            let calls = standin::calls(&program);
+            let file = calls
+                .last()
+                .unwrap()
+                .strip_prefix("[flow] [set] [-f] [")
+                .unwrap()
+                .strip_suffix(&format!("] {tail} [--] [starter.default]"))
+                .unwrap();
+            assert!(!Path::new(file).exists());
+            assert_eq!(fs::read_to_string(dir.path().join("flow")).unwrap(), text);
+        }
     }
 
     /// The switch's commands are arguments too: status, down with and

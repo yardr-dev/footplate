@@ -360,6 +360,10 @@ pub const STATES: &[&str] = &[
     "build-prompt-review",
     "build-command-card",
     "build-flow-card",
+    "build-delete-held",
+    "build-delete-confirm",
+    "build-delete-confirm-shared",
+    "build-deleted-toast",
     "build-plus-types",
     "build-plus-ready",
     "build-plus-pick",
@@ -1455,7 +1459,7 @@ const PAGE_UNSET_HASH_2: &str = "34343434343434343434343434343434343434343434343
 /// The fake yard and its private socket directory, which go away with the
 /// screenshot run.
 pub(super) struct ShotYard {
-    yard: std::sync::Arc<Yard>,
+    yard: Option<std::sync::Arc<Yard>>,
     directory: PathBuf,
     /// The hosted yard and the edge in front of it, for `signedout` and
     /// `screen-hosted` alone: the window opens the yard
@@ -1487,12 +1491,28 @@ impl ShotYard {
                 ))
             })?;
         let socket = directory.join("yard.sock");
-        let yard = Yard::start_at(&socket);
-        populate(&yard, state);
+        // Even a stopped yard needs a private home for the switch's commands.
+        let yard = if matches!(
+            state,
+            "stopped"
+                | "refusal"
+                | "setup"
+                | "setup-terminal"
+                | "setup-other"
+                | "setup-linux"
+                | "setup-copy"
+                | "hosted"
+        ) {
+            None
+        } else {
+            let yard = Yard::start_at(&socket);
+            populate(&yard, state);
+            Some(std::sync::Arc::new(yard))
+        };
         Ok((
             socket,
             ShotYard {
-                yard: std::sync::Arc::new(yard),
+                yard,
                 directory,
                 edge: None,
                 extra: Vec::new(),
@@ -1503,11 +1523,25 @@ impl ShotYard {
 
 impl Drop for ShotYard {
     fn drop(&mut self) {
-        self.yard.stop();
+        if let Some(yard) = &self.yard {
+            yard.stop();
+        }
         for extra in &self.extra {
             extra.stop();
         }
         let _ = fs::remove_dir_all(&self.directory);
+    }
+}
+
+// Only startup knows which directory we made. Settings and the inherited
+// yardr environment can both name real yards, even in a shot.
+static HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+pub(super) fn command_home() -> Result<Option<&'static Path>, String> {
+    match HOME.get() {
+        Some(home) if home.is_absolute() && home.is_dir() => Ok(Some(home)),
+        None if std::env::var_os("FOOTPLATE_SHOT").is_none() => Ok(None),
+        _ => Err("This demo can't change a real yard.".into()),
     }
 }
 
@@ -1570,7 +1604,8 @@ pub(super) fn start_if_asked(env: Env) -> (Env, Option<ShotYard>) {
         let _ = TALKING.set(stand_voice());
     }
     let (env, shot) = start_for_state(env, &state);
-    (env, shot)
+    HOME.set(shot.directory.clone()).expect("one shot per run");
+    (env, Some(shot))
 }
 
 /// The size a shot's window opens at, in pixels, when `SHOT_SIZE` names one
@@ -1715,25 +1750,7 @@ fn stand_voice() -> Talking {
 /// the browser's address at the edge saved as its web view: the mail's row
 /// carries Open in the first, and the settings stand on Connection in the
 /// second.
-fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
-    if matches!(
-        state,
-        "stopped"
-            | "refusal"
-            | "setup"
-            | "setup-terminal"
-            | "setup-other"
-            | "setup-linux"
-            | "setup-copy"
-            | "hosted"
-    ) {
-        let mut env = env;
-        env.socket = std::env::temp_dir().join(format!(
-            "footplate-shot-{}-{state}/yard.sock",
-            std::process::id()
-        ));
-        return (env, None);
-    }
+fn start_for_state(env: Env, state: &str) -> (Env, ShotYard) {
     let (socket, mut shot) = match ShotYard::start(&std::env::temp_dir(), state) {
         Ok(shot) => shot,
         Err(error) => {
@@ -1858,7 +1875,7 @@ fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
         // whatever that is. The event before the stop only marks the
         // stream as heard, so the window notices the stop at once: mail
         // read elsewhere, by nobody shown, changes nothing.
-        let yard = shot.yard.clone();
+        let yard = shot.yard.clone().expect("reconnecting starts a yard");
         std::thread::spawn(move || {
             for _ in 0..600 {
                 if !yard.asked("Conversation").is_empty() {
@@ -1876,7 +1893,7 @@ fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
     }
     let mut env = env;
     env.socket = socket;
-    (env, Some(shot))
+    (env, shot)
 }
 
 /// The look the shot script asks for in `SHOT_LOOK`, `light` or `dark`, for
@@ -2654,7 +2671,13 @@ fn populate(yard: &Yard, state: &str) {
         // The Build shots read yardr's line: its default flow, drawn as
         // the track, and two more of the flows the timetable lists.
         if builds(state) {
-            yard.answer_for("Line", "depot", "yardr", &build_line(state).to_string());
+            let line = build_line(state);
+            yard.shot_line(if state == "build-deleted-toast" {
+                build_line("build-rest")
+            } else {
+                line.clone()
+            });
+            yard.answer_for("Line", "depot", "yardr", &line.to_string());
             yard.answer("ReadyStages", &ready_stages().to_string());
         }
         // The drawer's depot reads the same way: footplate's default
@@ -2823,6 +2846,10 @@ fn populate(yard: &Yard, state: &str) {
         | "build-prompt-review"
         | "build-command-card"
         | "build-flow-card"
+        | "build-delete-held"
+        | "build-delete-confirm"
+        | "build-delete-confirm-shared"
+        | "build-deleted-toast"
         | "build-plus-types"
         | "build-plus-ready"
         | "build-plus-pick"
@@ -5573,43 +5600,19 @@ fn populate(yard: &Yard, state: &str) {
             ],
         }})));
         let served = match state {
+            "build-delete-held"
+            | "build-delete-confirm"
+            | "build-delete-confirm-shared"
+            | "build-deleted-toast" => {
+                let mut served = served;
+                if state == "build-delete-confirm" {
+                    served["result"]["depots"][1]["flows"][0]["name"] = json!("other");
+                }
+                served
+            }
             "lines-arrivals" | "lines-flow" => with_quiet_flows(served),
             _ => served,
         };
-        if state == "lines-flow" {
-            // A wagon opens the real drawer. Give each one its own answer.
-            let flows: crate::api::Flows =
-                serde_json::from_value(served["result"].clone()).unwrap();
-            for depot in flows.depots {
-                for flow in depot.flows {
-                    for stage in flow.stages {
-                        for b in stage.beads {
-                            yard.answer_for(
-                                "Bead",
-                                "bead",
-                                &b.bead,
-                                &json!({"result": {
-                                    "id": b.bead, "title": b.title, "stage":stage.stage,
-                                    "depot":depot.name, "body": b.remark
-                                }})
-                                .to_string(),
-                            );
-                        }
-                    }
-                    for b in flow.landings {
-                        yard.answer_for(
-                            "Bead",
-                            "bead",
-                            &b.bead,
-                            &json!({"result": {
-                                "id":b.bead, "title":b.title, "stage":"merged", "depot":depot.name
-                            }})
-                            .to_string(),
-                        );
-                    }
-                }
-            }
-        }
         yard.answer("Flows", &served.to_string());
     }
     if state == "lines-board" {
@@ -5687,6 +5690,72 @@ fn populate(yard: &Yard, state: &str) {
             .to_string(),
         );
     }
+    serve_board_beads(yard);
+}
+
+/// Any shot can be explored by hand. Use the final boards, keeping a
+/// card's fuller answer and preferring a wagon's stage to its platform.
+fn serve_board_beads(yard: &Yard) {
+    let serve = |id: &str, title: &str, depot: &str, stage: &str, body: &str| {
+        if yard
+            .scripted_result("Bead", Some(("bead", id)))
+            .is_some_and(|b| b["id"] == id)
+        {
+            return;
+        }
+        yard.answer_for(
+            "Bead",
+            "bead",
+            id,
+            &json!({"result": {
+                "id": id, "title": title, "stage": stage, "depot": depot, "body": body
+            }})
+            .to_string(),
+        );
+    };
+    if let Some(result) = yard.scripted_result("Flows", None) {
+        let flows: crate::api::Flows = serde_json::from_value(result).unwrap();
+        for depot in flows.depots {
+            for flow in depot.flows {
+                for stage in flow.stages {
+                    for b in stage.beads {
+                        serve(&b.bead, &b.title, &depot.name, &stage.stage, &b.remark);
+                    }
+                }
+                for b in flow.landings {
+                    serve(&b.bead, &b.title, &depot.name, "merged", "");
+                }
+            }
+            for b in depot.elsewhere {
+                serve(&b.bead, &b.title, &depot.name, "", &b.remark);
+            }
+        }
+        for b in flows.unassigned {
+            serve(&b.bead, &b.title, "", "", &b.remark);
+        }
+    }
+    if let Some(result) = yard.scripted_result("Arrivals", None) {
+        let arrivals: crate::api::Arrivals = serde_json::from_value(result).unwrap();
+        for row in arrivals.rows {
+            serve(&row.bead, &row.title, &row.line, &row.platform, &row.remark);
+        }
+    }
+    // Lines also opens parked beads and the asks counted in its head.
+    if let Some(result) = yard.scripted_result("Waiting", None) {
+        let parked: Vec<crate::api::Parked> = serde_json::from_value(result).unwrap();
+        for row in parked {
+            serve(&row.bead, &row.title, &row.depot, &row.stage, "");
+        }
+    }
+    if let Some(result) = yard.scripted_result("UserAsks", None) {
+        let asks: crate::api::Asks = serde_json::from_value(result).unwrap();
+        for ask in asks.open {
+            serve(&ask.bead, &ask.bead_title, "", "", "");
+        }
+        for ask in asks.decided {
+            serve(&ask.bead, &ask.bead_title, "", "", "");
+        }
+    }
 }
 
 /// Whether `state` is one of the Overview panel's shots: the panel with no
@@ -5725,6 +5794,10 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-prompt-review"
             | "build-command-card"
             | "build-flow-card"
+            | "build-delete-held"
+            | "build-delete-confirm"
+            | "build-delete-confirm-shared"
+            | "build-deleted-toast"
             | "build-plus-types"
             | "build-plus-ready"
             | "build-plus-pick"
@@ -5805,7 +5878,7 @@ fn line_drift(edited: bool) -> String {
 /// each have one way in and one way out and fold, while review, approved
 /// and what they reach stand whole, with a failed landing going on to
 /// decide.
-fn build_line(state: &str) -> serde_json::Value {
+pub(crate) fn build_line(state: &str) -> serde_json::Value {
     // A stage: its name, who works it as (group, runner, what it is: the
     // agent's kind, a script's command or a person), and where a bead may
     // go from it, `to` or `to on outcome`, joined by ` | `. A stage with
@@ -5947,6 +6020,11 @@ fn build_line(state: &str) -> serde_json::Value {
         ],
     );
     let mut default = default;
+    if state == "build-deleted-toast" {
+        default["stages"].as_array_mut().unwrap().remove(3);
+        default["stages"][2]["next"][0] = json!("merged");
+        default["stages"][2]["outcomes"][0]["to"] = json!("merged");
+    }
     if matches!(
         state,
         "build-agent"
@@ -7263,7 +7341,8 @@ mod tests {
                     ..Env::default()
                 };
                 let (env, shot) = start_for_state(env, state);
-                assert!(shot.is_none(), "{state}");
+                assert!(shot.yard.is_none(), "{state}");
+                assert!(shot.directory.is_dir());
                 assert!(!env.socket.exists(), "{state}");
                 if matches!(*state, "setup" | "setup-terminal") {
                     // The canned doctor the second step stands with: two
@@ -7324,6 +7403,40 @@ mod tests {
             let yard = Yard::start();
             populate(&yard, state);
             let loaded = session::load(&yard.client(), "shot").unwrap();
+            // A person can open Lines from any shot, including a Build demo.
+            let mut ids = std::collections::BTreeSet::new();
+            ids.extend(loaded.parked.iter().map(|row| &row.bead));
+            ids.extend(loaded.asks.open.iter().map(|ask| &ask.bead));
+            ids.extend(history(&loaded).iter().map(|ask| &ask.bead));
+            ids.extend(loaded.arrivals.rows.iter().map(|row| &row.bead));
+            ids.extend(loaded.flows.unassigned.iter().map(|b| &b.bead));
+            for depot in &loaded.flows.depots {
+                ids.extend(depot.elsewhere.iter().map(|b| &b.bead));
+                for flow in &depot.flows {
+                    ids.extend(flow.landings.iter().map(|b| &b.bead));
+                    for stage in &flow.stages {
+                        ids.extend(stage.beads.iter().map(|b| &b.bead));
+                    }
+                }
+            }
+            let (mut model, _) =
+                crate::model::Model::new(loaded.clone(), crate::model::Mode::Timetable, None);
+            let client = yard.client();
+            for id in ids {
+                match client.bead(id) {
+                    Ok(bead) => {
+                        assert_eq!(&bead.id, id, "{state}");
+                        model.bead_loaded(bead);
+                    }
+                    Err(err) => model.bead_failed(id, &err.to_string()),
+                }
+                assert!(
+                    !model.notice.text.contains("no such method"),
+                    "{state}: {}",
+                    model.notice.text
+                );
+                assert!(model.has_bead(id), "{state}: missing {id}");
+            }
             assert_eq!(loaded.me, "jo", "{state}");
             if *state == "yard-agents-you-member" {
                 assert_ne!(loaded.me, loaded.operator, "{state}");
@@ -7827,11 +7940,25 @@ mod tests {
                 | "build-prompt-review"
                 | "build-command-card"
                 | "build-flow-card"
+                | "build-delete-held"
+                | "build-delete-confirm"
+                | "build-delete-confirm-shared"
+                | "build-deleted-toast"
                 | "build-plus-types"
                 | "build-plus-ready"
                 | "build-plus-pick"
                 | "build-typed"
                 | "build-typed-added" => {
+                    if matches!(
+                        *state,
+                        "build-delete-confirm"
+                            | "build-delete-confirm-shared"
+                            | "build-deleted-toast"
+                    ) {
+                        for id in ["yd-zulu", "yd-alpha", "footplate-p512"] {
+                            assert_eq!(yard.client().bead(id).unwrap().id, id, "{state}");
+                        }
+                    }
                     // The pane's flow is yardr's default, which the rich
                     // flows list, and its line is read through `Line`:
                     // five stages that fit the pane, or twelve whose runs
@@ -7871,6 +7998,89 @@ mod tests {
                             "{state}"
                         );
                     }
+                    if matches!(
+                        *state,
+                        "build-delete-confirm" | "build-delete-confirm-shared"
+                    ) {
+                        let question = crate::model::build_delete_question(
+                            &loaded.flows.depots,
+                            "yardr",
+                            &line.flows[0],
+                            "approved",
+                        )
+                        .unwrap();
+                        let shared = if state.ends_with("-shared") {
+                            "\nThe footplate depot uses this flow too. It changes there as well."
+                        } else {
+                            ""
+                        };
+                        assert_eq!(
+                            question,
+                            format!(
+                                "Delete approved?\nBeads that finish review will go straight to merged.{shared}"
+                            )
+                        );
+                    }
+                    if *state == "build-delete-held" {
+                        let (model, _) = crate::model::Model::new(
+                            loaded.clone(),
+                            crate::model::Mode::Decisions,
+                            None,
+                        );
+                        assert_eq!(
+                            model
+                                .build_delete_held("yardr", &line.flows[0], "review")
+                                .as_deref(),
+                            Some(
+                                "3 beads are still in review. Move them to another station first."
+                            )
+                        );
+                    }
+                    if *state == "build-delete-confirm" {
+                        // Run the very script both shot launchers install.
+                        let tmp = tempfile::tempdir().unwrap();
+                        let home = tmp
+                            .path()
+                            .join(format!("footplate-shot-{}-0", std::process::id()));
+                        fs::create_dir(&home).unwrap();
+                        std::os::unix::fs::symlink(yard.socket(), home.join("yard.sock")).unwrap();
+                        let set = |stages: &[crate::api::LineStage]| {
+                            let file = tmp.path().join("flow");
+                            fs::write(&file, crate::model::line_flow_json(stages)).unwrap();
+                            let out = std::process::Command::new("/bin/sh")
+                                .env_clear()
+                                .env("TMPDIR", tmp.path())
+                                .env("HOME", tmp.path())
+                                .env("PATH", "/usr/bin:/bin")
+                                .arg(concat!(
+                                    env!("CARGO_MANIFEST_DIR"),
+                                    "/scripts/shot-yardr.sh"
+                                ))
+                                .args(["flow", "set", "-f"])
+                                .arg(file)
+                                .args(["--json", "--actor=jo", "--", "default"])
+                                .output()
+                                .unwrap();
+                            assert!(out.status.success(), "{out:?}");
+                            yard.client().line("yardr").unwrap()
+                        };
+                        let flow = &line.flows[0];
+                        let removed = crate::model::without_stage(flow, "approved").unwrap();
+                        assert_eq!(set(&removed).flows[0].stages, removed);
+                        assert_eq!(set(&flow.stages), line);
+                        let mut events = yard
+                            .client()
+                            .events(20, std::time::Duration::from_secs(5))
+                            .unwrap();
+                        for seq in [21, 22] {
+                            let event = events.next().unwrap().unwrap();
+                            assert_eq!(
+                                (event.seq, event.kind.as_str(), event.text("flow")),
+                                (seq, "flow_set", "default")
+                            );
+                        }
+                        assert_eq!(yard.client().head().unwrap(), 22);
+                    }
                     let stages = &line.flows[0].stages;
                     let open = std::collections::HashSet::new();
                     // The pane at 1200 holds seven stops at the least step
@@ -7878,6 +8088,11 @@ mod tests {
                     let stops = crate::model::build_stops(stages, 7, &open);
                     let (exits, ways) = crate::model::build_routes(stages, &stops);
                     match *state {
+                        "build-deleted-toast" => {
+                            assert_eq!(stages.len(), 4);
+                            assert_eq!(stages[2].next, ["merged", "new"]);
+                            assert_eq!(stages[2].outcomes[0].to, "merged");
+                        }
                         "build-twelve" => {
                             assert_eq!(stages.len(), 12, "{state}");
                             assert_eq!(stops.len(), 7, "{state}");
@@ -7911,6 +8126,10 @@ mod tests {
                                     | "build-hover"
                                     | "build-added"
                                     | "build-flow-card"
+                                    | "build-delete-held"
+                                    | "build-delete-confirm"
+                                    | "build-delete-confirm-shared"
+                                    | "build-deleted-toast"
                                     | "build-plus-types"
                                     | "build-plus-ready"
                                     | "build-plus-pick"
@@ -9181,7 +9400,68 @@ mod tests {
 
     #[test]
     fn screenshot_yards_use_private_directories_and_remove_them_on_drop() {
-        let root = tempfile::tempdir().unwrap();
+        use crate::setup::{Yardr, standin};
+
+        // Run startup in its own process: both the environment and the
+        // shot's home belong to the whole run, including background work.
+        if std::env::var_os("SHOT_COMMAND_TEST").is_some() {
+            let dir = tempfile::tempdir().unwrap();
+            let machine = crate::fetch::Machine {
+                home: Some(dir.path().to_path_buf()),
+                path: dir.path().as_os_str().to_owned(),
+                ..Default::default()
+            };
+            let program = standin::make(&dir.path().join(".local/bin"));
+            let mut cli = Yardr {
+                program: machine.yardr().unwrap().0,
+                path: std::env::var_os("PATH").unwrap(),
+                home: None,
+                actor: None,
+            };
+            let refusal = "This demo can't change a real yard.";
+            assert_eq!(cli.run(&["up"], &[]).unwrap_err(), refusal);
+            assert!(standin::calls(&program).is_empty());
+
+            let (env, shot) = start_if_asked(Env::read());
+            assert!(env.socket.exists());
+            let home = env.socket.parent().unwrap().display();
+            let _ = machine.seen();
+            cli.run(&["up"], &[]).unwrap();
+            cli.home = Some(dir.path().join("other"));
+            cli.actor = Some("jo".into());
+            cli.run(&["down"], &[]).unwrap();
+            cli.run(&["flow", "set"], &["approved"]).unwrap();
+            assert_eq!(
+                standin::calls(&program),
+                [
+                    format!("[--version] [--home] [{home}]"),
+                    format!("[up] [--json] [--home] [{home}]"),
+                    format!("[down] [--json] [--home] [{home}] [--actor=jo]"),
+                    format!("[flow] [set] [--json] [--home] [{home}] [--actor=jo] [--] [approved]"),
+                ]
+            );
+            fs::remove_file(&program).unwrap();
+            assert!(machine.yardr().is_err());
+            assert!(cli.run(&["up"], &[]).is_err());
+            drop(shot);
+            assert_eq!(cli.run(&["up"], &[]).unwrap_err(), refusal);
+            return;
+        }
+
+        let root = tempfile::tempdir_in("/tmp").unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env_clear()
+            .env("HOME", root.path())
+            .env("TMPDIR", root.path())
+            .env("XDG_CONFIG_HOME", root.path().join("config"))
+            .env("XDG_STATE_HOME", root.path().join("state"))
+            .env("PATH", "/usr/bin:/bin")
+            .env("FOOTPLATE_SHOT", "build-rest")
+            .env("SHOT_COMMAND_TEST", "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
         let (first_socket, first) = ShotYard::start(root.path(), "plain").unwrap();
         let (second_socket, second) = ShotYard::start(root.path(), "run").unwrap();
         let first_directory = first_socket.parent().unwrap().to_path_buf();

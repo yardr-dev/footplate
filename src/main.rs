@@ -331,7 +331,7 @@ fn main() {
                 if let Some(exited) = webview::browser_exit() {
                     // A missing event must not strand the process. The
                     // next run sweeps any folder still in use at quit.
-                    // Leave room for gpui to shut down within two seconds.
+                    // End the wait at 1.25 s so gpui has time to shut down within two seconds.
                     let deadline = exited.clone();
                     let timeout = cx.spawn(async move |cx| {
                         cx.background_executor()

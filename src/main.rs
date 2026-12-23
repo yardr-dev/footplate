@@ -335,7 +335,7 @@ fn main() {
                     let deadline = exited.clone();
                     let timeout = cx.spawn(async move |cx| {
                         cx.background_executor()
-                            .timer(std::time::Duration::from_millis(1750))
+                            .timer(std::time::Duration::from_millis(1250))
                             .await;
                         let folder = webview::user_data_folder(
                             std::env::var_os("LOCALAPPDATA").as_deref(),
@@ -346,7 +346,7 @@ fn main() {
                             |text| eprintln!("{text}"),
                             crate::log::file().as_deref(),
                             &format!(
-                                "WebView2's browser process had not exited 1.75 s after \
+                                "WebView2's browser process had not exited 1.25 s after \
                                  the window closed; its folder {} is left for the next run",
                                 folder.display()
                             ),

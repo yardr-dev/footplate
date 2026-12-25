@@ -682,6 +682,11 @@ pub struct FlowStage {
 /// board and the flows can never disagree about it.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct FlowBead {
+    /// Work type, distinct from the worker's harness kind.
+    #[serde(default, rename = "type")]
+    pub bead_type: String,
+    #[serde(default)]
+    pub train: String,
     pub bead: String,
     /// The bead's own type, independent of the flow's routing filters.
     #[serde(default, rename = "type")]

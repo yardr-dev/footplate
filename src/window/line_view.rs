@@ -5,7 +5,7 @@ use super::{
     ask::section_head,
     renderer::{Painted, Request, Screen, Snapshot, Worker},
 };
-use crate::api::{Flow, FlowDepot};
+use crate::api::{Flow, FlowDepot, Line};
 use crate::model::{FlowView, Mode, Model, Selected};
 use crate::plugins::{self, Plugin};
 use crate::theme::{Palette, TYPE_META, TYPE_TITLE};
@@ -13,7 +13,7 @@ use gpui::{
     Context, Div, FontWeight, KeyBinding, MouseButton, Pixels, Point, Window, canvas, div,
     prelude::*, px, rems,
 };
-use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Sizable, button::Button, tooltip::Tooltip};
 use serde_json::json;
 use std::{
     sync::Arc,
@@ -24,6 +24,7 @@ pub(super) const CONTEXT: &str = "FootplateLineView";
 gpui::actions!(
     line_view,
     [
+        ToggleTour,
         PreviousWagon,
         NextWagon,
         OpenWagon,
@@ -39,6 +40,7 @@ gpui::actions!(
 
 pub(super) fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys([
+        KeyBinding::new("r", ToggleTour, Some(CONTEXT)),
         KeyBinding::new("left", PreviousWagon, Some(CONTEXT)),
         KeyBinding::new("right", NextWagon, Some(CONTEXT)),
         KeyBinding::new("enter", OpenWagon, Some(CONTEXT)),
@@ -55,7 +57,8 @@ pub(super) fn bind_keys(cx: &mut gpui::App) {
 }
 
 pub(super) fn actions(root: Div, cx: &mut Context<Footplate>) -> Div {
-    root.on_action(cx.listener(|this, _: &PreviousWagon, _, cx| this.step_wagon(false, cx)))
+    root.on_action(cx.listener(|this, _: &ToggleTour, _, cx| this.toggle_tour(cx)))
+        .on_action(cx.listener(|this, _: &PreviousWagon, _, cx| this.step_wagon(false, cx)))
         .on_action(cx.listener(|this, _: &NextWagon, _, cx| this.step_wagon(true, cx)))
         .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.panel.zoom([0., 0.], 100., cx)))
         .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.panel.zoom([0., 0.], -100., cx)))
@@ -68,6 +71,7 @@ pub(super) fn actions(root: Div, cx: &mut Context<Footplate>) -> Div {
             if p.failure.is_some() {
                 p.reset();
             } else {
+                p.stop_tour();
                 p.camera = FIT;
                 p.send();
             }
@@ -79,22 +83,52 @@ pub(super) fn actions(root: Div, cx: &mut Context<Footplate>) -> Div {
                 && let Some(at) = this.panel.cursor
                 && let Some((bead, _)) = frame.wagons.get(at)
             {
-                this.open_bead(bead.clone(), window, cx);
+                let bead = bead.clone();
+                if this.panel.tour.is_some() {
+                    this.panel.stop_tour();
+                    this.panel.send();
+                }
+                this.open_bead(bead, window, cx);
             }
         }))
 }
 
 // A projection of served stages, with numeric keys for same-named typed flows.
 // Titles, prompts, repository paths and connection details stay in the host.
-fn snapshot(depot: &FlowDepot, focus: Option<&Flow>) -> Option<Snapshot> {
+fn visible_flows<'a>(
+    depot: &'a FlowDepot,
+    focus: Option<&'a Flow>,
+) -> impl Iterator<Item = &'a Flow> {
+    depot.flows.iter().filter(move |flow| {
+        !flow.stages.is_empty()
+            && focus.is_none_or(|f| f.name == flow.name && f.flow_type == flow.flow_type)
+    })
+}
+
+fn snapshot(depot: &FlowDepot, focus: Option<&Flow>, line: Option<&Line>) -> Option<Snapshot> {
     let mut flows = vec![];
     let mut ids = std::collections::HashSet::new();
-    for flow in &depot.flows {
-        if flow.stages.is_empty()
-            || focus.is_some_and(|f| f.name != flow.name || f.flow_type != flow.flow_type)
-        {
-            continue;
-        }
+    for flow in visible_flows(depot, focus) {
+        // A link outside the selected flow must not reveal another bead ID.
+        let trains: std::collections::HashSet<_> = flow
+            .stages
+            .iter()
+            .flat_map(|s| &s.beads)
+            .filter(|b| b.bead_type == "train")
+            .map(|b| &b.bead)
+            .collect();
+        // Only project edges between the very stages this view can see.
+        // A stale or missing Line answer must not change the served order.
+        let graph = line.and_then(|l| {
+            l.flows.iter().find(|f| {
+                f.name == flow.name
+                    && f.flow_type == flow.flow_type
+                    && f.stages.len() == flow.stages.len()
+                    && f.stages
+                        .iter()
+                        .all(|s| flow.stages.iter().any(|other| other.stage == s.stage))
+            })
+        });
         let stages: Vec<_> = flow
             .stages
             .iter()
@@ -104,14 +138,45 @@ fn snapshot(depot: &FlowDepot, focus: Option<&Flow>) -> Option<Snapshot> {
                     .iter()
                     .map(|b| {
                         ids.insert(b.bead.clone());
-                        json!({"bead":b.bead,"tone":b.tone,"working":b.working})
+                        let mut row = json!({"bead":b.bead,"tone":b.tone,"working":b.working});
+                        if !b.bead_type.is_empty() {
+                            row["type"] = json!(b.bead_type);
+                        }
+                        if !b.train.is_empty() && trains.contains(&b.train) {
+                            row["train"] = json!(b.train);
+                        }
+                        row
                     })
                     .collect();
-                json!({
+                let mut stage = json!({
                     "stage": s.stage, "lamp": s.lamp,
                     "terminal": s.terminal, "human": s.human, "group": s.group,
                     "limit": s.limit, "taken": s.taken, "beads": beads
-                })
+                });
+                if let Some(node) =
+                    graph.and_then(|f| f.stages.iter().find(|other| other.stage == s.stage))
+                {
+                    // Only the public runner category, and only while Line
+                    // and Flows still agree on the representative group.
+                    if let Some(head) = node.route.as_ref().and_then(|r| r.chain.first())
+                        && !s.group.is_empty()
+                        && head.name == s.group
+                        && matches!(head.runner.as_str(), "herdr" | "manual" | "exec" | "peer")
+                    {
+                        stage["runner"] = json!(head.runner);
+                    }
+                    let visible = |name: &str| flow.stages.iter().any(|s| s.stage == name);
+                    stage["next"] =
+                        json!(node.next.iter().filter(|s| visible(s)).collect::<Vec<_>>());
+                    if let Some(done) = node
+                        .outcomes
+                        .iter()
+                        .find(|o| o.name == "done" && visible(&o.to))
+                    {
+                        stage["done"] = json!(done.to);
+                    }
+                }
+                stage
             })
             .collect();
         let landings: Vec<_> = flow
@@ -151,6 +216,7 @@ fn zoomed([z, x, y]: [f32; 3], [a, b]: [f32; 2], dy: f32) -> [f32; 3] {
 }
 
 struct Shown {
+    line_revision: Option<u64>,
     depot: FlowDepot,
     row: Selected,
     screen: Screen,
@@ -161,6 +227,8 @@ struct Shown {
 
 #[derive(Default)]
 pub(super) struct Panel {
+    landings: Option<(String, String)>,
+    tour: Option<Instant>,
     pub(super) plugin: Option<Arc<Plugin>>,
     screen: Option<Screen>,
     centre: Point<Pixels>,
@@ -190,6 +258,8 @@ impl Panel {
         self.reset();
     }
     fn reset(&mut self) {
+        self.landings = None;
+        self.tour = None;
         self.crop = None;
         self.animation = None;
         self.tick = None;
@@ -203,6 +273,11 @@ impl Panel {
         self.camera = FIT;
         self.failure = None;
     }
+    fn stop_tour(&mut self) {
+        if self.tour.take().is_some() {
+            self.generation += 1;
+        }
+    }
     fn send(&mut self) {
         self.animation = None;
         self.tick = None;
@@ -213,6 +288,7 @@ impl Panel {
                 screen: view.screen,
                 dark: view.dark,
                 camera: self.camera,
+                tour: self.tour.map(|t| t.elapsed().as_secs_f32()),
             };
             // The receiver reports why a worker stopped, even if the
             // first request races a refused launch.
@@ -222,6 +298,7 @@ impl Panel {
     fn zoom(&mut self, at: [f32; 2], dy: f32, cx: &mut Context<Footplate>) {
         let next = zoomed(self.camera, at, dy);
         if self.camera != next && self.requested.is_some() {
+            self.stop_tour();
             self.camera = next;
             self.send();
             cx.notify();
@@ -229,6 +306,7 @@ impl Panel {
     }
     fn pan(&mut self, x: f32, y: f32, cx: &mut Context<Footplate>) {
         if self.requested.is_some() && (x != 0. || y != 0.) {
+            self.stop_tour();
             self.camera[1] += x;
             self.camera[2] += y;
             self.send();
@@ -254,7 +332,12 @@ impl Panel {
         if self.animation.is_some() {
             return;
         }
-        let at = next_frame(self.tick.unwrap_or(p.started), Instant::now());
+        let previous = self.tick.unwrap_or(p.started);
+        let at = if self.tour.is_some() {
+            (previous + Duration::from_secs(1) / 24).max(Instant::now())
+        } else {
+            next_frame(previous, Instant::now())
+        };
         self.animation = Some(cx.spawn(async move |this, cx| {
             #[cfg(target_os = "macos")]
             cx.background_executor()
@@ -292,6 +375,9 @@ impl Panel {
                             }
                             this.plugins.refusal(&plugin, None);
                             panel.waiting = false;
+                            if picture.tour != Some(true) {
+                                panel.tour = None;
+                            }
                             panel.painted = Some(picture);
                             cx.notify();
                         }
@@ -531,12 +617,17 @@ impl Footplate {
         if same
             && let (Some(v), Some((depot, _))) = (previous, selected)
             && v.dark == palette.dark
+            && v.line_revision == model.line_revision_for(&depot.name)
             && depot == &v.depot
         {
             panel.animate(active, drawer, cx);
             return;
         }
+        if !same || drawer > 0. {
+            panel.landings = None;
+        }
         if !same {
+            panel.tour = None;
             panel.camera = FIT;
             panel.drag = None;
         }
@@ -551,7 +642,7 @@ impl Footplate {
             panel.reset();
             return;
         };
-        let Some(snapshot) = snapshot(depot, flow) else {
+        let Some(snapshot) = snapshot(depot, flow, model.line_read_for(&depot.name)) else {
             panel.reset();
             return;
         };
@@ -563,6 +654,7 @@ impl Footplate {
             panel.start(panel.plugin.clone().unwrap(), cx);
         }
         panel.requested = Some(Shown {
+            line_revision: model.line_revision_for(&depot.name),
             depot: depot.clone(),
             row: model.selected().unwrap().clone(),
             screen,
@@ -572,6 +664,24 @@ impl Footplate {
         });
         panel.send();
     }
+    fn toggle_tour(&mut self, cx: &mut Context<Self>) {
+        if self.drawer.is_some() {
+            return;
+        }
+        let panel = &mut self.panel;
+        if panel.tour.is_some() {
+            panel.stop_tour();
+        } else if panel.painted.as_ref().is_some_and(|p| p.tour.is_some()) {
+            panel.generation += 1;
+            panel.landings = None;
+            panel.tour = Some(Instant::now());
+        } else {
+            return;
+        }
+        panel.send();
+        cx.notify();
+    }
+
     fn step_wagon(&mut self, next: bool, cx: &mut Context<Self>) {
         let Some(p) = &self.panel.painted else {
             return;
@@ -614,6 +724,15 @@ impl Footplate {
         if panel.failure.is_some() && plugins::supported().is_ok() {
             keys.push(("0", "retry"));
         }
+        let tour = self.drawer.is_none() && frame.is_some_and(|p| p.tour.is_some());
+        let tour_label = if panel.tour.is_some() {
+            "End ride"
+        } else {
+            "Take a ride"
+        };
+        if tour {
+            keys.push(("r", tour_label));
+        }
         let head = div()
             .flex_none()
             .h(px(52.))
@@ -644,6 +763,15 @@ impl Footplate {
                             .child(id.clone())
                     }),
             )
+            .when(tour, |row| {
+                row.child(
+                    Button::new("view-tour")
+                        .small()
+                        .outline()
+                        .label(tour_label)
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_tour(cx))),
+                )
+            })
             .children(frame.map(|_| {
                 div()
                     .flex_none()
@@ -708,8 +836,16 @@ impl Footplate {
             }))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, e: &gpui::MouseDownEvent, _, _| {
-                    this.panel.drag = Some(e.position);
+                cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                    if this.panel.landings.take().is_some() {
+                        cx.notify();
+                    }
+                    if this.panel.tour.is_some() {
+                        this.panel.stop_tour();
+                        this.panel.send();
+                    } else {
+                        this.panel.drag = Some(e.position);
+                    }
                 }),
             )
             .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
@@ -791,6 +927,42 @@ impl Footplate {
                         .child(format!("+{extra}")),
                 );
             }
+            let visible: Vec<_> = selected
+                .map(|(depot, focus)| visible_flows(depot, focus).collect())
+                .unwrap_or_default();
+            for (area_id, (index, area)) in p.landing_areas.iter().enumerate() {
+                let index = *index;
+                let Some(flow) = visible.get(index) else {
+                    continue;
+                };
+                let key = (flow.name.clone(), flow.flow_type.clone());
+                let tip = format!("Recent landings · {}", flow.landings.len());
+                body = body.child(
+                    div()
+                        .id(("view-landings", area_id))
+                        .absolute()
+                        .left(area.left())
+                        .top(area.top())
+                        .w(area.size.width)
+                        .h(area.size.height)
+                        .cursor_pointer()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(gpui::transparent_black())
+                        .hover(move |s| s.border_color(palette.link))
+                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.panel.tour.is_some() {
+                                this.panel.stop_tour();
+                                this.panel.send();
+                            }
+                            this.panel.landings =
+                                (this.panel.landings.as_ref() != Some(&key)).then(|| key.clone());
+                            cx.notify();
+                        })),
+                );
+            }
             for (index, (id, area)) in p.wagons.iter().enumerate() {
                 let picked = panel.cursor == Some(index);
                 let w = area.size.width.max(px(24.));
@@ -818,9 +990,101 @@ impl Footplate {
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             if this.panel.can_open() {
+                                if this.panel.tour.is_some() {
+                                    this.panel.stop_tour();
+                                    this.panel.send();
+                                }
                                 this.open_bead(bead.clone(), window, cx)
                             }
                         })),
+                );
+            }
+            if self.drawer.is_none()
+                && let Some((name, kind)) = panel.landings.as_ref()
+                && let Some(index) = visible
+                    .iter()
+                    .position(|f| &f.name == name && &f.flow_type == kind)
+                && p.landing_areas.iter().any(|(i, _)| *i == index)
+                && let Some(flow) = visible.get(index)
+            {
+                let mut list = div().id("view-landings-list").min_h_0().overflow_y_scroll();
+                if flow.landings.is_empty() {
+                    list = list.child(
+                        div()
+                            .p_3()
+                            .text_color(palette.faint)
+                            .child("No landings in the last 24 hours"),
+                    );
+                }
+                for landing in &flow.landings {
+                    let id = landing.bead.clone();
+                    list = list.child(
+                        div()
+                            .id(gpui::SharedString::from(format!("landing-{id}")))
+                            .flex()
+                            .gap_2()
+                            .px_3()
+                            .py_2()
+                            .when(panel.can_open(), |row| {
+                                row.cursor_pointer().hover(move |s| s.bg(palette.hover))
+                            })
+                            .child(div().text_color(palette.faint).child(id.clone()))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(landing.title.clone()),
+                            )
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if this.panel.can_open() {
+                                    this.panel.landings = None;
+                                    this.open_bead(id.clone(), window, cx);
+                                }
+                            })),
+                    );
+                }
+                body = body.child(
+                    div()
+                        .absolute()
+                        .top_3()
+                        .right_3()
+                        .w(px((panel.screen.map_or(400., |s| s.w) - 24.).min(400.)))
+                        .max_h(px((panel.screen.map_or(400., |s| s.h) - 24.).min(460.)))
+                        .rounded_md()
+                        .shadow_md()
+                        .bg(palette.raised)
+                        .text_color(palette.text)
+                        .text_size(rems(TYPE_META))
+                        .border_1()
+                        .border_color(palette.strong)
+                        .flex()
+                        .flex_col()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_scroll(|_, _, cx| cx.stop_propagation())
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_between()
+                                .p_3()
+                                .border_b_1()
+                                .border_color(palette.line)
+                                .child(format!("Landed · last 24 hours · {}", flow.landings.len()))
+                                .child(
+                                    Button::new("landings-close")
+                                        .small()
+                                        .outline()
+                                        .label("Close")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.panel.landings = None;
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                        .child(list),
                 );
             }
         } else {
@@ -886,15 +1150,78 @@ mod tests {
             ]
         }))
         .unwrap();
-        let all = snapshot(&depot, None).unwrap();
+        let all = snapshot(&depot, None, None).unwrap();
         let flows = all.data["depots"][0]["flows"].as_array().unwrap();
         assert_eq!(flows.len(), 2);
         assert_ne!(flows[0]["label"], flows[1]["label"]);
         assert!(!all.data.to_string().contains("private"));
-        let only = snapshot(&depot, Some(&depot.flows[2])).unwrap();
+        let only = snapshot(&depot, Some(&depot.flows[2]), None).unwrap();
+        assert_eq!(
+            visible_flows(&depot, Some(&depot.flows[2]))
+                .next()
+                .unwrap()
+                .landings[0]
+                .bead,
+            "w-3"
+        );
         assert!(!only.beads.contains("w-1"));
         assert!(only.beads.contains("w-2") && only.beads.contains("w-3"));
-        assert!(snapshot(&depot, Some(&depot.flows[0])).is_none());
+        assert!(snapshot(&depot, Some(&depot.flows[0]), None).is_none());
+    }
+
+    #[test]
+    fn external_views_send_only_the_matching_runner_category() {
+        let depot: FlowDepot = serde_json::from_value(json!({"name":"lab","flows":[
+            {"name":"a","stages":[{"stage":"copy","group":"out"}]}
+        ]}))
+        .unwrap();
+        let mut line: Line = serde_json::from_value(json!({"depot":"lab","flows":[
+            {"name":"a","stages":[{"stage":"copy","route":{"id":"r","chain":[
+                {"name":"out","runner":"peer","yard":"private","cmd":"private"}
+            ]}}]}
+        ]}))
+        .unwrap();
+        let project = |line: &Line| {
+            snapshot(&depot, None, Some(line)).unwrap().data["depots"][0]["flows"][0]["stages"][0]
+                .clone()
+        };
+        let stage = project(&line);
+        assert_eq!(stage["runner"], "peer");
+        assert!(!stage.to_string().contains("private"));
+        line.flows[0].stages[0].route.as_mut().unwrap().chain[0].name = "other".into();
+        assert!(project(&line).get("runner").is_none());
+    }
+
+    #[test]
+    fn external_views_only_send_edges_between_visible_stages() {
+        let depot: FlowDepot = serde_json::from_value(json!({"name":"lab","flows":[
+            {"name":"default","stages":[{"stage":"new"},{"stage":"end"}]}
+        ]}))
+        .unwrap();
+        let line:Line=serde_json::from_value(json!({"depot":"lab","flows":[
+            {"name":"default","stages":[{"stage":"new","next":["end","private"],"outcomes":[{"name":"done","to":"end"}]},{"stage":"end"}]}
+        ]})).unwrap();
+        let snap = snapshot(&depot, None, Some(&line)).unwrap();
+        let first = &snap.data["depots"][0]["flows"][0]["stages"][0];
+        assert_eq!(first["next"], json!(["end"]));
+        assert_eq!(first["done"], "end");
+        assert!(!snap.data.to_string().contains("private"));
+    }
+
+    #[test]
+    fn external_views_limit_train_links_to_the_selected_flow() {
+        let depot: FlowDepot = serde_json::from_value(json!({"name":"lab","flows":[
+            {"name":"a","stages":[{"stage":"new","beads":[
+                {"bead":"a","type":"train"},{"bead":"b","type":"bug","train":"a"},
+                {"bead":"c","type":"feature","train":"private"}]}]},
+            {"name":"b","stages":[{"stage":"new","beads":[{"bead":"private","type":"train"}]}]}
+        ]}))
+        .unwrap();
+        let snap = snapshot(&depot, Some(&depot.flows[0]), None).unwrap();
+        let rows = &snap.data["depots"][0]["flows"][0]["stages"][0]["beads"];
+        assert_eq!(rows[1]["type"], "bug");
+        assert_eq!(rows[1]["train"], "a");
+        assert!(!snap.data.to_string().contains("private"));
     }
 
     #[test]

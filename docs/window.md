@@ -2562,7 +2562,9 @@ What the system asks:
   nothing: `notify-send` has no way back into a running program. The sound
   is the one your desktop's sound theme has for a new message
   (`message-new-instant`), and the desktop's notification service plays it.
-  Some services play no sound (mako and dunst among them): there the
+  With a silent one footplate asks the service to play nothing, also where
+  the desktop has a sound of its own for each notification. Some services
+  play no sound (mako and dunst among them): there the
   notification shows, and stays silent whatever you choose.
 - On another system, Windows among them, nothing is shown and nothing
   sounds, and the settings say so.

@@ -5503,7 +5503,13 @@ impl Footplate {
         if settings == self.settings {
             return;
         }
-        if settings.notifications != self.settings.notifications {
+        // What waits to be told of is dropped where the person changed what
+        // they want told of. A sound chosen meanwhile drops nothing: the
+        // waiting notification goes by it.
+        if !settings
+            .notifications
+            .tells_the_same(&self.settings.notifications)
+        {
             self.burst.clear();
             self.burst_generation = self.burst_generation.wrapping_add(1);
         }
@@ -6742,6 +6748,7 @@ impl Footplate {
                             );
                         let sound = Checkbox::new(SharedString::from(format!("sound {name}")))
                             .label("sound")
+                            .accessibility_label(format!("sound for {name}"))
                             .checked(notify.sounds(kind))
                             .tab_stop(false)
                             .debug_selector(move || format!("sound {name}"))

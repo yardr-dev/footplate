@@ -368,8 +368,13 @@ pub fn system() -> Box<dyn System> {
 #[cfg(any(target_os = "linux", test))]
 const SOUND: &str = "--hint=string:sound-name:message-new-instant";
 
-/// The arguments `notify-send` shows `telling` with, and with [`SOUND`] where
-/// `sound` says so. The summary is plain
+/// What asks a Linux desktop to play nothing with a notification: some play a
+/// sound of their own with each one that does not say so.
+#[cfg(any(target_os = "linux", test))]
+const SILENT: &str = "--hint=boolean:suppress-sound:true";
+
+/// The arguments `notify-send` shows `telling` with: [`SOUND`] among them
+/// where `sound` says so, else [`SILENT`]. The summary is plain
 /// text to every notification service; the body is markup to most, so the
 /// characters that would start markup are escaped. After `--` nothing is an
 /// option, whatever a mail begins with. The icon is the one the taskbar's
@@ -381,15 +386,18 @@ pub fn notify_send(telling: &Telling, sound: bool) -> Vec<String> {
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;");
-    let mut arguments = vec![
+    let hint = match sound {
+        true => SOUND,
+        false => SILENT,
+    };
+    vec![
         format!("--app-name={}", crate::NAME),
         format!("--icon={}", crate::NAME),
-    ];
-    if sound {
-        arguments.push(SOUND.to_string());
-    }
-    arguments.extend(["--".to_string(), telling.title.clone(), body]);
-    arguments
+        hint.to_string(),
+        "--".to_string(),
+        telling.title.clone(),
+        body,
+    ]
 }
 
 #[cfg(all(target_os = "linux", not(test)))]
@@ -970,6 +978,7 @@ mod tests {
             [
                 "--app-name=footplate",
                 "--icon=footplate",
+                "--hint=boolean:suppress-sound:true",
                 "--",
                 "--urgency=critical",
                 "&lt;a href=\"https://example.net\"&gt;look&lt;/a&gt; &amp; &lt;b&gt;see&lt;/b&gt;",

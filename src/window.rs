@@ -38640,7 +38640,12 @@ yardr.dev
         cx.simulate_keystrokes("secondary-,");
         yard.emit(&mail_event(25, "yardmaster", "Shall I go on?"));
         wait(cx, "the mail", |cx| texts(&view, cx).len() == 4);
+        // A sound chosen while it waits to be told of does not drop it.
+        click_on(cx, "settings section notifications");
+        click_on(cx, "sound mail");
         assert_eq!(told.shown(cx).len(), 1);
+        assert!(told.sounded.get());
+        click_on(cx, "sound mail");
         cx.simulate_keystrokes("secondary-,");
 
         // In front on another conversation: a burst is one notification.

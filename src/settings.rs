@@ -723,6 +723,12 @@ impl Notify {
         self
     }
 
+    /// Whether `other` tells of the same news, whatever has a sound.
+    pub fn tells_the_same(&self, other: &Notify) -> bool {
+        let told = |n: &Notify| (n.on, n.mail, n.decisions, n.notices);
+        told(self) == told(other)
+    }
+
     /// Whether news of `kind` is told of with a sound; whether it is told of
     /// at all is `tells`.
     pub fn sounds(&self, kind: Kind) -> bool {

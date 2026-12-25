@@ -11476,8 +11476,15 @@ yardr.dev
         open(cx, &pathed, &downloads.join(format!("{pathed}.gif")));
 
         // Bytes that are not what the type says are saved and not opened, and
-        // neither is the copy that Save wrote of them.
-        for (press, name) in [("open", "plan.pdf"), ("save", "plan (2).pdf")] {
+        // neither is the copy that Save wrote of them: Open says so again, and
+        // neither asks for the file again nor writes another copy.
+        for (press, name) in [
+            ("open", "plan.pdf"),
+            ("open", "plan.pdf"),
+            ("save", "plan (2).pdf"),
+            ("open", "plan (2).pdf"),
+        ] {
+            view.update(cx, |v, cx| v.done(String::new(), cx));
             click_on(cx, &format!("file {press} {liar}"));
             let path = downloads.join(name);
             wait(cx, "the file that is no PDF saved", |cx| {
@@ -11489,11 +11496,10 @@ yardr.dev
                 press == "open"
             );
         }
-        click_on(cx, &format!("file open {liar}"));
-        wait(cx, "the third copy", |_| {
-            downloads.join("plan (3).pdf").is_file()
-        });
         cx.run_until_parked();
+        assert!(!downloads.join("plan (3).pdf").exists());
+        let fetched = yard.blobs_asked().iter().filter(|h| **h == liar).count();
+        assert_eq!(fetched, 2);
         assert_eq!(opened.borrow().len(), 5);
     }
 
@@ -13902,7 +13908,9 @@ yardr.dev
         let films = |view: &Entity<Footplate>, cx: &mut VisualTestContext, hash: &str| {
             view.read_with(cx, |v, _| match v.copies.get(hash) {
                 Some(SavedCopy::Fetching) => "fetching".to_string(),
-                Some(SavedCopy::Saved(path)) => path.display().to_string(),
+                Some(SavedCopy::Saved(path) | SavedCopy::NotOpened(path)) => {
+                    path.display().to_string()
+                }
                 None => String::new(),
             })
         };

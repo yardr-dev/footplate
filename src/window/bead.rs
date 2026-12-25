@@ -69,6 +69,16 @@ fn names_a_blob(hash: &str) -> bool {
 /// not of the type the yard named (`save::holds`).
 const NOT_ITS_TYPE: &str = "not opened: what it holds is not what its type says";
 
+/// What the window says of a file saved at `path`.
+fn saved_to(path: &Path) -> String {
+    format!("saved to {}", path.display())
+}
+
+/// What the window says of a file saved at `path` that Open does not open.
+fn not_opened(path: &Path) -> String {
+    format!("{}, {NOT_ITS_TYPE}", saved_to(path))
+}
+
 /// How long the person's own mail takes to rise in as it is sent, in
 /// milliseconds: quick, a nod to the press and no more.
 const RISE_MS: u64 = 120;
@@ -1786,15 +1796,17 @@ impl Footplate {
                         .await;
                     this.update(cx, |this, cx| match saved {
                         Ok(path) => {
-                            let said = format!("saved to {}", path.display());
                             if !held {
-                                this.forget_copy(copy);
-                                return match open {
-                                    true => this.notice(format!("{said}, {NOT_ITS_TYPE}"), cx),
-                                    false => this.done(said, cx),
-                                };
+                                match open {
+                                    true => this.notice(not_opened(&path), cx),
+                                    false => this.done(saved_to(&path), cx),
+                                }
+                                if let Some(hash) = copy {
+                                    this.copies.insert(hash, SavedCopy::NotOpened(path));
+                                }
+                                return;
                             }
-                            this.done(said, cx);
+                            this.done(saved_to(&path), cx);
                             if let Some(hash) = copy {
                                 if open {
                                     this.open_copy(&path, cx);
@@ -1837,6 +1849,7 @@ impl Footplate {
         match self.copies.get(&file.hash) {
             Some(SavedCopy::Fetching) => {}
             Some(SavedCopy::Saved(path)) if path.is_file() => self.open_copy(path, cx),
+            Some(SavedCopy::NotOpened(path)) if path.is_file() => self.notice(not_opened(path), cx),
             _ => self.save_file(file, true, cx),
         }
     }

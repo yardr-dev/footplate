@@ -70,10 +70,11 @@ pub fn is_mp4(path: &Path) -> bool {
 }
 
 /// The types of a mail's file that the system may be asked to open, each
-/// with the endings it is opened under: documents and pictures that hold
-/// nothing to run. A PNG and a JPEG are not here, since the window draws them
-/// itself. A page, an SVG, an archive and an office file are left out on
-/// purpose, since each can carry what runs.
+/// with the endings it is opened under: documents and pictures that a program
+/// shows and the system does not run. A PDF can carry a script, which is its
+/// reader's to hold back. A PNG and a JPEG are not here, since the window
+/// draws them itself. A page, an SVG, an archive and an office file are left
+/// out on purpose, since what they carry runs with more freedom.
 const OPENED: [(&str, &[&str]); 4] = [
     ("application/pdf", &["pdf"]),
     ("image/gif", &["gif"]),
@@ -99,25 +100,65 @@ pub fn opens(mime: &str, name: &str) -> bool {
 
 /// Whether `bytes` are what the type `mime` of `OPENED` says, read from the
 /// bytes themselves: some systems pick the program by what a file holds and
-/// not by its name, and the type is only what the yard passed on. A text is
-/// UTF-8 with no control character but its line breaks and tabs, and does not
-/// start as a script, as markup or as a desktop entry does.
+/// not by its name, and the type is only what the yard passed on. A text is in
+/// any encoding, since an old one is a text all the same, has no NUL, which
+/// what is no text has, and does not start as a script, as a page or a drawing
+/// or as a desktop entry does (`starts_as_text`).
 pub fn holds(mime: &str, bytes: &[u8]) -> bool {
     match mime.split(';').next().unwrap_or_default().trim() {
         "application/pdf" => bytes.starts_with(b"%PDF-"),
         "image/gif" => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
         "image/webp" => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"),
-        "text/plain" => std::str::from_utf8(bytes).is_ok_and(|text| {
-            let start = text.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
-            !["#!", "<", "[Desktop Entry]"]
-                .iter()
-                .any(|head| start.starts_with(head))
-                && !text
-                    .chars()
-                    .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t' | '\x0c'))
-        }),
+        "text/plain" => {
+            let text = text_of(bytes);
+            !text.contains('\0') && starts_as_text(&text)
+        }
         _ => false,
     }
+}
+
+/// `bytes` read as a text: UTF-16 where they begin with its mark, as Windows
+/// writes it, else UTF-8 with a mark for each byte that is none.
+fn text_of(bytes: &[u8]) -> String {
+    let units = |read: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = bytes[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| read(*pair))
+            .collect();
+        String::from_utf16_lossy(&units)
+    };
+    match bytes {
+        [0xff, 0xfe, ..] => units(u16::from_le_bytes),
+        [0xfe, 0xff, ..] => units(u16::from_be_bytes),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
+/// Whether `text` starts as none of what a system runs or a browser draws: a
+/// script, a desktop entry, a page or a drawing. A `<` alone is none of them:
+/// a quoted mail begins with an address in angle brackets.
+fn starts_as_text(text: &str) -> bool {
+    let start: String = text
+        .trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+        .chars()
+        .take(20)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    ![
+        "#!",
+        "[desktop entry]",
+        "<!",
+        "<?",
+        "<html",
+        "<head",
+        "<body",
+        "<script",
+        "<svg",
+    ]
+    .iter()
+    .any(|head| start.starts_with(head))
 }
 
 /// The name the picture `hash` is saved under: the name its file was sent
@@ -386,8 +427,21 @@ mod tests {
                 false,
             ),
             ("text/plain; charset=utf-8", b"a\0b", false),
-            ("text/plain; charset=utf-8", b"\x1b[2J", false),
-            ("text/plain; charset=utf-8", &[0xff, 0xfe, b'a', 0], false),
+            ("text/plain; charset=utf-8", b"\n<!DOCTYPE html>", false),
+            ("text/plain; charset=utf-8", b"<HTML>", false),
+            // A log with colours, a text of an older encoding, a quoted mail
+            // and what Windows writes as Unicode are texts.
+            ("text/plain; charset=utf-8", b"\x1b[32mok\x1b[0m\n", true),
+            ("text/plain; charset=utf-8", b"caf\xe9\n", true),
+            (
+                "text/plain; charset=utf-8",
+                b"<jo@example.net> wrote:\n",
+                true,
+            ),
+            ("text/plain; charset=utf-16le", b"\xff\xfea\0b\0", true),
+            ("text/plain; charset=utf-16be", b"\xfe\xff\0a\0b", true),
+            ("text/plain; charset=utf-16le", b"\xff\xfe#\0!\0", false),
+            ("text/plain; charset=utf-16le", b"\xff\xfea\0\0\0", false),
             // A type the list has not holds nothing to open.
             ("text/html; charset=utf-8", b"<p>", false),
             ("application/zip", b"PK\x03\x04", false),

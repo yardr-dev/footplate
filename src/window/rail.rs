@@ -37,6 +37,10 @@ pub(crate) enum SavedCopy {
     /// Where it was written, under a name the system may be asked to open
     /// (`save::is_mp4` for a film, `save::opens` for a mail's file).
     Saved(PathBuf),
+    /// Where it was written, but not to be opened: its bytes are not of its
+    /// type (`save::holds`). Kept so that a second press says so again and
+    /// writes no second copy.
+    NotOpened(PathBuf),
 }
 
 impl Picture {

@@ -563,6 +563,7 @@ mod proof {
         Ok((w, h, head))
     }
 
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn launch_frame(
         out: &mut impl Read,
         capture: bool,

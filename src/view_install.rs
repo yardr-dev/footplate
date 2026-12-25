@@ -563,6 +563,20 @@ mod proof {
         Ok((w, h, head))
     }
 
+    fn launch_frame(
+        out: &mut impl Read,
+        capture: bool,
+    ) -> Result<(u64, u64, serde_json::Value, Option<Vec<u8>>)> {
+        if capture {
+            let mut pixels = Vec::new();
+            let (width, height, head) = frame(out, &mut pixels)?;
+            Ok((width, height, head, Some(pixels)))
+        } else {
+            let (width, height, head) = frame(out, &mut io::sink())?;
+            Ok((width, height, head, None))
+        }
+    }
+
     #[test]
     fn frame_requires_all_pixels_and_a_safe_size() {
         fn encoded<const N: usize>(size: [u64; N], pixels: &[u8]) -> Vec<u8> {
@@ -587,10 +601,11 @@ mod proof {
         assert!(whole(encoded([1, 1, 1], &[0; 4])).is_err());
         assert!(whole(encoded([u64::MAX, 2], &[])).is_err());
         // It hands on the pixels it read, those and no more.
-        let mut pixels = Vec::new();
         let sent = encoded([2, 1], &[1, 2, 3, 4, 5, 6, 7, 8, 9]);
-        frame(&mut Cursor::new(sent), &mut pixels).unwrap();
-        assert_eq!(pixels, [1, 2, 3, 4, 5, 6, 7, 8]);
+        let (_, _, _, pixels) = launch_frame(&mut Cursor::new(sent.clone()), true).unwrap();
+        assert_eq!(pixels.unwrap(), [1, 2, 3, 4, 5, 6, 7, 8]);
+        let (_, _, _, pixels) = launch_frame(&mut Cursor::new(sent), false).unwrap();
+        assert!(pixels.is_none());
     }
 
     fn fetch(from: &str) -> Result<Vec<u8>> {
@@ -650,12 +665,13 @@ mod proof {
                 input.write_all(b"\n")?;
             }
             input.flush()?;
-            // Kept in memory, so that writing the file is no part of the time.
-            let mut pixels = Vec::new();
-            let (w, h, head) = frame(view.child.stdout.as_mut().unwrap(), &mut pixels)?;
+            // Kept in memory only when requested, so writing the file is no
+            // part of the time and ordinary proof runs do not buffer frames.
+            let (w, h, head, pixels) =
+                launch_frame(view.child.stdout.as_mut().unwrap(), plan.frame.is_some())?;
             let elapsed = ms(begin);
-            if let Some(path) = &plan.frame {
-                fs::write(path, &pixels)?;
+            if let (Some(path), Some(pixels)) = (&plan.frame, pixels) {
+                fs::write(path, pixels)?;
             }
             drop(input);
             let exit = view.child.wait()?;

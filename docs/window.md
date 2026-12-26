@@ -161,8 +161,7 @@ in its pane. The foot says where a paired phone reaches the yard
 (`Connected to my.yardr.dev as jo/airy`), or why the window cannot tell.
 
 While the yard is not connected to an edge, no phone could scan its code, and
-Pair a phone opens "Use it from your phone" instead, the pane
-[setup](yards.md#setting-up-a-yard-here) ends in. Its parts stand in order,
+Pair a phone opens "Use it from your phone" instead. Its parts stand in order,
 and a finished one is one line:
 
 - An account at my.yardr.dev: Make a free account opens its sign-up page, and

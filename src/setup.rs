@@ -346,92 +346,6 @@ impl Yardr {
         }
         Ok(info)
     }
-
-    /// Makes `dir` a depot called `name` and sets it up from the yard's
-    /// pack. What the import still asks for is answered as the first run
-    /// does: a group of agents works on `harness`, and a group of people
-    /// is anyone, but for the decisions, which are the `operator`'s.
-    pub fn depot(
-        &self,
-        name: &str,
-        dir: &Path,
-        base: Option<&str>,
-        harness: &str,
-        operator: &str,
-    ) -> Result<(), String> {
-        let dir = dir.to_str().ok_or("The folder's path is no text.")?;
-        let base = base.map(|base| format!("--base={base}"));
-        let mut words = vec!["depot", "add"];
-        words.extend(base.as_deref());
-        self.run(&words, &[name, dir])?.done("depot add")?;
-
-        let mut answers: Vec<String> = Vec::new();
-        // The import asks for what it lacks, and for nothing twice: a few
-        // rounds answer it, or it is asking for what is not known here.
-        for _ in 0..4 {
-            let mut words = vec!["depot", "init", "--yes"];
-            words.extend(answers.iter().map(String::as_str));
-            let ran = self.run(&words, &[name])?;
-            let missing = match ran.json.get("missing").and_then(Value::as_array) {
-                Some(missing) if ran.status == 2 => missing.clone(),
-                _ => return ran.done("depot init").map(|_| ()),
-            };
-            let before = answers.len();
-            for flag in missing.iter().filter_map(Value::as_str) {
-                let answer = answer(flag, harness, operator).ok_or_else(|| {
-                    format!("yardr asks for something footplate has no answer to: {flag}")
-                })?;
-                for word in answer {
-                    if !answers.contains(&word) || word.starts_with("--") {
-                        answers.push(word);
-                    }
-                }
-            }
-            if answers.len() == before {
-                break;
-            }
-        }
-        Err("yardr went on asking for the depot's groups, and the depot is not set up.".to_string())
-    }
-
-    /// Creates the first bead and hands it to the builders. Its id.
-    pub fn bead(&self, depot: &str, title: &str, goal: &str) -> Result<String, String> {
-        let depot = format!("--depot={depot}");
-        let created = self
-            .run(&["bead", "create", &depot, "-b", goal], &[title])?
-            .done("bead create")?;
-        let id = created
-            .get("id")
-            .and_then(Value::as_str)
-            .ok_or("yardr created a bead and did not say which.")?
-            .to_string();
-        self.run(&["bead", "advance", "--to=new"], &[&id])?
-            .done("bead advance")?;
-        Ok(id)
-    }
-
-    /// Has `operator` told when a bead of `depot` lands.
-    pub fn subscribe(&self, operator: &str, depot: &str) -> Result<(), String> {
-        let depot = format!("--where=depot={depot}");
-        self.run(&["subscribe", "--done", &depot], &[operator, "yardr"])?
-            .done("subscribe")
-            .map(|_| ())
-    }
-}
-
-/// The flag that answers one entry of the import's `missing`, which is
-/// `--<flag> <name>=<what is wanted>`: the flag and the name are kept, and
-/// the answer put after the `=`.
-fn answer(missing: &str, harness: &str, operator: &str) -> Option<[String; 2]> {
-    let (flag, rest) = missing.split_once(' ')?;
-    let (name, _) = rest.split_once('=')?;
-    let value = match flag {
-        "--bind" => harness,
-        "--members" if name == "decisions" => operator,
-        "--members" => "",
-        _ => return None,
-    };
-    Some([flag.to_string(), format!("{name}={value}")])
 }
 
 /// `yardr doctor --json`, of which the machine's programs are read.
@@ -1161,7 +1075,7 @@ pub struct OperatorSettings {
     pub note: String,
 }
 
-/// What the person said of the yard to create.
+/// The yard to create.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Form {
     pub operator: String,
@@ -1170,6 +1084,21 @@ pub struct Form {
     pub model: String,
     pub style: String,
     pub about: String,
+}
+
+/// Who the operator of a new yard is, for the person whose login is `login`:
+/// that name, and `me` where there is none, or one that yardr would refuse as
+/// a user's (`jo@corp.example`), since nothing here asks for another.
+pub fn operator_name(login: &str) -> String {
+    let taken = login.len() <= 64
+        && login.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && login
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/'));
+    match taken {
+        true => login.to_string(),
+        false => "me".to_string(),
+    }
 }
 
 /// `yardr up --json`.
@@ -1485,80 +1414,6 @@ pub struct Uninstalled {
     /// The manager had it, and has stopped what it ran.
     #[serde(default)]
     pub unloaded: bool,
-}
-
-/// The base branch to offer for the folder `dir`: the branch it has
-/// checked out, where it is a git checkout. None is a folder that is none,
-/// which becomes a depot of the plain kind. git is asked two things, both
-/// of which only read, and nothing where no repository is on the disk: a Mac
-/// without Apple's tools answers any question to git with their installer.
-pub fn branch_of(dir: &Path, path: &OsStr) -> Option<String> {
-    if !in_repository(dir) {
-        return None;
-    }
-    let git = |args: &[&str]| {
-        let out = Command::new("git")
-            // Nothing of the folder's own configuration is to start a
-            // program for a question about its branch.
-            .args(["-c", "core.fsmonitor=false", "-C"])
-            .arg(dir)
-            .args(args)
-            .env("PATH", path)
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()?;
-        out.status
-            .success()
-            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
-    };
-    if git(&["rev-parse", "--is-inside-work-tree"])? != "true" {
-        return None;
-    }
-    git(&["branch", "--show-current"])
-}
-
-/// Whether `dir` or a folder it is in has a `.git`: a directory, or the file
-/// a worktree has. Read from the disk, for where git is not there to ask.
-fn in_repository(dir: &Path) -> bool {
-    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
-    dir.ancestors().any(|dir| dir.join(".git").exists())
-}
-
-/// Whether `dir` is in a git repository and git does not run here, which
-/// [`branch_of`] cannot tell from a plain folder. git is run, and not only
-/// looked for: a Mac without Apple's tools has a `/usr/bin/git` that only
-/// asks for them.
-pub fn wants_git(dir: &Path, path: &OsStr) -> bool {
-    let runs = || {
-        Command::new("git")
-            .arg("--version")
-            .env("PATH", path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
-    };
-    in_repository(dir) && !runs()
-}
-
-/// The name a folder's depot gets to begin with: the folder's, in small
-/// letters, with what is no letter, digit, `-` or `_` as a `-`.
-pub fn depot_name(dir: &Path) -> String {
-    let name = dir
-        .file_name()
-        .map(|name| name.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    let name: String = name
-        .chars()
-        .map(|c| match c.is_alphanumeric() || matches!(c, '-' | '_') {
-            true => c,
-            false => '-',
-        })
-        .collect();
-    name.trim_matches('-').to_string()
 }
 
 /// Asks Apple's own installer for the command line tools, git among them:
@@ -2835,54 +2690,6 @@ mod tests {
             ["herdr: herdr is not on PATH. Install herdr."]
         );
 
-        standin::answers(
-            &program,
-            "depot-add",
-            0,
-            &json!({"name": "essays", "kind": "git"}),
-        );
-        standin::answers(
-            &program,
-            "depot-init.1",
-            2,
-            &json!({
-            "error": "depot init cannot ask without a terminal",
-            "missing": ["--bind builders=<kind>[:<model>]", "--bind reviewers=<kind>[:<model>]",
-                        "--members backlog=<users>", "--members decisions=<users>"]}),
-        );
-        standin::answers(
-            &program,
-            "depot-init",
-            0,
-            &json!({"result": {"created": 9}}),
-        );
-        let folder = dir.path().join("My Essays");
-        yardr
-            .depot("essays", &folder, Some("main"), "claude", "Jo")
-            .unwrap();
-
-        standin::answers(
-            &program,
-            "bead-create",
-            0,
-            &json!({"id": "essays-1a2b", "stage": "backlog"}),
-        );
-        standin::answers(
-            &program,
-            "bead-advance",
-            0,
-            &json!({"id": "essays-1a2b", "stage": "new"}),
-        );
-        assert_eq!(
-            yardr
-                .bead("essays", "-rf is a title", "Done when it reads well.")
-                .unwrap(),
-            "essays-1a2b"
-        );
-        standin::answers(&program, "subscribe", 0, &json!([]));
-        yardr.subscribe("Jo", "essays").unwrap();
-
-        let answers = "[--bind] [builders=claude] [--bind] [reviewers=claude] [--members] [backlog=] [--members] [decisions=Jo]";
         assert_eq!(
             standin::calls(&program),
             [
@@ -2890,17 +2697,6 @@ mod tests {
                     "[init] [--harness=claude] [--operator=Jo] [--yardmaster=yardmaster] [--style=guide] [--about=$(touch /tmp/x); `id`] {tail}"
                 ),
                 format!("[up] {tail}"),
-                format!(
-                    "[depot] [add] [--base=main] {tail} [--] [essays] [{}]",
-                    folder.display()
-                ),
-                format!("[depot] [init] [--yes] {tail} [--] [essays]"),
-                format!("[depot] [init] [--yes] {answers} {tail} [--] [essays]"),
-                format!(
-                    "[bead] [create] [--depot=essays] [-b] [Done when it reads well.] {tail} [--] [-rf is a title]"
-                ),
-                format!("[bead] [advance] [--to=new] {tail} [--] [essays-1a2b]"),
-                format!("[subscribe] [--done] [--where=depot=essays] {tail} [--] [Jo] [yardr]"),
             ]
         );
     }
@@ -3167,10 +2963,10 @@ mod tests {
         );
     }
 
-    /// What yardr refuses is said in its words, and an import that asks
-    /// for what footplate has no answer to is not answered with a guess.
+    /// What yardr refuses is said in its words, and what is no JSON is not
+    /// shown as it came.
     #[test]
-    fn a_refusal_is_yardr_s_words_and_an_unknown_question_ends_the_import() {
+    fn a_refusal_is_yardr_s_words() {
         let dir = tempfile::tempdir().unwrap();
         let yardr = yardr(dir.path());
         standin::answers(
@@ -3185,23 +2981,6 @@ mod tests {
         };
         assert_eq!(yardr.init(&form).unwrap_err(), "unknown harness \"hal\"");
 
-        standin::answers(&yardr.program, "depot-add", 0, &json!({"name": "essays"}));
-        standin::answers(
-            &yardr.program,
-            "depot-init",
-            2,
-            &json!({
-            "error": "depot init cannot ask without a terminal", "missing": ["--line <name>"]}),
-        );
-        let refused = yardr.depot("essays", dir.path(), None, "claude", "jo");
-        assert_eq!(
-            refused.unwrap_err(),
-            "yardr asks for something footplate has no answer to: --line <name>"
-        );
-        // A dir depot has no base.
-        assert!(standin::calls(&yardr.program)[1].starts_with("[depot] [add] [--json]"));
-
-        // What is no JSON is not shown as it came.
         std::fs::write(dir.path().join("answers/up.json"), "<html>").unwrap();
         assert!(
             yardr
@@ -3272,14 +3051,6 @@ mod tests {
                 }
             );
             yardr.set_operator("guide", "-a line that starts with a dash")?;
-            let folder = home.parent().unwrap().join("My Essays");
-            std::fs::create_dir_all(&folder).map_err(|err| err.to_string())?;
-            let name = depot_name(&folder);
-            let base = branch_of(&folder, &yardr.path);
-            yardr.depot(&name, &folder, base.as_deref(), "claude", "Jo")?;
-            let bead = yardr.bead(&name, "-a first draft", "Done when it reads well.")?;
-            assert!(bead.starts_with(&name), "{bead}");
-            yardr.subscribe("Jo", &name)?;
             let doctor = yardr.doctor()?;
             assert!(doctor.yard);
             assert_eq!(doctor.yardmaster(), Some("yardmaster"));
@@ -4020,38 +3791,21 @@ mod tests {
         }
     }
 
-    /// The base branch of a folder is the one it has checked out, and a
-    /// folder that is no checkout has none. Where git is not on the PATH, a
-    /// repository, and a folder in one, is told from a plain folder.
+    /// The operator of a new yard is the login name where yardr takes it as
+    /// a user's, and `me` where it is empty or would be refused.
     #[test]
-    fn a_folder_s_branch_is_read_from_git_and_a_plain_folder_has_none() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        assert_eq!(branch_of(dir.path(), &path), None);
-        let bare = tempfile::tempdir().unwrap();
-        let (repository, plain) = (bare.path().join("essays"), bare.path().join("notes"));
-        let within = repository.join("drafts");
-        fs::create_dir_all(&within).unwrap();
-        fs::create_dir(&plain).unwrap();
-        // A worktree's `.git` is a file.
-        fs::write(repository.join(".git"), "gitdir: elsewhere").unwrap();
-        for (folder, wants) in [(&repository, true), (&within, true), (&plain, false)] {
-            assert_eq!(
-                wants_git(folder, bare.path().as_os_str()),
-                wants,
-                "{folder:?}"
-            );
-            assert_eq!(branch_of(folder, bare.path().as_os_str()), None);
+    fn a_new_yard_s_operator_is_the_login_name_or_me() {
+        let long = "j".repeat(65);
+        for (login, operator) in [
+            ("jo", "jo"),
+            ("jo.deed-2", "jo.deed-2"),
+            (&long[..64], &long[..64]),
+            ("", "me"),
+            ("jo@corp.example", "me"),
+            ("_jo", "me"),
+            (&long, "me"),
+        ] {
+            assert_eq!(operator_name(login), operator, "{login:?}");
         }
-        let init = Command::new("git")
-            .args(["init", "-q", "-b", "trunk"])
-            .arg(dir.path())
-            .status();
-        if init.is_ok_and(|status| status.success()) {
-            assert_eq!(branch_of(dir.path(), &path).as_deref(), Some("trunk"));
-            assert!(!wants_git(dir.path(), &path));
-        }
-        assert_eq!(depot_name(Path::new("/Users/jo/My Essays!")), "my-essays");
-        assert_eq!(depot_name(Path::new("/")), "");
     }
 }

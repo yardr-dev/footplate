@@ -1981,7 +1981,7 @@ impl Render for Footplate {
             _ if self.stage_field_focused(window, cx) || self.build_field_focused(window, cx) => {
                 CONTEXT
             }
-            // Nor are they for the first run, whose fields take names.
+            // Nor are they for the first run, whose field takes a code.
             _ if self.first_run.is_some() => CONTEXT,
             // Nor for the question before stopping, which stands where
             // the card is: it is answered with a click, or left with esc.
@@ -47648,70 +47648,18 @@ yardr.dev
         });
     }
 
-    fn type_setup(view: &Entity<Footplate>, cx: &mut VisualTestContext, field: &str, text: &str) {
-        view.update(cx, |v, cx| {
-            let first_run = v.first_run.clone().unwrap();
-            first_run.update(cx, |f, cx| f.type_in(field, text, cx));
-        });
-    }
-
-    fn setup_typed(view: &Entity<Footplate>, cx: &mut VisualTestContext, field: &str) -> String {
+    /// What stands in the field for the code a login's page gives.
+    fn setup_code(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> String {
         view.read_with(cx, |v, cx| {
-            v.first_run.as_ref().unwrap().read(cx).typed_in(field, cx)
+            v.first_run.as_ref().unwrap().read(cx).typed_code(cx)
         })
     }
 
-    /// The first run's provider buttons: each installed harness's kind
-    /// with its button's text.
-    fn setup_providers(
-        view: &Entity<Footplate>,
-        cx: &mut VisualTestContext,
-    ) -> Vec<(String, String)> {
-        view.read_with(cx, |v, cx| {
-            v.first_run.as_ref().unwrap().read(cx).provider_buttons()
-        })
-    }
-
-    /// The first run's model pick: each button's picked id (None is the
-    /// harness's own choice) with its text.
-    fn setup_models(
-        view: &Entity<Footplate>,
-        cx: &mut VisualTestContext,
-    ) -> Vec<(Option<String>, String)> {
-        view.read_with(cx, |v, cx| {
-            v.first_run.as_ref().unwrap().read(cx).model_buttons()
-        })
-    }
-
-    /// The first run's picked model id: None is the harness's own choice.
-    fn setup_picked(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Option<String> {
-        view.read_with(cx, |v, cx| {
-            v.first_run.as_ref().unwrap().read(cx).picked_model()
-        })
-    }
-
-    /// The first run at its second step, with the stand-in answering
-    /// `doctor`: the window with no yard, "way here", and "go on" once
-    /// the machine is ready. The stand-in's path, for its answers and
-    /// its calls.
+    /// What the stand-in was asked to create a yard with, each time.
     #[cfg(unix)]
-    fn at_yard<'a>(
-        dir: &tempfile::TempDir,
-        doctor: &serde_json::Value,
-        cx: &'a mut TestAppContext,
-    ) -> (Entity<Footplate>, &'a mut VisualTestContext, PathBuf) {
-        use crate::setup::standin;
-        use firstrun::Step;
-
-        let (means, program, _) = stand_in_means(dir.path(), true);
-        standin::answers(&program, "doctor", 0, doctor);
-        let (view, cx) = no_yard(dir.path(), cx);
-        view.update(cx, |v, _| v.means = means);
-        click_on(cx, "way here");
-        at_step(&view, cx, Step::Needs);
-        click_on(cx, "setup go on");
-        assert_eq!(step_of(&view, cx), Some(Step::Yard));
-        (view, cx, program)
+    fn created(program: &std::path::Path) -> Vec<String> {
+        let calls = crate::setup::standin::calls(program).into_iter();
+        calls.filter(|call| call.starts_with("[init]")).collect()
     }
 
     /// The first run on a wide window: its column stands as tall as its
@@ -47723,11 +47671,10 @@ yardr.dev
     #[cfg(unix)]
     #[gpui::test]
     fn the_first_run_s_rows_tile_on_a_wide_window(cx: &mut TestAppContext) {
-        use crate::setup::standin;
-        use firstrun::Step;
-
         let dir = tempfile::tempdir().unwrap();
-        let (view, cx, _) = at_yard(&dir, &standin::doctor_ready(), cx);
+        let (view, cx) = at_terminal(&dir, "zsh", true, cx);
+        go_on_from_needs(&view, cx);
+        assert_eq!(step_of(&view, cx), Some(firstrun::Step::Terminal));
         cx.simulate_resize(gpui::size(px(1920.), px(1080.)));
         frames(cx);
         // The max clamps: the column stands well under the window's
@@ -47738,44 +47685,26 @@ yardr.dev
             column.size.width * 2. < window.width,
             "the column is not clamped: {column:?} in {window:?}"
         );
-        assert_eq!(step_of(&view, cx), Some(Step::Yard));
-        // Each row below the one before: the style note under the
-        // style buttons, the yardmaster note under the line about
-        // changing it later, and the create button under that note.
-        let style = bounds_of(cx, "setup style note");
-        for key in ["guide", "show", "work", "report"] {
-            let button = bounds_of(cx, &format!("setup style {key}"));
+        // Each row below the one before, and the column holds them all.
+        let rows = [
+            "setup step",
+            "setup path why",
+            "setup path where",
+            "setup path line",
+            "setup path note",
+            "setup path add",
+        ]
+        .map(|row| (row, bounds_of(cx, row)));
+        for pair in rows.windows(2) {
             assert!(
-                style.top() + px(1.) >= button.bottom(),
-                "the style note starts inside the {key} button: {style:?} past {button:?}"
+                pair[1].1.top() + px(1.) >= pair[0].1.bottom(),
+                "a row starts inside the one above: {pair:?}"
             );
         }
-        let about = bounds_of(cx, "setup about you");
+        let (first, last) = (rows[0].1, rows[5].1);
         assert!(
-            about.top() + px(1.) >= style.bottom(),
-            "the about field starts inside the style note: {about:?} past {style:?}"
-        );
-        let later = bounds_of(cx, "setup change later");
-        let note = bounds_of(cx, "setup yardmaster note");
-        assert!(
-            note.top() + px(1.) >= later.bottom(),
-            "the yardmaster note starts inside the line above: {note:?} past {later:?}"
-        );
-        let create = bounds_of(cx, "setup create");
-        assert!(
-            create.top() + px(1.) >= note.bottom(),
-            "the create button starts inside the yardmaster note: {create:?} past {note:?}"
-        );
-        // The column holds its rows: it starts at or above the step
-        // line and ends at or below the create button.
-        let step = bounds_of(cx, "setup step");
-        assert!(
-            column.top() <= step.top() + px(1.),
-            "the column starts below its first row: {column:?} past {step:?}"
-        );
-        assert!(
-            column.bottom() + px(1.) >= create.bottom(),
-            "the column ends above its last row: {column:?} past {create:?}"
+            column.top() <= first.top() + px(1.) && column.bottom() + px(1.) >= last.bottom(),
+            "the column does not hold its rows: {column:?}, {first:?} to {last:?}"
         );
     }
 
@@ -48148,16 +48077,11 @@ yardr.dev
         }
         assert!(drawn(cx, "setup warns claude") && drawn(cx, "setup warns codex"));
         assert!(!drawn(cx, "setup warns opencode"));
-        // Nothing waits on them: all three count, and the step goes on.
+        // Nothing waits on them: the step goes on, with the first of them.
+        standin::answers(&program, "init", 0, &json!({"harness": "claude"}));
         click_on(cx, "setup go on");
-        assert_eq!(step_of(&view, cx), Some(Step::Yard));
-        assert_eq!(
-            setup_providers(&view, cx)
-                .iter()
-                .map(|(kind, _)| kind.as_str())
-                .collect::<Vec<_>>(),
-            ["claude", "codex", "opencode"]
-        );
+        at_step(&view, cx, Step::Login);
+        assert_eq!(setup_chosen(&view, cx).as_deref(), Some("claude"));
     }
 
     /// A program that answers its version flag as another harness is said
@@ -48278,6 +48202,7 @@ yardr.dev
         doctor["machine"][0]["path"] = json!(bin.join("herdr"));
         doctor["machine"][2]["path"] = json!(bin.join("claude"));
         standin::answers(&program, "doctor", 0, &doctor);
+        standin::answers(&program, "init", 0, &json!({"harness": "claude"}));
         // A login shell that is asked for its PATH, which has no
         // `.local/bin` in it.
         means.machine.shell = Some(login_shell(dir.path(), shell, "/usr/bin:/bin"));
@@ -48297,8 +48222,8 @@ yardr.dev
 
     /// The programs fetched to `~/.local/bin` and a terminal that does not
     /// look there: after the programs, a step shows the line and the file
-    /// it goes to, and yes adds the line once and goes on to the yard's
-    /// form. A second run of setup has no step, though the login shell
+    /// it goes to, and yes adds the line once and goes on to the yard,
+    /// which is created. A second run of setup has no step, though the login shell
     /// answers as it did: a zsh asked with `-l -c` does not read `.zshrc`.
     #[cfg(unix)]
     #[gpui::test]
@@ -48339,9 +48264,10 @@ yardr.dev
         // Nothing is written until the person says.
         assert!(!home.join(".zshrc").exists());
 
-        // Yes: the line is the file, once, and the yard's form follows.
+        // Yes: the line is the file, once, and the yard is created, with
+        // what was added still said.
         click_on(cx, "setup path add");
-        assert_eq!(step_of(&view, cx), Some(Step::Yard));
+        at_step(&view, cx, Step::Login);
         assert_eq!(
             std::fs::read_to_string(home.join(".zshrc")).unwrap(),
             "export PATH=\"$HOME/.local/bin:$PATH\"\n"
@@ -48355,7 +48281,7 @@ yardr.dev
         // The second run: the same machine, and no step.
         click_on(cx, "setup leave");
         go_on_from_needs(&view, cx);
-        assert_eq!(step_of(&view, cx), Some(Step::Yard));
+        at_step(&view, cx, Step::Login);
         assert_eq!(
             std::fs::read_to_string(home.join(".zshrc")).unwrap(),
             "export PATH=\"$HOME/.local/bin:$PATH\"\n"
@@ -48406,14 +48332,14 @@ yardr.dev
 
         // Yes: the line is in the file, and the next run has no step.
         click_on(cx, "setup path add");
-        assert_eq!(step_of(&view, cx), Some(Step::Yard));
+        at_step(&view, cx, Step::Login);
         assert_eq!(
             std::fs::read_to_string(home.join(".zshrc")).unwrap(),
             "export PATH=\"$HOME/.local/bin:$PATH\"\n"
         );
         click_on(cx, "setup leave");
         go_on_from_needs(&view, cx);
-        assert_eq!(step_of(&view, cx), Some(Step::Yard));
+        at_step(&view, cx, Step::Login);
         assert_eq!(shell_asked(dir.path(), "zsh"), 0);
     }
 
@@ -48443,7 +48369,7 @@ yardr.dev
         go_on_from_needs(&view, cx);
         assert_eq!(step_of(&view, cx), Some(Step::Terminal));
         click_on(cx, "setup path later");
-        assert_eq!(step_of(&view, cx), Some(Step::Yard));
+        at_step(&view, cx, Step::Login);
         assert_eq!(setup_said(&view, cx), "");
         assert_eq!(kept_under(dir.path()), before);
 
@@ -48465,7 +48391,7 @@ yardr.dev
         );
         assert_eq!(std::fs::read_dir(home.join(".zshrc")).unwrap().count(), 0);
         click_on(cx, "setup path later");
-        assert_eq!(step_of(&view, cx), Some(Step::Yard));
+        at_step(&view, cx, Step::Login);
     }
 
     /// A shell that is not known has the line shown and no yes offered, and
@@ -48486,18 +48412,18 @@ yardr.dev
         assert!(drawn(cx, "setup path line") && drawn(cx, "setup path go on"));
         assert!(!drawn(cx, "setup path add") && !drawn(cx, "setup path later"));
         click_on(cx, "setup path go on");
-        assert_eq!(step_of(&view, cx), Some(Step::Yard));
+        at_step(&view, cx, Step::Login);
         assert_eq!(kept_under(dir.path()), before);
     }
 
     /// The third way, from no yard to talking with the yardmaster: yardr
     /// is had, what the machine lacks is listed from doctor's JSON with
-    /// how each comes, the yard is created without being started, the
-    /// harness's login is led by what yardr asks for, the yard is started,
-    /// a folder becomes its depot with a first bead, and the last step, "Use
-    /// it from your phone", is the window's; Not now is the yardmaster's
-    /// conversation. Every step is a command of the stand-in for
-    /// yardr, with a PATH made from doctor's data.
+    /// how each comes, the yard is created with the defaults and without
+    /// being started, the harness's login is led by what yardr asks for,
+    /// the yard is started, and its yardmaster's conversation is the
+    /// window's, though no phone could reach the yard yet. Every step is a
+    /// command of the stand-in for yardr, with a PATH made from doctor's
+    /// data.
     #[cfg(unix)]
     #[gpui::test]
     fn no_yard_offers_to_set_one_up_here_and_ends_talking_with_the_yardmaster(
@@ -48505,20 +48431,10 @@ yardr.dev
     ) {
         use crate::setup::standin;
         use firstrun::Step;
-        use std::os::unix::fs::PermissionsExt;
 
         let dir = tempfile::tempdir().unwrap();
-        let (mut means, program, opened) = stand_in_means(dir.path(), true);
-        let bin = dir.path().join("bin");
-        std::fs::create_dir(&bin).unwrap();
-        let git = |script: &str| {
-            let git = bin.join("git");
-            std::fs::write(&git, format!("#!/bin/sh\n{script}\n")).unwrap();
-            std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
-        };
-        git("exit 1");
-        let machine_path = format!("{}:/usr/bin:/bin", bin.display());
-        means.machine.path = machine_path.clone().into();
+        let (means, program, opened) = stand_in_means(dir.path(), true);
+        let machine_path = "/usr/bin:/bin";
         let home = dir.path().join("home");
         standin::answers(&program, "doctor", 1, &standin::doctor_bare(&home));
         let (view, cx) = no_yard(dir.path(), cx);
@@ -48561,7 +48477,7 @@ yardr.dev
 
         // They are installed: checked again, a herdr whose server is down
         // waits and keeps nothing back.
-        let mut doctor = standin::doctor_ready();
+        let mut doctor = standin::doctor_ready_with_offers();
         doctor["machine"][1]["found"] = json!(false);
         doctor["machine"][1]["get"] =
             json!("https://git-scm.com/downloads (on macOS: xcode-select --install)");
@@ -48575,37 +48491,17 @@ yardr.dev
             "not installed (needed only for a folder that is a git repository)"
         );
         assert!(drawn(cx, "setup page git"));
-        click_on(cx, "setup go on");
-        assert_eq!(step_of(&view, cx), Some(Step::Yard));
 
-        // Your yard: the login name stands in the field, the first
-        // provider is chosen, and one with no login recipe says so.
-        assert_eq!(setup_typed(&view, cx, "your name"), "jo");
-        assert!(drawn(cx, "setup provider claude") && drawn(cx, "setup provider codex"));
-        assert!(drawn(cx, "setup style guide") && drawn(cx, "setup style report"));
-        // The row is the scale it is: the question, the four numbered in
-        // order, and the line that they change later.
-        assert!(drawn(cx, "setup savvy") && drawn(cx, "setup change later"));
-        let left = |key: &str| bounds_of(cx, &format!("setup style {key}")).origin.x;
-        let places: Vec<_> = ["guide", "show", "work", "report"]
-            .into_iter()
-            .map(left)
-            .collect();
-        assert!(places.windows(2).all(|pair| pair[0] < pair[1]));
-        // The name is typed where the focus is: every letter of it.
-        cx.simulate_keystrokes("secondary-a");
-        cx.simulate_input("Jo Deed");
-        assert_eq!(setup_typed(&view, cx, "your name"), "Jo Deed");
-        type_setup(&view, cx, "about you", "I teach history");
+        // Nothing is asked of the yard: its names, its style and the model
+        // yardr recommends for the first agent installed are the defaults.
         standin::answers(&program, "init", 0, &json!({"harness": "claude"}));
-        cx.simulate_keystrokes("enter");
+        click_on(cx, "setup go on");
         at_step(&view, cx, Step::Login);
-        let calls = standin::calls(&program);
         let yard = dir.path().display();
         assert_eq!(
-            calls.last().unwrap(),
+            standin::calls(&program).last().unwrap(),
             &format!(
-                "[init] [--harness=claude] [--operator=Jo Deed] [--yardmaster=yardmaster] [--style=guide] [--about=I teach history] [--json] [--home] [{yard}] [--actor=Jo Deed]"
+                "[init] [--harness=claude] [--operator=jo] [--yardmaster=yardmaster] [--style=guide] [--model=opus] [--json] [--home] [{yard}] [--actor=jo]"
             )
         );
 
@@ -48667,9 +48563,9 @@ yardr.dev
         );
         // The field has the keys, and shows none of what is typed.
         cx.simulate_input("good#code");
-        assert_eq!(setup_typed(&view, cx, "code"), "good#code");
+        assert_eq!(setup_code(&view, cx), "good#code");
         cx.simulate_keystrokes("enter");
-        assert_eq!(setup_typed(&view, cx, "code"), "");
+        assert_eq!(setup_code(&view, cx), "");
         wait(cx, "the question before the real call", |cx| {
             drawn(cx, "setup prove")
         });
@@ -48703,8 +48599,6 @@ yardr.dev
         assert_eq!(step_of(&view, cx), Some(Step::Start));
         let near = Yard::start_at(&dir.path().join("yard.sock"));
         a_yard_of_jo(&near);
-        click_on(cx, "setup start");
-        at_step(&view, cx, Step::Depot);
         wait(cx, "the yard that was started", |cx| {
             view.read_with(cx, |v, _| v.down.is_none() && v.model.is_some())
         });
@@ -48720,7 +48614,7 @@ yardr.dev
         assert!(!drawn(cx, "blocked yardmaster"));
         crew_status(&near, 21, "blocked");
         wait(cx, "the yardmaster named beside the step", |cx| {
-            drawn(cx, "blocked yardmaster") && drawn(cx, "setup set up")
+            drawn(cx, "blocked yardmaster") && drawn(cx, "setup start")
         });
         click_on(cx, "blocked screen yardmaster");
         wait(cx, "the yardmaster's screen", |cx| {
@@ -48730,112 +48624,22 @@ yardr.dev
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         assert_eq!(overlay_screen(&view, cx), None);
-        assert_eq!(step_of(&view, cx), Some(Step::Depot));
-        assert!(drawn(cx, "setup set up"));
+        assert_eq!(step_of(&view, cx), Some(Step::Start));
+        assert!(drawn(cx, "setup start"));
 
-        // The folder. A repository with no runnable git is named before
-        // setup is offered; when git runs, its branch becomes the base.
-        let repo = dir.path().join("repo");
-        let drafts = repo.join("drafts");
-        let folder = dir.path().join("My Essays");
-        std::fs::create_dir_all(repo.join(".git")).unwrap();
-        std::fs::create_dir(&drafts).unwrap();
-        std::fs::create_dir(&folder).unwrap();
-        let choose = |cx: &mut VisualTestContext, folder: &std::path::Path| {
-            view.update(cx, |v, cx| {
-                let first_run = v.first_run.clone().unwrap();
-                first_run.update(cx, |f, cx| {
-                    f.step = Step::Depot;
-                    f.chose(folder, cx);
-                });
-            });
-            frames(cx);
-        };
-        choose(cx, &repo);
-        assert!(drawn(cx, "setup no git") && drawn(cx, "setup install git"));
-        assert_eq!(setup_typed(&view, cx, "base branch"), "");
-        standin::answers(
-            &program,
-            "depot-add",
-            0,
-            &json!({"name": "my-essays", "kind": "dir"}),
-        );
-        standin::answers(
-            &program,
-            "depot-init.1",
-            2,
-            &json!({"error": "depot init cannot ask without a terminal",
-                    "missing": ["--bind builders=<kind>[:<model>]", "--members decisions=<users>"]}),
-        );
-        standin::answers(
-            &program,
-            "depot-init",
-            0,
-            &json!({"result": {"created": 9}}),
-        );
-        click_on(cx, "setup set up");
-        assert!(
-            !drawn_untick(cx, "setup busy"),
-            "setting up is unavailable until git runs"
-        );
-        assert!(
-            standin::calls(&program)
-                .iter()
-                .all(|call| !call.starts_with("[depot] [add]"))
-        );
-
-        // Typing a folder inside the repository reaches the same refusal in
-        // set_up, even though folder_is did not see it first.
-        type_setup(&view, cx, "folder", &drafts.to_string_lossy());
-        click_on(cx, "setup set up");
-        wait(cx, "the typed repository is refused", |cx| {
-            drawn(cx, "setup no git")
-        });
-        assert!(
-            standin::calls(&program)
-                .iter()
-                .all(|call| !call.starts_with("[depot] [add]"))
-        );
-
-        git(
-            "case \"$*\" in --version) echo 'git version 2.50.0' ;; *rev-parse*) echo true ;; *branch*) echo trunk ;; esac",
-        );
-        click_on(cx, "setup check");
-        wait(cx, "git is installed", |cx| !drawn(cx, "setup no git"));
-        assert_eq!(setup_said(&view, cx), "git is installed.");
-        assert_eq!(setup_typed(&view, cx, "base branch"), "trunk");
-        click_on(cx, "setup set up");
-        at_step(&view, cx, Step::Bead);
-
-        // A plain folder has no base branch, with git on PATH too.
-        choose(cx, &folder);
-        assert_eq!(setup_typed(&view, cx, "name"), "my-essays");
-        assert_eq!(setup_typed(&view, cx, "base branch"), "");
-        assert!(!drawn(cx, "setup no git"));
-        click_on(cx, "setup set up");
-        at_step(&view, cx, Step::Bead);
-
-        // The first bead, and the yardmaster's conversation.
-        type_setup(&view, cx, "title", "A first draft");
-        type_setup(&view, cx, "done when", "It reads well aloud.");
-        standin::answers(&program, "bead-create", 0, &json!({"id": "my-essays-1a2b"}));
-        standin::answers(
-            &program,
-            "bead-advance",
-            0,
-            &json!({"id": "my-essays-1a2b"}),
-        );
-        standin::answers(&program, "subscribe", 0, &json!([]));
+        // It is started, and there is nothing more to ask: the
+        // conversation, though the yard is not connected to its edge.
         standin::answers(&program, "status", 0, &standin::status(true, false));
         standin::answers(&program, "edge-status", 0, &json!({"connected": false}));
-        click_on(cx, "setup hand on");
-        wait(cx, "the phone's step", |cx| drawn(cx, "phone head"));
+        click_on(cx, "setup start");
+        wait(cx, "the yardmaster's conversation", |cx| {
+            open_row(&view, cx) == Some(Selected::Conversation("yardmaster".into()))
+        });
         assert!(view.read_with(cx, |v, _| v.first_run.is_none()));
-        assert_eq!(open_row(&view, cx), Some(Selected::Pairing));
+        assert!(!drawn(cx, "phone head"));
         wait(cx, "the switch read", |cx| settled(&view, cx));
-        assert!(drawn(cx, "phone head") && drawn(cx, "phone account"));
-        assert!(view.read_with(cx, |v, _| v.edge_connect.is_none()));
-        let tail = format!("[--json] [--home] [{yard}] [--actor=Jo Deed]");
+        assert!(view.read_with(cx, |v, _| v.model.as_ref().unwrap().edge_offered()));
+        let tail = format!("[--json] [--home] [{yard}] [--actor=jo]");
         let calls = standin::calls(&program);
         let after_init: Vec<&str> = calls
             .iter()
@@ -48851,27 +48655,6 @@ yardr.dev
                 format!("[harness] [login] {tail} [--] [claude]"),
                 format!("[up] {tail}"),
                 format!("[up] {tail}"),
-                format!("[doctor] {tail}"),
-                format!(
-                    "[depot] [add] [--base=trunk] {tail} [--] [repo] [{}]",
-                    drafts.display()
-                ),
-                format!("[depot] [init] [--yes] {tail} [--] [repo]"),
-                format!(
-                    "[depot] [init] [--yes] [--bind] [builders=claude] [--members] [decisions=Jo Deed] {tail} [--] [repo]"
-                ),
-                format!(
-                    "[depot] [add] {tail} [--] [my-essays] [{}]",
-                    folder.display()
-                ),
-                format!("[depot] [init] [--yes] {tail} [--] [my-essays]"),
-                format!(
-                    "[bead] [create] [--depot=my-essays] [-b] [It reads well aloud.] {tail} [--] [A first draft]"
-                ),
-                format!("[bead] [advance] [--to=new] {tail} [--] [my-essays-1a2b]"),
-                format!(
-                    "[subscribe] [--done] [--where=depot=my-essays] {tail} [--] [Jo Deed] [yardr]"
-                ),
                 format!("[edge] [status] {tail}"),
                 // The first run over, the switch reads what it made:
                 // doctor widening its PATH, then status and the edge. This
@@ -48894,18 +48677,7 @@ yardr.dev
                 .all(|path| *path == machine_path),
             "{paths:?}"
         );
-        // The pane has the keys: Enter is its filled button, and Esc is Not
-        // now, the yardmaster's conversation, where the line has them.
-        cx.simulate_keystrokes("enter");
-        assert_eq!(
-            opened.borrow().last().map(String::as_str),
-            Some("https://my.yardr.dev/signup")
-        );
-        cx.simulate_keystrokes("escape");
-        assert_eq!(
-            open_row(&view, cx),
-            Some(Selected::Conversation("yardmaster".into()))
-        );
+        // The line has the keys.
         cx.simulate_input("hello");
         assert_eq!(typed(&view, cx), "hello");
     }
@@ -48915,19 +48687,28 @@ yardr.dev
         view.read_with(cx, |v, cx| v.first_run.as_ref().unwrap().read(cx).chosen())
     }
 
-    /// The first run at the step that asks which agent the person has, with
-    /// the stand-in answering `doctor`. The stand-in's path, for its answers
+    /// Whether going on is trying again, after yardr refused the yard.
+    fn setup_refused(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> bool {
+        view.read_with(cx, |v, cx| v.first_run.as_ref().unwrap().read(cx).refused())
+    }
+
+    /// The first run at the step that asks which agent the person has, whose
+    /// login name is `name`, with the stand-in answering `doctor`. The stand-in's path, for its answers
     /// and its calls.
     #[cfg(unix)]
     fn at_which<'a>(
         dir: &tempfile::TempDir,
+        name: &str,
         doctor: &serde_json::Value,
         cx: &'a mut TestAppContext,
     ) -> (Entity<Footplate>, &'a mut VisualTestContext, PathBuf) {
         let (means, program, _) = stand_in_means(dir.path(), false);
         crate::setup::standin::answers(&program, "doctor", 0, doctor);
         let (view, cx) = no_yard(dir.path(), cx);
-        view.update(cx, |v, _| v.means = means);
+        view.update(cx, |v, _| {
+            v.means = means;
+            v.name = name.to_string();
+        });
         click_on(cx, "way here");
         at_step(&view, cx, firstrun::Step::Needs);
         assert!(drawn(cx, "setup which"));
@@ -48938,8 +48719,7 @@ yardr.dev
     /// buttons of one size, none chosen, and nothing said to be missing. One
     /// that cannot be used here takes no press and has the sentence why.
     /// Pressing one that is missing chooses and installs it, and "go on"
-    /// lights; the yard's form asks for no provider and has that one's
-    /// recommended model picked.
+    /// lights; the yard is created on that one, with its recommended model.
     #[cfg(unix)]
     #[gpui::test]
     fn setup_asks_which_agent_a_person_has_and_installs_the_one_pressed(cx: &mut TestAppContext) {
@@ -48956,7 +48736,7 @@ yardr.dev
         doctor["machine"][1]["found"] = json!(false);
         doctor["machine"][1]["get"] =
             json!("https://git-scm.com/downloads (on macOS: xcode-select --install)");
-        let (view, cx, program) = at_which(&dir, &doctor, cx);
+        let (view, cx, program) = at_which(&dir, "jo", &doctor, cx);
         assert_eq!(
             ui::measured_text("setup state git").0,
             "not installed (needed only for a folder that is a git repository)"
@@ -49032,14 +48812,8 @@ yardr.dev
             ui::measured_text("setup state git").0,
             "not installed (needed only for a folder that is a git repository)"
         );
-        click_on(cx, "setup go on");
-        assert_eq!(step_of(&view, cx), Some(Step::Yard));
-
-        assert!(!drawn(cx, "setup providers") && !drawn(cx, "setup provider codex"));
-        assert_eq!(setup_picked(&view, cx), Some("gpt-6-luna".to_string()));
-        assert!(drawn(cx, "setup model gpt-6-luna") && drawn(cx, "setup model own"));
         standin::answers(&program, "init", 0, &json!({"harness": "codex"}));
-        click_on(cx, "setup create");
+        click_on(cx, "setup go on");
         at_step(&view, cx, Step::Login);
         let made = standin::calls(&program).pop().unwrap();
         assert!(
@@ -49051,8 +48825,10 @@ yardr.dev
     /// One that is installed is marked and still not chosen; a harness with
     /// no name people know it by is offered under the four where it is
     /// installed. Either is chosen by a press, with nothing fetched, and the
-    /// one chosen last is the yard's: with no model recommended, the
-    /// harness's own choice is picked.
+    /// one chosen last is the yard's: with no model recommended, none is
+    /// named, which is the harness's own choice. Where yardr refuses the
+    /// yard, the step stays with its words and tries again, or goes on with
+    /// another agent; a person with no login name is `me` to it.
     #[cfg(unix)]
     #[gpui::test]
     fn an_installed_agent_is_marked_and_chosen_only_by_a_press(cx: &mut TestAppContext) {
@@ -49061,7 +48837,7 @@ yardr.dev
 
         let dir = tempfile::tempdir().unwrap();
         let doctor = standin::doctor_asks(&dir.path().join("home"), &["claude", "opencode"]);
-        let (view, cx, program) = at_which(&dir, &doctor, cx);
+        let (view, cx, program) = at_which(&dir, "", &doctor, cx);
         assert!(drawn(cx, "setup installed claude") && !drawn(cx, "setup installed codex"));
         assert!(drawn(cx, "setup others") && drawn(cx, "setup agent opencode"));
         assert!(!drawn(cx, "setup row opencode"));
@@ -49079,203 +48855,32 @@ yardr.dev
         click_on(cx, "setup agent opencode");
         assert_eq!(setup_chosen(&view, cx).as_deref(), Some("opencode"));
         assert_eq!(standin::calls(&program), asked);
+
+        // Refused twice: the words, the step as it stood, and a button that
+        // asks again.
+        let refused = json!({"error": "opencode is not on PATH"});
+        standin::answers(&program, "init", 1, &refused);
+        for tried in 1..=2 {
+            click_on(cx, "setup go on");
+            wait(cx, "yardr's refusal", |cx| {
+                created(&program).len() == tried
+                    && setup_said(&view, cx) == "opencode is not on PATH"
+            });
+            assert_eq!(step_of(&view, cx), Some(Step::Needs));
+            assert!(setup_refused(&view, cx));
+        }
+        // Another agent is no second try.
+        click_on(cx, "setup agent claude");
+        assert!(!setup_refused(&view, cx) && setup_said(&view, cx).is_empty());
+        click_on(cx, "setup agent opencode");
+        standin::answers(&program, "init", 0, &json!({"harness": "opencode"}));
         click_on(cx, "setup go on");
-        assert_eq!(step_of(&view, cx), Some(Step::Yard));
-        assert_eq!(setup_chosen(&view, cx).as_deref(), Some("opencode"));
-        assert_eq!(setup_picked(&view, cx), None);
-        assert!(!drawn(cx, "setup providers"));
-    }
-
-    /// The second step names the providers and picks the yardmaster's
-    /// model from the chosen one's offers: the recommended one stands
-    /// picked, and creating the yard sends its id.
-    #[cfg(unix)]
-    #[gpui::test]
-    fn the_second_step_picks_the_yardmaster_s_model_from_the_provider_s_offers(
-        cx: &mut TestAppContext,
-    ) {
-        use crate::setup::standin;
-        use firstrun::Step;
-
-        let dir = tempfile::tempdir().unwrap();
-        let (view, cx, program) = at_yard(&dir, &standin::doctor_ready_with_offers(), cx);
-
-        // The providers by their labels, the one with no login recipe
-        // saying it needs a terminal once.
-        assert!(drawn(cx, "setup provider claude") && drawn(cx, "setup provider codex"));
-        assert_eq!(
-            setup_providers(&view, cx),
-            [
-                ("claude".to_string(), "Anthropic · Claude Code".to_string()),
-                (
-                    "codex".to_string(),
-                    "OpenAI · Codex (needs a terminal once to log in)".to_string()
-                ),
-            ]
-        );
-        // The model pick: the recommended offer stands picked and marked,
-        // beside the harness's own choice.
-        assert!(
-            drawn(cx, "setup model opus")
-                && drawn(cx, "setup model fable")
-                && drawn(cx, "setup model sonnet")
-                && drawn(cx, "setup model own")
-        );
-        assert_eq!(
-            setup_models(&view, cx),
-            [
-                (
-                    Some("opus".to_string()),
-                    "Opus 5.5 (recommended)".to_string()
-                ),
-                (Some("fable".to_string()), "Fable 5.1".to_string()),
-                (Some("sonnet".to_string()), "Sonnet 5".to_string()),
-                (None, "the harness's own choice".to_string()),
-            ]
-        );
-        assert_eq!(setup_picked(&view, cx), Some("opus".to_string()));
-
-        // Creating the yard sends the picked id.
-        standin::answers(&program, "init", 0, &json!({"harness": "claude"}));
-        click_on(cx, "setup create");
         at_step(&view, cx, Step::Login);
-        let yard = dir.path().display().to_string();
-        assert_eq!(
-            standin::calls(&program).last().unwrap(),
-            &format!(
-                "[init] [--harness=claude] [--operator=jo] [--yardmaster=yardmaster] [--style=guide] [--model=opus] [--json] [--home] [{yard}] [--actor=jo]"
-            )
+        let yard = dir.path().display();
+        let asked = format!(
+            "[init] [--harness=opencode] [--operator=me] [--yardmaster=yardmaster] [--style=guide] [--json] [--home] [{yard}] [--actor=me]"
         );
-    }
-
-    /// The provider buttons read the maker and the program from doctor's
-    /// harness items: both where it carries both, the one where it
-    /// carries one (an empty one counting as none carried), and the
-    /// kind where it carries neither.
-    #[cfg(unix)]
-    #[gpui::test]
-    fn the_provider_buttons_read_the_maker_and_the_program_or_the_kind(cx: &mut TestAppContext) {
-        let dir = tempfile::tempdir().unwrap();
-        let doctor = json!({
-            "yard": false,
-            "machine": [
-                {"program": "herdr", "for": "it starts every agent in a pane of its own", "found": true,
-                 "path": "/opt/stand-in/bin/herdr", "server": {"state": "not_running", "output": "no server"}},
-                {"program": "git", "for": "a depot is a git repository", "found": true, "path": "/usr/bin/git"},
-                {"program": "claude", "for": "a harness a yard can be created on", "found": true,
-                 "path": "/opt/stand-in/bin/claude", "harness": "claude", "harness_login": true,
-                 "provider": "Anthropic", "label": "Claude Code"},
-                {"program": "codex", "for": "a harness a yard can be created on", "found": true,
-                 "path": "/opt/stand-in/bin/codex", "harness": "codex", "harness_login": true,
-                 "provider": "", "label": "Codex"},
-                {"program": "kimi", "for": "a harness a yard can be created on", "found": true,
-                 "path": "/opt/stand-in/bin/kimi", "harness": "kimi", "harness_login": true,
-                 "provider": "Moonshot", "label": ""},
-                {"program": "opencode", "for": "a harness a yard can be created on", "found": true,
-                 "path": "/opt/stand-in/bin/opencode", "harness": "opencode", "harness_login": true}
-            ],
-            "faults": []
-        });
-        let (view, cx, _) = at_yard(&dir, &doctor, cx);
-        assert_eq!(
-            setup_providers(&view, cx),
-            [
-                ("claude".to_string(), "Anthropic · Claude Code".to_string()),
-                ("codex".to_string(), "Codex".to_string()),
-                ("kimi".to_string(), "Moonshot · kimi".to_string()),
-                ("opencode".to_string(), "opencode".to_string()),
-            ]
-        );
-    }
-
-    /// Choosing another provider moves the model pick to its recommended
-    /// entry, and creating the yard sends that id.
-    #[cfg(unix)]
-    #[gpui::test]
-    fn choosing_another_provider_moves_the_model_pick(cx: &mut TestAppContext) {
-        use crate::setup::standin;
-        use firstrun::Step;
-
-        let dir = tempfile::tempdir().unwrap();
-        let (view, cx, program) = at_yard(&dir, &standin::doctor_ready_with_offers(), cx);
-
-        // A picked offer stands until another provider is chosen.
-        click_on(cx, "setup model fable");
-        assert_eq!(setup_picked(&view, cx), Some("fable".to_string()));
-        click_on(cx, "setup provider codex");
-        assert_eq!(setup_picked(&view, cx), Some("gpt-6-luna".to_string()));
-        assert!(drawn(cx, "setup model gpt-6-luna") && drawn(cx, "setup model gpt-6-astra"));
-        assert_eq!(
-            setup_models(&view, cx),
-            [
-                (
-                    Some("gpt-6-luna".to_string()),
-                    "GPT-6 Luna (recommended)".to_string()
-                ),
-                (Some("gpt-6-astra".to_string()), "GPT-6 Astra".to_string()),
-                (None, "the harness's own choice".to_string()),
-            ]
-        );
-
-        standin::answers(&program, "init", 0, &json!({"harness": "codex"}));
-        click_on(cx, "setup create");
-        at_step(&view, cx, Step::Login);
-        let yard = dir.path().display().to_string();
-        assert_eq!(
-            standin::calls(&program).last().unwrap(),
-            &format!(
-                "[init] [--harness=codex] [--operator=jo] [--yardmaster=yardmaster] [--style=guide] [--model=gpt-6-luna] [--json] [--home] [{yard}] [--actor=jo]"
-            )
-        );
-    }
-
-    /// A typed model id wins over the pick: creating the yard sends it.
-    #[cfg(unix)]
-    #[gpui::test]
-    fn a_typed_model_id_wins_over_the_pick(cx: &mut TestAppContext) {
-        use crate::setup::standin;
-        use firstrun::Step;
-
-        let dir = tempfile::tempdir().unwrap();
-        let (view, cx, program) = at_yard(&dir, &standin::doctor_ready_with_offers(), cx);
-        type_setup(&view, cx, "another model id", "opus-tuned");
-        assert_eq!(setup_picked(&view, cx), Some("opus".to_string()));
-
-        standin::answers(&program, "init", 0, &json!({"harness": "claude"}));
-        click_on(cx, "setup create");
-        at_step(&view, cx, Step::Login);
-        let yard = dir.path().display().to_string();
-        assert_eq!(
-            standin::calls(&program).last().unwrap(),
-            &format!(
-                "[init] [--harness=claude] [--operator=jo] [--yardmaster=yardmaster] [--style=guide] [--model=opus-tuned] [--json] [--home] [{yard}] [--actor=jo]"
-            )
-        );
-    }
-
-    /// The harness's own choice sends no model: creating the yard has no
-    /// --model.
-    #[cfg(unix)]
-    #[gpui::test]
-    fn the_harness_s_own_choice_sends_no_model(cx: &mut TestAppContext) {
-        use crate::setup::standin;
-        use firstrun::Step;
-
-        let dir = tempfile::tempdir().unwrap();
-        let (view, cx, program) = at_yard(&dir, &standin::doctor_ready_with_offers(), cx);
-        click_on(cx, "setup model own");
-        assert_eq!(setup_picked(&view, cx), None);
-
-        standin::answers(&program, "init", 0, &json!({"harness": "claude"}));
-        click_on(cx, "setup create");
-        at_step(&view, cx, Step::Login);
-        let yard = dir.path().display().to_string();
-        assert_eq!(
-            standin::calls(&program).last().unwrap(),
-            &format!(
-                "[init] [--harness=claude] [--operator=jo] [--yardmaster=yardmaster] [--style=guide] [--json] [--home] [{yard}] [--actor=jo]"
-            )
-        );
+        assert_eq!(created(&program), [asked.clone(), asked.clone(), asked]);
     }
 
     /// A home that has a yard already, which does not run: the first run

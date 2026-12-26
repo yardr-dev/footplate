@@ -52,8 +52,6 @@ use super::agents::rail_dot;
 use super::ask::group_head;
 use super::asks::{dir_url, yard_field, yard_help, yard_submit};
 use super::bead::{ROWS_BEFORE_MAIL, Thread};
-#[cfg(all(debug_assertions, unix))]
-use super::firstrun::Step;
 use super::firstrun::{Ended, FirstRun};
 use super::keys::{KeysView, SECONDARY, keys_for};
 use super::metrics::{
@@ -378,16 +376,14 @@ impl Footplate {
             this.yard_name
                 .update(cx, |input, cx| input.set_value("far", window, cx));
         }
-        // The setup shot is step 2 of setting up a yard here, posed: no
-        // yard answers, and the first run stands at the yard's form. The
-        // setup-blocked shot is that first run at its folder step, beside a
-        // yard that answers. A debug build's alone, as above, and one with a
-        // socket: the shots are taken against a fake yard at one.
+        // The setup-blocked shot is the first run at the start of the yard,
+        // posed beside a yard that answers. A debug build's alone, as above,
+        // and one with a socket: the shots are taken against a fake yard at
+        // one.
         #[cfg(all(debug_assertions, unix))]
-        if let Ok(state @ ("setup" | "setup-blocked")) = std::env::var("FOOTPLATE_SHOT").as_deref()
-        {
+        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("setup-blocked") {
             let first_run = cx.new(|cx| {
-                let mut first_run = FirstRun::shot_step2(
+                FirstRun::shot_start(
                     this.means.clone(),
                     &this.env.socket,
                     &this.name,
@@ -395,11 +391,7 @@ impl Footplate {
                     this.handle,
                     window,
                     cx,
-                );
-                if state == "setup-blocked" {
-                    first_run.step = Step::Depot;
-                }
-                first_run
+                )
             });
             this.first_run = Some(first_run);
         }
@@ -476,25 +468,6 @@ impl Footplate {
                     doctor,
                     chosen,
                     said,
-                    window,
-                    cx,
-                )
-            });
-            this.first_run = Some(first_run);
-        }
-        // The setup-no-git shot is the step that asks for a folder, posed at
-        // a git repository on a Linux box without git. A debug build's alone,
-        // and with a socket, as above.
-        #[cfg(all(debug_assertions, unix))]
-        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("setup-no-git") {
-            let first_run = cx.new(|cx| {
-                FirstRun::shot_no_git(
-                    this.means.clone(),
-                    &this.env.socket,
-                    &this.name,
-                    &this.selection,
-                    this.handle,
-                    crate::shot::linux_doctor(true),
                     window,
                     cx,
                 )
@@ -6315,13 +6288,12 @@ impl Footplate {
             });
             if let Ended::Talking { yardmaster, edge } = ended {
                 this.setup_yardmaster = Some(yardmaster.clone());
-                // Setup's last step, once, for a yard that is not connected:
-                // known before the switch reads it, so that nothing else
-                // shows first.
+                // Known before the switch reads it, so that a phone is
+                // offered what this yard needs from the start.
                 let edge = Some(edge.clone());
                 this.switch_edge = edge.clone();
                 this.change(cx, |m| m.edge_read(edge));
-                this.wanted_row = Some(Selected::Pairing);
+                this.wanted_row = Some(this.yardmaster());
                 this.seek_wanted(cx);
             }
             cx.notify();
@@ -6343,14 +6315,7 @@ impl Footplate {
         let Some(model) = self.model.as_ref() else {
             return;
         };
-        // "Use it from your phone" is wanted where the yard is to be
-        // connected for it, and else the yardmaster is.
-        let row = match row {
-            Selected::Pairing if !model.edge_offered() => self.yardmaster(),
-            row => row,
-        };
         if !model.has_row(&row) {
-            self.wanted_row = Some(row);
             return;
         }
         self.wanted_row = None;

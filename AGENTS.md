@@ -503,8 +503,8 @@ The window, its state and the yard:
     standing pick chosen), or on a bead whose `status` is `closed`
     `model::DEFAULT_STANDS`; a refused pick on an ask with a default reads
     it again (`Model::write_refused`).
-  - `src/window/edge.rs`: "Use it from your phone" (`talk_phone`), setup's
-    last step, on the open yard: what Pair a phone (`Selected::Pairing`)
+  - `src/window/edge.rs`: "Use it from your phone" (`talk_phone`), on the
+    open yard: what Pair a phone (`Selected::Pairing`)
     shows in place of `asks.rs`'s `talk_pairing` while `Model::phone_steps`.
     That is set as the row opens, or as the edge is read under it, where
     `Model::edge_offered` (a phone can be paired, the last `yardr edge
@@ -529,9 +529,12 @@ The window, its state and the yard:
     what it sends is `src/feedback.rs`'s.
   - `src/window/firstrun.rs`: the first run, "Set up a yard here", where the
     yard will be; each step is a command of the yardr on this machine, made
-    through `src/setup.rs`. It ends (`Ended::Talking`) with where the yard
-    stands with its edge, by which `chrome.rs`'s `set_up_here` wants the
-    phone's step (`edge.rs`) or the yardmaster's conversation.
+    through `src/setup.rs`. It asks for no name, model, style, folder or
+    work: `create` makes the yard of a `Form` of defaults as the programs are
+    ready, and a refusal stays on "What this needs" with "try again"
+    (`refused`). It ends (`Ended::Talking`) with where the yard stands with
+    its edge, which the switch shows, and `chrome.rs`'s `set_up_here` wants
+    the yardmaster's conversation.
   - `src/window/invite.rs`: the Teammates pane's Invite form (`n` or the
     head's Invite), floating from its button by `agents.rs`'s `kit_hang`
     (`Footplate::invite`, an `InviteDraft`, over the `invite_name` and
@@ -1639,7 +1642,8 @@ Setup, release and tests:
   JSON out, PATH from doctor's data, never through a shell); the two that
   wait on the person, a harness's login (`Login`) and the yard's connect to
   its edge (`EdgeConnect`), each a child whose words come out of a channel
-  and which ends when it is dropped; and the one line
+  and which ends when it is dropped; whom a new yard's operator is called
+  after a login name (`operator_name`); and the one line
   that puts `~/.local/bin` on a terminal's PATH, which it appends to the
   shell's startup file on the person's yes alone (`Reach`, `startup_file`:
   plain functions, tested with no screen).

@@ -10,12 +10,11 @@
 //! answer, and installed where yardr names a way; where the programs are in `~/.local/bin` and a
 //! terminal does not look there, the person is asked whether the line that
 //! makes it look is added to their shell's startup file (setup.rs, `Reach`);
-//! the yard is created (`yardr init`); the harness
-//! is logged in, led by `yardr harness login --json`; the yard is started
-//! (`yardr up`); a folder becomes its first depot, with a first bead. Then
-//! the window opens the last step, "Use it from your phone", which acts on
-//! the open yard (edge.rs), or the yardmaster's conversation where the yard
-//! is connected already.
+//! the yard is created (`yardr init`), with nothing asked: its names, its
+//! style and its model are the defaults; the harness is logged in, led by
+//! `yardr harness login --json`; the yard is started (`yardr up`). Then the
+//! window opens the yardmaster's conversation, where the first work is handed
+//! over.
 
 use std::any::Any;
 use std::cell::Cell;
@@ -26,8 +25,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, ClickEvent, ClipboardItem, Context, Entity, EventEmitter,
-    FocusHandle, Focusable, FontWeight, MouseButton, PathPromptOptions, SharedString, Task, Window,
-    div, prelude::*, rems,
+    FocusHandle, Focusable, FontWeight, MouseButton, SharedString, Task, Window, div, prelude::*,
+    rems,
 };
 use gpui_kit::component::{
     Disableable as _, Sizable as _,
@@ -39,8 +38,9 @@ use super::ui::{input as kit_input, mono_words, set_input_value, text_measured};
 use crate::audio::Input;
 use crate::feedback::Project;
 use crate::fetch::{self, Machine};
+use crate::model::YARDMASTER;
 use crate::select::{self, Selection};
-use crate::setup::{self, Added, Doctor, Form, Item, Login, Need, Offer, Page, Reach, Yardr};
+use crate::setup::{self, Added, Doctor, Form, Item, Login, Need, Page, Reach, Yardr};
 use crate::theme::{Palette, TYPE_BODY, TYPE_META, TYPE_QUESTION, TYPE_TITLE};
 use crate::titlebar::{self, Gesture};
 use crate::update::Checks;
@@ -241,21 +241,14 @@ pub enum Step {
     /// The programs are in a directory a terminal does not look in: the
     /// line that makes it look, to add or not.
     Terminal,
-    /// The yard to create.
-    Yard,
     /// The harness's login.
     Login,
     /// Starting the yard.
     Start,
-    /// A folder for the first depot.
-    Depot,
-    /// The first bead.
-    Bead,
 }
 
-/// How many steps setup counts: the last is the window's own
-/// (`Footplate::talk_phone`), on the yard once it runs.
-pub(crate) const STEPS: usize = 6;
+/// How many steps setup counts.
+const STEPS: usize = 3;
 
 impl Step {
     fn title(self) -> &'static str {
@@ -263,21 +256,16 @@ impl Step {
             Step::Yardr => "yardr itself",
             Step::Needs => "What this needs",
             Step::Terminal => "Your terminal",
-            Step::Yard => "Your yard",
             Step::Login => "Logging in",
             Step::Start => "Start the yard",
-            Step::Depot => "A folder to work in",
-            Step::Bead => "A first piece of work",
         }
     }
 
     fn number(self) -> usize {
         match self {
             Step::Yardr | Step::Needs | Step::Terminal => 1,
-            Step::Yard => 2,
-            Step::Login => 3,
-            Step::Start => 4,
-            Step::Depot | Step::Bead => 5,
+            Step::Login => 2,
+            Step::Start => 3,
         }
     }
 }
@@ -285,7 +273,7 @@ impl Step {
 /// How the first run ended.
 pub enum Ended {
     /// The yard runs: the yardmaster, by its name, is whom to talk with, and
-    /// where the yard stands with its edge says whether a phone comes first.
+    /// where the yard stands with its edge is what the switch shows of it.
     Talking {
         yardmaster: String,
         edge: Result<setup::EdgeStatus, String>,
@@ -318,22 +306,14 @@ pub struct FirstRun {
     /// The home has a yard already, which is not running: nothing of it
     /// is created again, and it is started.
     existing: bool,
-    /// The yard as it was created: the commands after it are its
-    /// operator's.
+    /// The yard as it is created: the defaults, and the harness and its
+    /// model once they are known.
     form: Form,
-    operator: Entity<InputState>,
-    yardmaster: Entity<InputState>,
-    model: Entity<InputState>,
-    about: Entity<InputState>,
-    /// The harness: the one the person says they have, or with a doctor
-    /// that asks nothing the one chosen in the form. Beside it the style
-    /// chosen there.
+    /// yardr refused to create the yard, so that going on is trying again.
+    refused: bool,
+    /// The harness the person says they have. None with a doctor that asks
+    /// nothing, until the yard is created on the first one installed.
     harness: Option<String>,
-    /// The model picked from the chosen harness's offers: None is the
-    /// harness's own choice. Choosing a harness resets it to that
-    /// harness's recommended offer, and a typed model id wins over it.
-    model_pick: Option<String>,
-    style: usize,
     /// The login that is underway, what it needs now, and the page it
     /// named, with the code to type there. The field's text is what the
     /// page gave: it goes to yardr and is in the field no longer.
@@ -350,18 +330,6 @@ pub struct FirstRun {
     _again: Option<Task<()>>,
     again_in: Option<u64>,
     again_after: u64,
-    folder: Entity<InputState>,
-    /// The folder that was not set up, since it is a git repository and git
-    /// does not run here. It is said while that folder stands in the field.
-    without_git: Option<PathBuf>,
-    depot: Entity<InputState>,
-    base: Entity<InputState>,
-    /// The depot that was set up, which the first bead is of.
-    made: String,
-    title: Entity<InputState>,
-    goal: Entity<InputState>,
-    /// Whether the person is told when a bead lands.
-    tell: bool,
     focus: FocusHandle,
     /// The window this is drawn in: a field the login asks for has the
     /// keys when it comes, which is with no key or click of its own.
@@ -400,12 +368,10 @@ impl FirstRun {
         this
     }
 
-    /// Step 2 posed for a screenshot: the yard's form with a provider
-    /// chosen, its model offers to pick from, and the scale to pick from.
-    /// A debug build's alone, and a unix one's: nothing is fetched, and no
-    /// command runs.
+    /// The start of the yard posed for a screenshot. A debug build's alone,
+    /// and a unix one's: nothing is fetched, and no command runs.
     #[cfg(all(debug_assertions, unix))]
-    pub fn shot_step2(
+    pub fn shot_start(
         means: Means,
         socket: &Path,
         name: &str,
@@ -415,22 +381,13 @@ impl FirstRun {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut this = Self::build(means, socket, name, selection, handle, window, cx);
-        this.doctor = Some(crate::shot::setup_doctor());
-        let harness = this.doctor.as_ref().and_then(|doctor| {
-            doctor
-                .installed()
-                .first()
-                .and_then(|item| item.harness.clone())
-        });
-        this.model_pick = harness.as_deref().and_then(|kind| this.recommended(kind));
-        this.harness = harness;
-        this.step = Step::Yard;
+        this.step = Step::Start;
         this
     }
 
     /// The terminal's step posed for a screenshot: zsh, a home of `/Users/jo`
     /// and the three programs fetched, with nothing read or written. A
-    /// debug build's alone, and a unix one's, as the second step's is.
+    /// debug build's alone, and a unix one's, as the start's is.
     #[cfg(all(debug_assertions, unix))]
     pub fn shot_terminal(
         means: Means,
@@ -507,35 +464,8 @@ impl FirstRun {
         this
     }
 
-    /// The step that asks for a folder posed for a screenshot, at a git
-    /// repository on a Linux box without git (`doctor`, the shot's own). A
-    /// debug build's alone, and a unix one's: the folder is not looked at.
-    #[cfg(all(debug_assertions, unix))]
-    #[allow(clippy::too_many_arguments)]
-    pub fn shot_no_git(
-        means: Means,
-        socket: &Path,
-        name: &str,
-        selection: &Entity<Selection>,
-        handle: AnyWindowHandle,
-        doctor: Doctor,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let mut this = Self::build(means, socket, name, selection, handle, window, cx);
-        let dir = "/home/jo/essays";
-        this.folder
-            .update(cx, |input, cx| input.set_value(dir, window, cx));
-        this.depot
-            .update(cx, |input, cx| input.set_value("essays", window, cx));
-        this.without_git = Some(PathBuf::from(dir));
-        this.doctor = Some(doctor);
-        this.step = Step::Depot;
-        this
-    }
-
-    /// The first run before it starts: its fields, with the login name
-    /// standing in the operator's.
+    /// The first run before it starts, with the yard it would create: its
+    /// operator is the person by their login name.
     fn build(
         means: Means,
         socket: &Path,
@@ -545,31 +475,6 @@ impl FirstRun {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let field =
-            |hint: &'static str, text: &str, window: &mut Window, cx: &mut Context<Self>| {
-                let text = text.to_string();
-                let field = cx.new(|cx| {
-                    let input = InputState::new(window, cx).placeholder(hint);
-                    match text.is_empty() {
-                        true => input,
-                        false => input.default_value(text),
-                    }
-                });
-                // Enter in a field is the step's own button.
-                cx.subscribe_in(&field, window, |this, _, event: &InputEvent, _, cx| {
-                    if matches!(
-                        event,
-                        InputEvent::PressEnter {
-                            secondary: false,
-                            shift: false,
-                        }
-                    ) {
-                        this.submit(cx);
-                    }
-                })
-                .detach();
-                field
-            };
         let code = cx.new(|cx| InputState::new(window, cx).masked(true));
         cx.subscribe_in(&code, window, |this, _, event: &InputEvent, window, cx| {
             if matches!(
@@ -594,14 +499,14 @@ impl FirstRun {
             reach: None,
             shadowed: Vec::new(),
             existing: false,
-            form: Form::default(),
-            operator: field("Jo", name, window, cx),
-            yardmaster: field("yardmaster", "yardmaster", window, cx),
-            model: field("the pick above stands", "", window, cx),
-            about: field("I teach history and do not read code", "", window, cx),
+            form: Form {
+                operator: setup::operator_name(name),
+                yardmaster: YARDMASTER.to_string(),
+                style: setup::STYLES[0].0.to_string(),
+                ..Form::default()
+            },
+            refused: false,
             harness: None,
-            model_pick: None,
-            style: 0,
             login: None,
             need: None,
             page: None,
@@ -611,19 +516,6 @@ impl FirstRun {
             _again: None,
             again_in: None,
             again_after: AGAIN_FIRST,
-            folder: field("/Users/jo/essays", "", window, cx),
-            without_git: None,
-            depot: field("essays", "", window, cx),
-            base: field("main", "", window, cx),
-            made: String::new(),
-            title: field("A first draft of the essay on 1848", "", window, cx),
-            goal: field(
-                "Done when it reads well aloud and is under 800 words.",
-                "",
-                window,
-                cx,
-            ),
-            tell: true,
             focus: cx.focus_handle(),
             handle,
         }
@@ -829,6 +721,7 @@ impl FirstRun {
                 .map(|item| item.program.clone()),
         };
         self.harness = Some(kind.to_string());
+        self.refused = false;
         self.said = None;
         cx.notify();
         if let Some(program) = missing {
@@ -853,10 +746,9 @@ impl FirstRun {
             return;
         };
         if program == "git" && self.means.apple {
-            let then = match (self.step, self.again_in) {
-                (Step::Depot, _) => "When it is done, check again.",
-                (_, Some(_)) => "When it is done, the page looks again by itself.",
-                (_, None) => "Going on does not wait for it.",
+            let then = match self.again_in {
+                Some(_) => "When it is done, the page looks again by itself.",
+                None => "Going on does not wait for it.",
             };
             self.said = Some(match setup::apple_tools() {
                 Ok(()) => {
@@ -936,9 +828,9 @@ impl FirstRun {
         }
     }
 
-    /// Step 2 is shown once herdr and the harness are there, after the
+    /// The yard is made once herdr and the harness are there, after the
     /// terminal's step where that has anything to do.
-    fn go_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn go_on(&mut self, cx: &mut Context<Self>) {
         let chosen = self.harness.as_deref();
         if !self
             .doctor
@@ -954,13 +846,13 @@ impl FirstRun {
             cx.notify();
             return;
         }
-        self.past_programs(window, cx);
+        self.past_programs(cx);
     }
 
     /// The terminal's step, answered yes: the line is added to the shell's
     /// file. A file that cannot be read or written keeps the person on the
     /// step, with the refusal's words, to try again or go on without.
-    fn add_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn add_line(&mut self, cx: &mut Context<Self>) {
         let Some(reach) = self.reach.as_ref() else {
             return;
         };
@@ -979,7 +871,7 @@ impl FirstRun {
                 return;
             }
         };
-        self.past_terminal(window, cx);
+        self.past_terminal(cx);
         // Beside what the step after it says of itself.
         self.said = Some(match self.said.take() {
             Some(next) => format!("{said}\n{next}"),
@@ -991,19 +883,18 @@ impl FirstRun {
     /// The terminal's step is over, and nothing was written: not now, or a
     /// shell whose file is not known. Nothing is kept of it, so the step
     /// comes again in a later run.
-    fn past_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn past_terminal(&mut self, cx: &mut Context<Self>) {
         self.reach = None;
-        self.past_programs(window, cx);
+        self.past_programs(cx);
     }
 
-    /// What follows the programs: the yard's form, or the start of a yard
-    /// that is there.
-    fn past_programs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// What follows the programs: the yard is created, or the one that is
+    /// there is started.
+    fn past_programs(&mut self, cx: &mut Context<Self>) {
         let Some(doctor) = self.doctor.as_ref() else {
             return;
         };
-        // A yard that is there is not created over: what its form would
-        // say is the yard's own already.
+        // A yard that is there is not created over.
         if doctor.yard {
             self.existing = true;
             self.step = Step::Start;
@@ -1012,71 +903,48 @@ impl FirstRun {
             return;
         }
         // Where the person was asked which agent they have, that is the one;
-        // else the form asks, with the first of the installed ones chosen.
-        let harness = match doctor.asks() {
-            true => self.harness.clone(),
-            false => doctor
+        // else it is the first of the installed ones.
+        if !doctor.asks() {
+            self.harness = doctor
                 .installed()
                 .first()
-                .and_then(|item| item.harness.clone()),
-        };
-        self.model_pick = harness.as_deref().and_then(|kind| self.recommended(kind));
-        self.harness = harness;
-        self.step = Step::Yard;
-        self.said = None;
-        window.focus(&self.operator.focus_handle(cx), cx);
-        cx.notify();
-    }
-
-    /// The step's own button, which Enter in a field of it is.
-    fn submit(&mut self, cx: &mut Context<Self>) {
-        match self.step {
-            Step::Yard => self.create(cx),
-            Step::Depot => self.set_up(cx),
-            Step::Bead => self.first_bead(cx),
-            Step::Yardr | Step::Needs | Step::Terminal | Step::Login | Step::Start => {}
+                .and_then(|item| item.harness.clone());
         }
+        self.create(cx);
     }
 
-    /// Creates the yard that is typed, and starts nothing.
+    /// Creates the yard on the harness that is chosen, and starts nothing.
+    /// "What this needs" stands meanwhile, and stays where yardr refuses,
+    /// with its words: another agent can be picked there, or the same one
+    /// tried again.
     fn create(&mut self, cx: &mut Context<Self>) {
         let (Some(mut yardr), Some(harness)) = (self.yardr.clone(), self.harness.clone()) else {
             return;
         };
-        let typed = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
-        let form = Form {
-            operator: typed(&self.operator),
-            harness,
-            yardmaster: match typed(&self.yardmaster).as_str() {
-                "" => "yardmaster".to_string(),
-                name => name.to_string(),
-            },
-            model: match typed(&self.model) {
-                overrode if !overrode.is_empty() => overrode,
-                _ => self.model_pick.clone().unwrap_or_default(),
-            },
-            style: setup::STYLES[self.style].0.to_string(),
-            about: typed(&self.about),
-        };
-        if form.operator.is_empty() {
-            self.said = Some("Your name is wanted: it is what the agents call you.".to_string());
-            cx.notify();
-            return;
-        }
+        self.step = Step::Needs;
+        self.refused = false;
+        self.form.model = self.recommended(&harness).unwrap_or_default();
+        self.form.harness = harness;
         // From here on the commands are the operator's, whatever the
         // login is called.
-        yardr.actor = Some(form.operator.clone());
-        let (asked, made) = (form.clone(), yardr.clone());
+        yardr.actor = Some(self.form.operator.clone());
+        let (asked, made) = (self.form.clone(), yardr.clone());
         self.work(
             "creating the yard…",
             move || yardr.init(&asked),
             move |this, created, _| match created {
                 Ok(()) => {
                     this.yardr = Some(made);
-                    this.form = form;
                     this.step = Step::Login;
                 }
-                Err(why) => this.said = Some(why),
+                Err(why) => {
+                    this.refused = true;
+                    // Beside what the terminal's step said of its file.
+                    this.said = Some(match this.said.take() {
+                        Some(added) => format!("{added}\n{why}"),
+                        None => why,
+                    });
+                }
             },
             cx,
         );
@@ -1091,8 +959,8 @@ impl FirstRun {
             .find(|item| item.harness.as_deref() == Some(kind))
     }
 
-    /// The model id the pick resets to for `kind`: its offer recommended
-    /// for a yardmaster, else the harness's own choice.
+    /// The model id a yard on `kind` is created with: its offer recommended
+    /// for a yardmaster, else none, which is the harness's own choice.
     fn recommended(&self, kind: &str) -> Option<String> {
         self.installed_item(kind)?
             .recommended_offer()
@@ -1117,19 +985,6 @@ impl FirstRun {
         match item.harness_login {
             true => name,
             false => format!("{name} (needs a terminal once to log in)"),
-        }
-    }
-
-    /// The text of an offer's button: its label, the yardmaster's pick
-    /// marked.
-    fn offer_text(offer: &Offer) -> String {
-        let name = match offer.label.is_empty() {
-            true => offer.model.as_str(),
-            false => offer.label.as_str(),
-        };
-        match offer.for_yardmaster() {
-            true => format!("{name} (recommended)"),
-            false => name.to_string(),
         }
     }
 
@@ -1271,8 +1126,8 @@ impl FirstRun {
         cx.notify();
     }
 
-    /// Step 4: `yardr up`. What could not be started is said with the one
-    /// thing to do, in yardr's words.
+    /// Step 3: `yardr up`, and then the yardmaster. What could not be
+    /// started is said with the one thing to do, in yardr's words.
     fn start(&mut self, cx: &mut Context<Self>) {
         let Some(yardr) = self.yardr.clone() else {
             return;
@@ -1294,11 +1149,12 @@ impl FirstRun {
                 (up, named)
             },
             move |this, (up, named), cx| match up {
-                Ok(up) if up.up && existing => {
-                    this.form.yardmaster = named.unwrap_or_else(|| "yardmaster".to_string());
+                Ok(up) if up.up => {
+                    if let Some(named) = named {
+                        this.form.yardmaster = named;
+                    }
                     this.talk(cx);
                 }
-                Ok(up) if up.up => this.step = Step::Depot,
                 Ok(up) => {
                     this.said = Some(match up.troubles() {
                         troubles if troubles.is_empty() => {
@@ -1313,179 +1169,8 @@ impl FirstRun {
         );
     }
 
-    /// Asks the system for a folder, and puts it in the field with the
-    /// name and the branch it leads to.
-    fn choose_folder(&mut self, cx: &mut Context<Self>) {
-        let chosen = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Choose".into()),
-        });
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = chosen.await else {
-                return;
-            };
-            let Some(dir) = paths.into_iter().next() else {
-                return;
-            };
-            this.update(cx, |this, cx| this.folder_is(&dir, cx)).ok();
-        })
-        .detach();
-    }
-
-    /// The folder is `dir`: the name and the base branch are offered for
-    /// it, each to be changed. A repository whose branch cannot be read, for
-    /// want of git, is said to be one.
-    fn folder_is(&mut self, dir: &Path, cx: &mut Context<Self>) {
-        let text = dir.to_string_lossy().into_owned();
-        set_input_value(self.handle, &self.folder, text, cx);
-        let name = setup::depot_name(dir);
-        set_input_value(self.handle, &self.depot, name, cx);
-        let path = self.yardr.as_ref().map(|yardr| yardr.path.clone());
-        let path = path.unwrap_or_default();
-        self.without_git = setup::wants_git(dir, &path).then(|| dir.to_path_buf());
-        let branch = match self.without_git {
-            Some(_) => String::new(),
-            None => setup::branch_of(dir, &path).unwrap_or_default(),
-        };
-        set_input_value(self.handle, &self.base, branch, cx);
-        cx.notify();
-    }
-
-    /// The folder in the field is a repository that git is missing for.
-    fn lacks_git(&self, cx: &App) -> bool {
-        self.without_git
-            .as_deref()
-            .is_some_and(|dir| dir == Path::new(self.folder.read(cx).value().trim()))
-    }
-
-    /// "Check again" at a repository that git is missing for: once git runs,
-    /// its branch is offered as a chosen folder's is. Doctor is asked first,
-    /// which names the directory where only the login shell finds git.
-    fn look_for_git(&mut self, cx: &mut Context<Self>) {
-        let (Some(mut yardr), Some(dir)) = (self.yardr.clone(), self.without_git.clone()) else {
-            return;
-        };
-        self.work(
-            "looking for git…",
-            move || {
-                // What doctor refuses is not what is asked here: git is
-                // looked for on the PATH there is.
-                let _ = yardr.needs();
-                let branch = (!setup::wants_git(&dir, &yardr.path))
-                    .then(|| setup::branch_of(&dir, &yardr.path).unwrap_or_default());
-                (yardr, branch)
-            },
-            |this, (yardr, branch), cx| {
-                this.yardr = Some(yardr);
-                let Some(branch) = branch else {
-                    return;
-                };
-                // A branch that was typed meanwhile stays.
-                if this.lacks_git(cx) && this.base.read(cx).value().trim().is_empty() {
-                    set_input_value(this.handle, &this.base, branch, cx);
-                }
-                this.without_git = None;
-                this.said = Some("git is installed.".to_string());
-            },
-            cx,
-        );
-    }
-
-    /// Step 5: the folder becomes a depot, set up from the yard's pack.
-    /// A folder that is no git checkout is a depot of the plain kind. A
-    /// repository is not set up as one where git does not run: that is said
-    /// at the folder.
-    fn set_up(&mut self, cx: &mut Context<Self>) {
-        if self.lacks_git(cx) {
-            return;
-        }
-        let Some(yardr) = self.yardr.clone() else {
-            return;
-        };
-        let typed = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
-        let (folder, name, base) = (typed(&self.folder), typed(&self.depot), typed(&self.base));
-        let dir = PathBuf::from(&folder);
-        if !dir.is_absolute() || !dir.is_dir() {
-            self.said = Some(match folder.is_empty() {
-                true => "A folder is wanted: the one the work is in.".to_string(),
-                false => format!("{folder} is no folder on this machine."),
-            });
-            cx.notify();
-            return;
-        }
-        let (harness, operator) = (self.form.harness.clone(), self.form.operator.clone());
-        self.work(
-            "setting the folder up…",
-            move || {
-                // Nothing is asked of yardr for a repository without git: the
-                // folder comes back in place of a depot's name.
-                if setup::wants_git(&dir, &yardr.path) {
-                    return Ok(Err(dir));
-                }
-                let name = match name.is_empty() {
-                    true => setup::depot_name(&dir),
-                    false => name,
-                };
-                // The branch that is typed, else the one the folder has
-                // checked out; a folder that is no checkout has none.
-                let checkout = setup::branch_of(&dir, &yardr.path);
-                let base = match (checkout, base.is_empty()) {
-                    (None, _) => None,
-                    (Some(_), false) => Some(base),
-                    (Some(branch), true) => Some(branch),
-                };
-                yardr
-                    .depot(&name, &dir, base.as_deref(), &harness, &operator)
-                    .map(|()| Ok(name))
-            },
-            |this, made, _| match made {
-                Ok(Ok(name)) => {
-                    this.made = name;
-                    this.step = Step::Bead;
-                }
-                Ok(Err(dir)) => this.without_git = Some(dir),
-                Err(why) => this.said = Some(why),
-            },
-            cx,
-        );
-    }
-
-    /// The first bead, handed to the builders, and the person told when
-    /// beads land where they asked for it. Then the yardmaster.
-    fn first_bead(&mut self, cx: &mut Context<Self>) {
-        let Some(yardr) = self.yardr.clone() else {
-            return;
-        };
-        let typed = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
-        let (title, goal) = (typed(&self.title), typed(&self.goal));
-        if title.is_empty() {
-            self.said =
-                Some("The work wants a title: a line that says what is to be done.".to_string());
-            cx.notify();
-            return;
-        }
-        let (depot, operator, tell) = (self.made.clone(), self.form.operator.clone(), self.tell);
-        self.work(
-            "handing the work to the yard…",
-            move || {
-                yardr.bead(&depot, &title, &goal)?;
-                match tell {
-                    true => yardr.subscribe(&operator, &depot),
-                    false => Ok(()),
-                }
-            },
-            |this, made, cx| match made {
-                Ok(()) => this.talk(cx),
-                Err(why) => this.said = Some(why),
-            },
-            cx,
-        );
-    }
-
     /// The end: the yard is the window's from here on. Where it stands with
-    /// its edge is asked first, so that the window opens on what is next.
+    /// its edge is asked first, for the switch to have at once.
     fn talk(&mut self, cx: &mut Context<Self>) {
         let Some(yardr) = self.yardr.clone() else {
             return;
@@ -1781,24 +1466,6 @@ impl FirstRun {
             .on_click(cx.listener(move |this, _, _, cx| this.open(&page, cx)))
     }
 
-    /// The ways on from a repository that git is missing for: what git's row
-    /// offers, and another look.
-    fn ways_to_git(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<Button> {
-        let page = self.doctor.as_ref().and_then(|doctor| {
-            let git = doctor.rows().into_iter().find(|item| item.program == "git");
-            git.and_then(Item::page)
-        });
-        let get = match self.means.apple {
-            true => Some(self.install_button("git", palette, cx)),
-            false => page.map(|page| self.page_button("git", page, palette, cx)),
-        };
-        let check = self
-            .button("setup check".to_string(), "check again", palette)
-            .disabled(self.busy.is_some())
-            .on_click(cx.listener(|this, _, _, cx| this.look_for_git(cx)));
-        get.into_iter().chain([check]).collect()
-    }
-
     /// "copy": puts the command alone, or the sign-in code, on the clipboard,
     /// for a person to paste where it goes, and says so.
     fn copy(&mut self, words: &str, cx: &mut Context<Self>) {
@@ -1949,16 +1616,15 @@ impl FirstRun {
                                 .disabled(self.busy.is_some())
                                 .on_click(cx.listener(|this, _, _, cx| this.check_again(cx)))
                         }))
-                        .child(
-                            self.onward(
-                                "setup go on".to_string(),
-                                "go on",
-                                palette,
-                                ready.then(|| {
-                                    cx.listener(|this, _, window, cx| this.go_on(window, cx))
-                                }),
-                            ),
-                        )
+                        .child(self.onward(
+                            "setup go on".to_string(),
+                            match self.refused {
+                                true => "try again",
+                                false => "go on",
+                            },
+                            palette,
+                            ready.then(|| cx.listener(|this, _, _, cx| this.go_on(cx))),
+                        ))
                         .into_any_element(),
                 );
                 if !ready {
@@ -2041,17 +1707,13 @@ impl FirstRun {
                                     "setup path add".to_string(),
                                     &format!("add it to {file}"),
                                     palette,
-                                    Some(
-                                        cx.listener(|this, _, window, cx| {
-                                            this.add_line(window, cx)
-                                        }),
-                                    ),
+                                    Some(cx.listener(|this, _, _, cx| this.add_line(cx))),
                                 ))
                                 .child(
                                     self.button("setup path later".to_string(), "not now", palette)
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.past_terminal(window, cx)
-                                        })),
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.past_terminal(cx)),
+                                        ),
                                 )
                                 .into_any_element(),
                         );
@@ -2063,149 +1725,11 @@ impl FirstRun {
                                 "setup path go on".to_string(),
                                 "go on",
                                 palette,
-                                Some(cx.listener(|this, _, window, cx| {
-                                    this.past_terminal(window, cx)
-                                })),
+                                Some(cx.listener(|this, _, _, cx| this.past_terminal(cx))),
                             ))
                             .into_any_element(),
                     ),
                 }
-            }
-            Step::Yard => {
-                body.push(self.typed("your name", &self.operator, palette, cx));
-                // The person said which they have where setup asked.
-                let doctor = self.doctor.as_ref().filter(|doctor| !doctor.asks());
-                let kinds = doctor.map(|doctor| {
-                    doctor.installed().into_iter().map(|item| {
-                        let kind = item.harness.clone().unwrap_or_default();
-                        let text = Self::provider_text(item);
-                        let chosen = self.harness.as_deref() == Some(kind.as_str());
-                        self.button(format!("setup provider {kind}"), &text, palette)
-                            .when(chosen, |el| el.bg(palette.open).text_color(palette.text))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                // Choosing a provider resets the pick to its
-                                // recommended entry.
-                                this.model_pick = this.recommended(&kind);
-                                this.harness = Some(kind.clone());
-                                cx.notify();
-                            }))
-                    })
-                });
-                body.extend(kinds.map(|kinds| {
-                    div()
-                        .debug_selector(|| "setup providers".to_string())
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .child(div().w(rems(6.)).flex_none().child("provider"))
-                        .children(kinds)
-                        .into_any_element()
-                }));
-                body.push(self.typed("yardmaster", &self.yardmaster, palette, cx));
-                let offers = self
-                    .harness
-                    .as_deref()
-                    .and_then(|kind| self.installed_item(kind))
-                    .map(|item| item.offers.clone())
-                    .unwrap_or_default();
-                let picks = offers.iter().map(|offer| {
-                    let id = offer.model.clone();
-                    let text = Self::offer_text(offer);
-                    let chosen = self.model_pick.as_deref() == Some(id.as_str());
-                    self.button(format!("setup model {id}"), &text, palette)
-                        .when(chosen, |el| el.bg(palette.open).text_color(palette.text))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.model_pick = Some(id.clone());
-                            cx.notify();
-                        }))
-                });
-                body.push(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .child(div().w(rems(6.)).flex_none().child("model"))
-                        .children(picks)
-                        .child(
-                            self.button(
-                                "setup model own".to_string(),
-                                "the harness's own choice",
-                                palette,
-                            )
-                            .when(self.model_pick.is_none(), |el| {
-                                el.bg(palette.open).text_color(palette.text)
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.model_pick = None;
-                                cx.notify();
-                            })),
-                        )
-                        .into_any_element(),
-                );
-                body.push(self.typed("another model id", &self.model, palette, cx));
-                body.push(
-                    div()
-                        .debug_selector(|| "setup savvy".to_string())
-                        .child("How savvy are you with code and a terminal?")
-                        .into_any_element(),
-                );
-                let styles = setup::STYLES.iter().enumerate().map(|(at, (key, _, _))| {
-                    let name = setup::style_name(at);
-                    self.button(format!("setup style {key}"), &name, palette)
-                        .when(at == self.style, |el| {
-                            el.bg(palette.open).text_color(palette.text)
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.style = at;
-                            cx.notify();
-                        }))
-                });
-                body.push(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .children(styles)
-                        .into_any_element(),
-                );
-                body.push(
-                    div()
-                        .debug_selector(|| "setup style note".to_string())
-                        .text_sm()
-                        .text_color(palette.faint)
-                        .child(setup::STYLES[self.style].2.to_string())
-                        .into_any_element(),
-                );
-                body.push(self.typed("about you", &self.about, palette, cx));
-                body.push(
-                    div()
-                        .debug_selector(|| "setup change later".to_string())
-                        .text_sm()
-                        .text_color(palette.faint)
-                        .child("You can change this and the line about you later, in Yard, under Agents & you.")
-                        .into_any_element(),
-                );
-                body.push(
-                    div()
-                        .debug_selector(|| "setup yardmaster note".to_string())
-                        .text_sm()
-                        .text_color(palette.faint)
-                        .child("The yardmaster is the agent you talk with: it should run on the strongest model you have. The override and the line about you may stay empty.")
-                        .into_any_element(),
-                );
-                body.push(
-                    div()
-                        .flex()
-                        .child(self.onward(
-                            "setup create".to_string(),
-                            "create (enter)",
-                            palette,
-                            Some(cx.listener(|this, _, _, cx| this.create(cx))),
-                        ))
-                        .into_any_element(),
-                );
             }
             Step::Login => {
                 let kind = self.form.harness.clone();
@@ -2271,116 +1795,8 @@ impl FirstRun {
                         .into_any_element(),
                 );
             }
-            Step::Depot => {
-                body.push(plain(
-                    "The yard runs. Which folder is the work in? A git repository is worked on branches; any other folder is worked in as it is.",
-                ));
-                body.push(self.typed("folder", &self.folder, palette, cx));
-                let lacks_git = self.lacks_git(cx);
-                body.extend(lacks_git.then(|| {
-                    div()
-                        .debug_selector(|| "setup no git".to_string())
-                        .text_color(palette.warn)
-                        .child("This folder is a git repository, and git is not installed here.")
-                        .into_any_element()
-                }));
-                let (ways, choose) = match lacks_git {
-                    true => (self.ways_to_git(palette, cx), "choose another folder…"),
-                    false => (Vec::new(), "choose a folder…"),
-                };
-                body.push(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .children(ways)
-                        .child(
-                            self.button("setup choose".to_string(), choose, palette)
-                                .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))),
-                        )
-                        .into_any_element(),
-                );
-                body.push(self.typed("name", &self.depot, palette, cx));
-                body.push(self.typed("base branch", &self.base, palette, cx));
-                body.push(faint(
-                    "With no name the folder's is taken, and with no branch the one the folder has checked out. A folder that is no git repository has none.",
-                ));
-                body.push(self.foot(
-                    "setup set up",
-                    "set up (enter)",
-                    Self::set_up,
-                    !lacks_git,
-                    palette,
-                    cx,
-                ));
-            }
-            Step::Bead => {
-                body.push(plain(&format!(
-                    "{} is set up. What is the first thing to do there? The builders take it from here, and the yardmaster tells you how it goes.",
-                    self.made
-                )));
-                body.push(self.typed("title", &self.title, palette, cx));
-                body.push(self.typed("done when", &self.goal, palette, cx));
-                body.push(
-                    div()
-                        .flex()
-                        .child(
-                            self.button(
-                                "setup tell".to_string(),
-                                match self.tell {
-                                    true => "☑ tell me when work lands",
-                                    false => "☐ tell me when work lands",
-                                },
-                                palette,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.tell = !this.tell;
-                                cx.notify();
-                            })),
-                        )
-                        .into_any_element(),
-                );
-                body.push(self.foot(
-                    "setup hand on",
-                    "hand it on (enter)",
-                    Self::first_bead,
-                    true,
-                    palette,
-                    cx,
-                ));
-            }
         }
         body
-    }
-
-    /// The step's own button, with the way past the step beside it: the
-    /// yard is whole without a depot, and the yardmaster sets one up in
-    /// conversation.
-    fn foot(
-        &self,
-        id: &str,
-        text: &str,
-        does: fn(&mut Self, &mut Context<Self>),
-        available: bool,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let click = available.then(|| cx.listener(move |this, _, _, cx| does(this, cx)));
-        div()
-            .flex()
-            .flex_wrap()
-            .gap_2()
-            .child(self.onward(id.to_string(), text, palette, click))
-            .child(
-                self.button("setup later".to_string(), "not now", palette)
-                    .disabled(self.busy.is_some())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.busy.is_none() {
-                            this.talk(cx)
-                        }
-                    })),
-            )
-            .into_any_element()
     }
 
     /// What the login that is underway needs: the ways to log in as
@@ -2655,81 +2071,19 @@ impl Render for FirstRun {
 
 #[cfg(test)]
 impl FirstRun {
-    /// The provider row as drawn: each installed harness's kind with
-    /// its button's text.
-    pub fn provider_buttons(&self) -> Vec<(String, String)> {
-        self.doctor
-            .iter()
-            .flat_map(|doctor| doctor.installed())
-            .map(|item| {
-                (
-                    item.harness.clone().unwrap_or_default(),
-                    Self::provider_text(item),
-                )
-            })
-            .collect()
-    }
-
-    /// The model pick as drawn: each button's picked id (None is the
-    /// harness's own choice) with its text.
-    pub fn model_buttons(&self) -> Vec<(Option<String>, String)> {
-        let mut buttons: Vec<(Option<String>, String)> = self
-            .harness
-            .as_deref()
-            .and_then(|kind| self.installed_item(kind))
-            .map(|item| item.offers.clone())
-            .unwrap_or_default()
-            .iter()
-            .map(|offer| (Some(offer.model.clone()), Self::offer_text(offer)))
-            .collect();
-        buttons.push((None, "the harness's own choice".to_string()));
-        buttons
-    }
-
-    /// The picked model id: None is the harness's own choice, which a
-    /// typed model id still wins over.
-    pub fn picked_model(&self) -> Option<String> {
-        self.model_pick.clone()
-    }
-
     /// The kind of the harness that is chosen.
     pub fn chosen(&self) -> Option<String> {
         self.harness.clone()
     }
 
-    /// What a test types in the field `name`.
-    pub fn type_in(&mut self, name: &str, text: &str, cx: &mut Context<Self>) {
-        let field = match name {
-            "your name" => &self.operator,
-            "yardmaster" => &self.yardmaster,
-            "another model id" => &self.model,
-            "about you" => &self.about,
-            "code" => &self.code,
-            "folder" => &self.folder,
-            "name" => &self.depot,
-            "base branch" => &self.base,
-            "title" => &self.title,
-            "done when" => &self.goal,
-            other => panic!("the first run has no field {other}"),
-        };
-        set_input_value(self.handle, field, text.to_string(), cx);
+    /// Whether going on is trying again.
+    pub fn refused(&self) -> bool {
+        self.refused
     }
 
-    /// What stands in the field `name`.
-    pub fn typed_in(&self, name: &str, cx: &App) -> String {
-        let field = match name {
-            "your name" => &self.operator,
-            "code" => &self.code,
-            "name" => &self.depot,
-            "base branch" => &self.base,
-            other => panic!("the first run has no field {other}"),
-        };
-        field.read(cx).value().to_string()
-    }
-
-    /// The folder is `dir`, as the system's chooser gives one.
-    pub fn chose(&mut self, dir: &Path, cx: &mut Context<Self>) {
-        self.folder_is(dir, cx);
+    /// What stands in the code's field.
+    pub fn typed_code(&self, cx: &App) -> String {
+        self.code.read(cx).value().to_string()
     }
 
     /// What the terminal's step offers, where it has anything to do.
@@ -2817,5 +2171,43 @@ mod tests {
             arrival_words(None, &doctor(&[("git", true, None), ("herdr", true, None)])),
             None
         );
+    }
+
+    /// The words for an installed harness: the maker and the program where
+    /// doctor carries both, the one where it carries one (an empty one
+    /// counting as none carried), and the kind where it carries neither.
+    #[test]
+    fn a_harness_is_named_by_its_maker_and_program_or_its_kind() {
+        for (item, text) in [
+            (
+                serde_json::json!({"harness": "claude", "harness_login": true,
+                    "provider": "Anthropic", "label": "Claude Code"}),
+                "Anthropic · Claude Code",
+            ),
+            (
+                serde_json::json!({"harness": "codex",
+                    "provider": "OpenAI", "label": "Codex"}),
+                "OpenAI · Codex (needs a terminal once to log in)",
+            ),
+            (
+                serde_json::json!({"harness": "codex", "harness_login": true,
+                    "provider": "", "label": "Codex"}),
+                "Codex",
+            ),
+            (
+                serde_json::json!({"harness": "kimi", "harness_login": true,
+                    "provider": "Moonshot", "label": ""}),
+                "Moonshot · kimi",
+            ),
+            (
+                serde_json::json!({"harness": "opencode", "harness_login": true}),
+                "opencode",
+            ),
+        ] {
+            let mut item = item;
+            item["program"] = item["harness"].clone();
+            let item: Item = serde_json::from_value(item).unwrap();
+            assert_eq!(FirstRun::provider_text(&item), text);
+        }
     }
 }

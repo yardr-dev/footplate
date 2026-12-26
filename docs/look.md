@@ -406,16 +406,13 @@ It stands beside the words where there is room and under them where there
 is none, so that an address in the words is not broken to make room for it;
 words longer than the column wrap in it. "check again" is there while herdr
 or the harness is missing; once both are found it goes, and "go on" stands
-alone. At the step that asks for a folder, a git repository on a machine
-without git is said in the failed colour under the field, with git's
-"install" or "open its page" and "check again" beside "choose another
-folder…".
+alone, or "try again" after yardr refused to create the yard.
 
 The question over those rows, "Which of these do you have?" in the title role,
 has a kit outline button for each agent, four to a row and all of one size:
 the name people know in the body role at medium weight, its program under it
 in the meta role and `faint`, and `installed` under that where it is. The
-chosen one is filled with `open`, as the other choices of the first run are,
+chosen one is filled with `open`,
 with its edge in `faint`, and none is chosen before a press. One that cannot be used is disabled, its
 name `faint`, with the sentence why under the four in the meta role. The
 harnesses under "Or one that is installed already" are small buttons, their

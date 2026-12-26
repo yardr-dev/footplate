@@ -658,10 +658,7 @@ shoots it where the sentence wraps),
 pairing's http address refused under its fields), `undelivered` (the conversation with one of
 a linked yard whose mail was refused over the hour), `answered` (the
 first screen with a way's fields open after the yard answered, with the
-line that esc opens it), `setup` (step 2 of setting up a yard here,
-posed: a canned doctor of two installed agents, the first chosen, and its
-model offers, and the
-working styles as a numbered scale), `setup-terminal` (the step that asks
+line that esc opens it), `setup-terminal` (the step that asks
 whether the line that puts `~/.local/bin` on the PATH goes in the shell's
 startup file, posed on zsh with yardr, herdr and claude in that
 directory), `setup-login` (the login's step at a device sign-in: a note, the
@@ -670,13 +667,11 @@ with Claude chosen and a claude on PATH that is not Claude Code, what it
 printed, and the claude fetched to `~/.local/bin` standing behind it),
 `setup-agents` (that step with none of the four agents installed and none
 chosen), `setup-agents-installed` (the same with Claude and opencode
-installed), `setup-blocked` (the first run at its folder step, beside the yard
-it started, whose yardmaster waits at a prompt in its pane), `setup-linux` (that step on a Linux box with no password store:
+installed), `setup-blocked` (the first run at the yard's start, beside that
+yard, whose yardmaster waits at a prompt in its pane), `setup-linux` (that step on a Linux box with no password store:
 Copilot that cannot be used, herdr with its one-click install, git by
 hand), `setup-copy` (that step where yardr pins no file for herdr: its line
-of how to install it by hand, with "copy" beside it, pressed), `setup-no-git`
-(the step that asks for a folder, at a git repository on a Linux box without
-git), `hosted` (the first screen with
+of how to install it by hand, with "copy" beside it, pressed), `hosted` (the first screen with
 the hosted way's fields open and filled), `signedout` (the away
 screen of a hosted yard that is signed out), `away` (the away
 screen of a yard at an address that no longer lets the device in,
@@ -692,7 +687,7 @@ serve it, saying so in plain words), `grants` (the grants view open on
 its row, with a read, an update and an `--as` grant, and a source's named
 read call and update call), `pairing` (the Pair a phone pane open on
 its row, with a pairing's QR, code and minutes left), `phone` ("Use it from
-your phone" as setup ends in it), `edge-connect` (that pane as the connect
+your phone", which that row opens while the yard is not connected), `edge-connect` (that pane as the connect
 waits for the approval, with the code, its minutes and both keys), `pair-ask` (a
 pairing run ask's card, with the door its approval crosses), `pair-qr`
 (that approval's QR screen, with its QR, code, minutes and End),
@@ -1356,7 +1351,7 @@ options have no icon, so the program sees to it when it starts
 | `src/api.rs` | the client: the calls, the stream, their JSON, by the socket or at an address over TCP and TLS; a pairing code redeemed, a Kratos account signed in at a hosted edge, the legacy member-pairing request kept for API tests; a file read from a site, and a JSON post to one, that is no yard |
 | `src/feedback.rs` | what the Feedback form sends, and where: one survey answer to yardr's PostHog (EU), made as plain functions (the payload, a fresh id for each send, the words of a refusal) and sent by `api::post_json`; the write key and the survey's id are two constants, and with either empty there is no project to offer |
 | `src/fetch.rs` | the yardr on this machine, as plain functions over a `Machine`: found in order by whole path, the one an older footplate kept moved, the installer fetched from yardr.dev and run; what `yardr doctor` names for a Mac or a Linux box, fetched and checked by checksum; and the yardr asked its version for the About card |
-| `src/setup.rs` | the first run as yardr's commands, with no window: each run with its arguments and its JSON read, the PATH made from doctor's data, the import's questions answered, a login led by what yardr prints |
+| `src/setup.rs` | the first run as yardr's commands, with no window: each run with its arguments and its JSON read, the PATH made from doctor's data, a login led by what yardr prints |
 | `src/yard.rs` | which yard is opened, as plain functions: the environment's one yard or the open one of the settings, each yard's token file and its mode, a hosted yard's session file beside it |
 | `src/session.rs` | following a yard on a thread, one for each yard of the settings: who the window is for, the state it starts from, trying again, or not when the device is not let in |
 | `src/model.rs` | what the window shows, as plain functions: the rows, the open conversation, unread and what is acknowledged |
@@ -1364,7 +1359,7 @@ options have no icon, so the program sees to it when it starts
 | `src/save.rs` | where a picture is saved and under what name, as plain functions: the Downloads folder, the file's name held to the yard's rule for names (and, on Windows, to what Windows keeps a file under: no device's name, colon or `< > " \| ? *`), and the write, which never overwrites a file or follows a link and numbers a name that is taken |
 | `src/window.rs` | the window: draws the model and the draft, and makes the calls they ask for |
 | `src/window/firstrun.rs` | "set up a yard here": the steps of the first run, drawn where the yard will be |
-| `src/window/edge.rs` | "Use it from your phone", setup's last step: connecting the yard to its edge, the phone's app and the pairing |
+| `src/window/edge.rs` | "Use it from your phone", which Pair a phone opens on a yard with no edge: connecting the yard to its edge, the phone's app and the pairing |
 | `src/window/feedback.rs` | the Feedback form over the window: its entry at the rail's foot, its fields, and the send, off the window's thread |
 | `src/window/search.rs` | the search box over the window and the magnifier that opens it: when the yard is asked, what stands in the box, and where each thing found opens |
 | `src/window/agents.rs` | the Yard tile and the operator's pages in the view (the Agents view of the code): Providers, Agent groups and Routing, their shared bands and menus, the group limit switch and route edits |

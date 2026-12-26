@@ -91,10 +91,7 @@
 # address refused under its fields), `undelivered` (the conversation
 # with one of a linked yard whose mail was refused over the hour),
 # `answered` (the first screen with a way's fields open after the yard
-# answered, with the line that esc opens it), `setup` (step 2 of
-# setting up a yard here, posed: a canned doctor of two installed agents,
-# the first chosen, and its model offers, and the working styles as a
-# numbered scale),
+# answered, with the line that esc opens it),
 # `setup-terminal` (the step that asks whether the line that puts
 # `~/.local/bin` on the PATH goes in the shell's startup file, posed on zsh
 # with yardr, herdr and claude in that directory),
@@ -105,14 +102,12 @@
 # printed, and the claude fetched to `~/.local/bin` standing behind it),
 # `setup-agents` (that step with none of the four agents installed and none
 # chosen), `setup-agents-installed` (the same with Claude and opencode
-# installed), `setup-blocked` (the first run at its folder step, beside the
-# yard it started, whose yardmaster waits at a prompt in its pane),
+# installed), `setup-blocked` (the first run at the yard's start, beside
+# that yard, whose yardmaster waits at a prompt in its pane),
 # `setup-linux` (that step on a Linux box with no password store:
 # Copilot that cannot be used, herdr with its one-click install, git by hand),
 # `setup-copy` (that step where yardr pins no file for herdr: its line of how
 # to install it by hand, with "copy" beside it, pressed),
-# `setup-no-git` (the step that asks for a folder, at a git repository on a
-# Linux box without git),
 # `hosted` (the first screen with the hosted way's fields open and
 # filled), `signedout` (the away screen of a hosted yard that is
 # signed out), `away` (the away screen of a yard at an address that
@@ -126,8 +121,8 @@
 # grants view open on its row, with a read, an update and an `--as`
 # grant, and a source's named read call and update call), `pairing`
 # (the Pair a phone pane open on its row, with a pairing's QR, code
-# and minutes left), `phone` ("Use it from your phone" as setup ends in
-# it), `edge-connect` (that pane, waiting for the approval), `secret` (an
+# and minutes left), `phone` ("Use it from your phone", which that row
+# opens while the yard is not connected), `edge-connect` (that pane, waiting for the approval), `secret` (an
 # open card of a secret
 # ask, with the yard's lines of what its value reaches, posed with a
 # value typed and hidden), `secret-shown` (that

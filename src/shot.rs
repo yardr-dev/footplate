@@ -38,7 +38,7 @@ use crate::yard::Env;
 /// card of a run ask, the frame's card (a short-command run ask with
 /// its moves row, its bead's thread and its image under it), that card
 /// with the bead's flow served for its head's stage dots, that window with
-/// the yardmaster at a prompt in its pane, the first run at its folder step
+/// the yardmaster at a prompt in its pane, the first run at the yard's start
 /// beside a yard whose yardmaster waits so, an open card of a teammate invite, the
 /// teammates view open on its row with a paired and a waiting
 /// teammate, a weighty run ask's card beside a routine one's,
@@ -77,8 +77,7 @@ use crate::yard::Env;
 /// conversation with one of a
 /// linked yard whose mail was refused over the hour, the first screen
 /// with a way's fields open after the yard answered, with the line that
-/// esc opens it, step 2 of setting up a yard here, posed with a
-/// canned doctor of two providers and their model offers, the first
+/// esc opens it, the first
 /// screen with the hosted way's fields open and filled, and the away
 /// screen of a hosted yard that is signed out, the away screen of a
 /// yard at an address that no longer lets the device in, with a way's
@@ -91,8 +90,8 @@ use crate::yard::Env;
 /// station, the Lines pane against a yard too old to serve it, saying so in plain words, the grants view open on its
 /// row with a read, an update and an `--as` grant, and a source's named
 /// read call and update call, the Pair a phone pane open on its row
-/// with a pairing's QR, code and minutes left, "Use it from your phone" as
-/// setup ends in it, that pane as the connect waits for the approval, with
+/// with a pairing's QR, code and minutes left, "Use it from your phone" on
+/// that row, that pane as the connect waits for the approval, with
 /// the code, its minutes and both keys, a pairing run ask's card
 /// with the door its approval crosses, that approval's QR screen with
 /// its QR, code, minutes and End, and its ended state, an open card of a
@@ -296,13 +295,11 @@ pub const STATES: &[&str] = &[
     "refusal",
     "undelivered",
     "answered",
-    "setup",
     "setup-terminal",
     "setup-login",
     "setup-other",
     "setup-linux",
     "setup-copy",
-    "setup-no-git",
     "setup-agents",
     "setup-agents-installed",
     "setup-blocked",
@@ -1942,20 +1939,19 @@ fn stand_voice() -> Talking {
 }
 
 /// The run for `state`: the fake yard serves it, and the run's socket
-/// points there. For `stopped`, `refusal`, `setup`, `setup-terminal`,
-/// `setup-login`, `setup-other`, `setup-linux`, `setup-copy`, `setup-no-git`,
+/// points there. For `stopped`, `refusal`, `setup-terminal`,
+/// `setup-login`, `setup-other`, `setup-linux`, `setup-copy`,
 /// `setup-agents`, `setup-agents-installed` and `hosted` no yard listens:
 /// the socket names a directory that holds none, so the window opens on a
 /// yard that is down, and the switch says the stopped one is stopped. The
 /// refusal shot is the first screen, with the pairing's fields open on it;
-/// the setup shot is the first run posed at step 2, the setup-terminal shot
+/// the setup-terminal shot is the first run posed
 /// at the step that asks about the PATH line, the setup-login shot at a
 /// device sign-in with its code, and the setup-other shot at
 /// the step that lists what the machine has, with a claude that is not
 /// Claude Code; the setup-linux and setup-copy shots are that step on a
 /// Linux box, with herdr to install in one click and with herdr's command
-/// to copy; the setup-no-git shot is the step that asks for a folder, at a
-/// git repository there; the setup-agents shots are the question alone of the
+/// to copy; the setup-agents shots are the question alone of the
 /// step that asks which agent the person has, with no
 /// agent installed and with one; the hosted shot is
 /// the first screen with the hosted way's fields open on it. The signedout
@@ -1988,13 +1984,11 @@ fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
         state,
         "stopped"
             | "refusal"
-            | "setup"
             | "setup-terminal"
             | "setup-login"
             | "setup-other"
             | "setup-linux"
             | "setup-copy"
-            | "setup-no-git"
             | "setup-agents"
             | "setup-agents-installed"
             | "hosted"
@@ -2653,11 +2647,9 @@ pub(crate) fn agents_doctor(installed: &[&str]) -> crate::setup::Doctor {
         .expect("the setup-agents shots' doctor")
 }
 
-/// Doctor's answer for the `setup` shot: git and herdr installed, and
-/// two installed agents with the labels and the model offers the
-/// second step shows, of the four a person is asked about. The first run
-/// stands at that step with it, the first of them chosen, having fetched and
-/// run nothing.
+/// Doctor's answer for the `setup-terminal` shot: git and herdr installed,
+/// and two installed agents, with their labels and model offers, of the four
+/// a person is asked about.
 pub(crate) fn setup_doctor() -> crate::setup::Doctor {
     serde_json::from_value(json!({
         "yard": false,
@@ -2683,7 +2675,7 @@ pub(crate) fn setup_doctor() -> crate::setup::Doctor {
         ],
         "faults": []
     }))
-    .expect("the setup shot's doctor")
+    .expect("the setup-terminal shot's doctor")
 }
 
 /// The page of the `setup-login` shot: a device sign-in with its code, and
@@ -2739,8 +2731,8 @@ pub(crate) fn other_doctor() -> crate::setup::Doctor {
     .expect("the setup-other shot's doctor")
 }
 
-/// Doctor's answer for the `setup-linux`, `setup-copy` and `setup-no-git`
-/// shots, as yardr gives it on a Linux box that has nothing but the system's own programs:
+/// Doctor's answer for the `setup-linux` and `setup-copy` shots, as
+/// yardr gives it on a Linux box that has nothing but the system's own programs:
 /// herdr missing, with the command to paste and, where yardr pins a file for
 /// the machine (`pinned`), the file too; git missing, which has a page and
 /// no file; and none of the four agents, of which Copilot cannot be used,
@@ -5920,7 +5912,7 @@ fn populate(yard: &Yard, state: &str) {
             yard.answer_for("Bead", "bead", "yardr-55a8", &decide_use_bead());
         }
         "setup-blocked" => {
-            // The yard the first run has just started, at its folder step:
+            // The yard the first run is starting, answering beside it:
             // a yardmaster that waits at a prompt in its pane, and nothing
             // else yet.
             yard.answer(
@@ -8229,8 +8221,8 @@ mod tests {
     /// of the yard, so the window is for its operator, jo, and the state
     /// opens where the shot says. A state added to [`STATES`] lands in the
     /// unreachable arm until it is covered here. `stopped`, `refusal`,
-    /// `setup`, `setup-terminal`, `setup-login`, `setup-other`, `setup-linux`, `setup-copy`,
-    /// `setup-no-git`, `setup-agents`, `setup-agents-installed` and `hosted`
+    /// `setup-terminal`, `setup-login`, `setup-other`, `setup-linux`, `setup-copy`,
+    /// `setup-agents`, `setup-agents-installed` and `hosted`
     /// listen nowhere: their run's socket names a yard that is down.
     #[test]
     fn every_state_loads_as_the_window_reads_it() {
@@ -8239,13 +8231,11 @@ mod tests {
                 *state,
                 "stopped"
                     | "refusal"
-                    | "setup"
                     | "setup-terminal"
                     | "setup-login"
                     | "setup-other"
                     | "setup-linux"
                     | "setup-copy"
-                    | "setup-no-git"
                     | "setup-agents"
                     | "setup-agents-installed"
                     | "hosted"
@@ -8257,8 +8247,8 @@ mod tests {
                 let (env, shot) = start_for_state(env, state);
                 assert!(shot.is_none(), "{state}");
                 assert!(!env.socket.exists(), "{state}");
-                if matches!(*state, "setup" | "setup-terminal") {
-                    // The canned doctor the second step stands with: two
+                if *state == "setup-terminal" {
+                    // The canned doctor the terminal's step stands with: two
                     // installed agents with labels and offers, one
                     // recommended each, of the four that are asked about.
                     let doctor = setup_doctor();

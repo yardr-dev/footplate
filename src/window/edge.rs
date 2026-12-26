@@ -1,6 +1,5 @@
-//! "Use it from your phone": setup's last step, which the first run ends in
-//! and "Pair a phone" opens again while the yard is not connected to its
-//! edge. Its parts, in order: a free account, connecting this machine's
+//! "Use it from your phone": what "Pair a phone" opens while the yard is not
+//! connected to its edge. Its parts, in order: a free account, connecting this machine's
 //! yard, the phone's app, the pairing with its code to scan, and starting
 //! the yard with the computer. A finished one folds to one line.
 //!
@@ -21,7 +20,6 @@ use super::Footplate;
 use super::agents::key_bar_wrapped_of;
 use super::ask::card_kit_button;
 use super::asks::qr_png;
-use super::firstrun::STEPS;
 use super::metrics::{ROW_LAMP_GAP, ROW_MARK};
 use super::state::{Account, EdgeConnecting, PhoneSteps, SwitchBusy};
 use super::ui::{kit_link, outcome_glyph};
@@ -30,7 +28,7 @@ use crate::select;
 use crate::setup::{self, EdgeConnect, EdgeSaid};
 use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_META, TYPE_QUESTION, TYPE_SECTION};
 
-/// What the pane is called, as setup's last step.
+/// What the pane is called.
 pub(crate) const PHONE_TITLE: &str = "Use it from your phone";
 /// Where a free account is made.
 const SIGN_UP: &str = "https://my.yardr.dev/signup";
@@ -335,7 +333,7 @@ impl Footplate {
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
                             .debug_selector(|| "phone head".into())
-                            .child(format!("{STEPS} of {STEPS} · {PHONE_TITLE}")),
+                            .child(PHONE_TITLE),
                     )
                     .child(
                         div()

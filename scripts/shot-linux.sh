@@ -92,7 +92,9 @@
 # with one of a linked yard whose mail was refused over the hour),
 # `answered` (the first screens' ways to a yard, with one's fields open after
 # the yard answered, with the line that esc opens it), `welcome` (the first
-# screen: the account), `welcome-yard` (where the yard runs), `welcome-connect`
+# screen: the account), `welcome-make` (its form that makes an account),
+# `welcome-make-taken` (that form with its handle refused), `welcome-mailed`
+# (the sign-in after a sign-up), `welcome-yard` (where the yard runs), `welcome-connect`
 # (the ways to a yard that exists),
 # `setup-login` (the first run's agents, with a device sign-in open under
 # its row: a note, the page's button and the code to type there, with "Copy"),

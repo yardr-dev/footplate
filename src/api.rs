@@ -3700,9 +3700,10 @@ impl Address {
 }
 
 /// A file's name for the `/blobs/<hash>/<name>` route: one segment,
-/// whatever the sender gave. The unreserved bytes go as they are, every
-/// other byte percent-encoded, so no `/`, `?` or `%` of the name reaches
-/// the URL as anything but a byte of the name.
+/// whatever the sender gave; a value of a form goes the same way. The
+/// unreserved bytes go as they are, every other byte percent-encoded, so no
+/// `/`, `?`, `&` or `%` of it reaches the other side as anything but a byte
+/// of it.
 fn encode_name(name: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(name.len());
@@ -4948,18 +4949,66 @@ pub fn read(address: &Address, path: &str, most: u64) -> Result<(u16, Vec<u8>)> 
 }
 
 /// Posts `body`, a JSON text, to `path` at a site that is no yard, and gives
-/// the status it answers with: one request with no token and none of the
-/// headers a yard's or an edge's carry, as [`read`] asks for a file. The
-/// answer's body is not read, and a redirect is not followed: it is such a
-/// status. The post is asked once, since the site may have taken it when the
-/// answer is slow ([`Error::Slow`] says whether the request went out).
+/// the status it answers with ([`post_plain`]).
 pub fn post_json(address: &Address, path: &str, body: &str) -> Result<u16> {
+    let conn = post_plain(address, path, "application/json", body, CALL_TIMEOUT)?;
+    let (status, _) = respond(conn).map_err(|err| slow_error(err, false))?;
+    Ok(status)
+}
+
+/// Asks the edge to make an account named `handle`, whose password is set by
+/// the link it mails to `email`: its sign-up page's own form, which takes no
+/// session. The status is the answer and the page is not read: 200 is made,
+/// or an address that has an account already, which the edge does not tell
+/// apart. It is asked once. A form that went out and got no answer that can
+/// be read may have made the account, however it was lost, so that is
+/// [`Error::Slow`] with `sent`. Neither the handle nor the email is in an
+/// error.
+pub fn sign_up(address: &Address, handle: &str, email: &str) -> Result<u16> {
+    sign_up_with(address, handle, email, CALL_TIMEOUT)
+}
+
+/// [`sign_up`], waiting `limit` for the answer.
+fn sign_up_with(address: &Address, handle: &str, email: &str, limit: Duration) -> Result<u16> {
+    let body = format!(
+        "handle={}&email={}",
+        encode_name(handle),
+        encode_name(email)
+    );
+    let conn = post_plain(
+        address,
+        "/signup",
+        "application/x-www-form-urlencoded",
+        &body,
+        limit,
+    )?;
+    let (status, _) = respond(conn).map_err(|_| Error::Slow {
+        idempotent: false,
+        sent: true,
+    })?;
+    Ok(status)
+}
+
+/// Sends `body`, of the type `kind`, to `path` at a site that is no yard, or
+/// at the edge's own pages: one request with no token and none of the
+/// headers a yard's or an edge's carry, as [`read`] asks for a file. Its
+/// callers read the status alone, and a redirect is not followed: it is such
+/// a status. The post is asked once, since the site may have taken it when
+/// the answer is slow ([`Error::Slow`] says whether the request went out).
+/// Each step, the answer too, is waited for as long as `limit`.
+fn post_plain(
+    address: &Address,
+    path: &str,
+    kind: &str,
+    body: &str,
+    limit: Duration,
+) -> Result<Conn> {
     let mut conn = address
-        .connect(Some(CALL_TIMEOUT))
+        .connect(Some(limit))
         .map_err(|err| connect_error(err.into(), false))?;
     conn.write_all(
         format!(
-            "POST {}{path} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {CLIENT}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            "POST {}{path} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {CLIENT}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             address.path,
             address.authority,
             body.len()
@@ -4968,8 +5017,7 @@ pub fn post_json(address: &Address, path: &str, body: &str) -> Result<u16> {
     )
     .map_err(|err| slow_or_down(err, false))?;
     conn.flush().map_err(|err| slow_or_down(err, false))?;
-    let (status, _) = respond(conn).map_err(|err| slow_error(err, false))?;
-    Ok(status)
+    Ok(conn)
 }
 
 /// How often a download is sent on to another address before it is given
@@ -10970,6 +11018,58 @@ mod tests {
         );
         assert!(!yard.pairing_open());
         assert!(yard.requests() > 0);
+    }
+
+    /// A sign-up is the edge's form, posted once: its answer is the status,
+    /// and one that is lost says that it went out and not whose it was.
+    #[test]
+    fn a_sign_up_is_posted_once_and_no_error_names_who() {
+        let yard = Yard::start_tcp();
+        let edge = Router::start(&yard, SESSION);
+        let address = Address::parse(edge.address()).unwrap();
+        let ask = || sign_up(&address, "joe-2", "jo+yard@example.net");
+
+        for status in [200, 400, 409, 429, 503] {
+            edge.answer_sign_ups(Some(status));
+            assert_eq!(ask().unwrap(), status);
+        }
+        assert_eq!(
+            edge.sign_ups(),
+            ["handle=joe-2&email=jo%2Byard%40example.net"; 5]
+        );
+        let head = edge.last_request();
+        assert!(head.starts_with("POST /signup HTTP/1.1\r\n"), "{head}");
+        assert!(
+            head.contains("\r\nContent-Type: application/x-www-form-urlencoded\r\n"),
+            "{head}"
+        );
+        assert!(!head.to_lowercase().contains("token"), "{head}");
+
+        // The edge hangs up on it, or takes longer than is waited: it went
+        // out, and is not asked again.
+        edge.answer_sign_ups(None);
+        let hung_up = ask().unwrap_err();
+        assert_eq!(edge.sign_ups().len(), 6);
+        let quiet = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let waits = Address::parse(&format!("http://{}", quiet.local_addr().unwrap())).unwrap();
+        let limit = Duration::from_millis(50);
+        let slow = sign_up_with(&waits, "joe-2", "jo+yard@example.net", limit).unwrap_err();
+        quiet.set_nonblocking(true).unwrap();
+        assert!(quiet.accept().is_ok() && quiet.accept().is_err());
+        for err in [&hung_up, &slow] {
+            assert!(matches!(err, Error::Slow { sent: true, .. }), "{err:?}");
+        }
+        edge.stop();
+        let gone = ask().unwrap_err();
+        assert!(matches!(gone, Error::Down(_)), "{gone:?}");
+        for err in [hung_up, slow, gone] {
+            let words = format!("{err} {err:?}");
+            assert!(
+                !words.contains("joe") && !words.contains("yard@"),
+                "{words}"
+            );
+        }
+        assert_eq!(take_said(), Vec::<String>::new());
     }
 
     #[test]

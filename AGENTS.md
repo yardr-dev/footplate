@@ -982,13 +982,17 @@ The window, its state and the yard:
     and the note are one), and on a yard from before the call the one
     stage-help line stands in its place (`Model::stage_help`).
   - `src/window/welcome.rs`: what a computer with no yard opens on, a
-    question a screen (`At`: the account, where the yard runs, the ways to one
-    that exists), with no rail and no list until a conversation opens.
+    question a screen (`At`: the account, the form that makes one, where the
+    yard runs, the ways to one that exists), with no rail and no list until a
+    conversation opens.
     `first_screen` is the one place that says whether one stands (`First`: a
     question, the first run from its agents on, or a yard waited for):
     `src/window.rs`'s `render` leaves the rail and the list out by it and
     draws `first_pane`. `Footplate::welcome` (a `Welcome`) is where they
     stand, and `sync_welcome` gives them the keys at each frame's start.
+    `sign_up_account` asks the edge once for an account (`api::sign_up`, held to
+    the edge's own rules by `sign_up_form`), `sign_up_refused` says what its
+    status means, and the mailed link sets the password in the browser.
     `Footplate::account` is the account signed in to there, in memory alone,
     at `Means::edge`; `account_at` gives it for that edge's address and no
     other, and `yards.rs`'s `sign_in` then adds a hosted yard with it through

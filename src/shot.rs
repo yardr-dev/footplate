@@ -304,6 +304,9 @@ pub const STATES: &[&str] = &[
     "setup-agents-installed",
     "setup-blocked",
     "welcome",
+    "welcome-make",
+    "welcome-make-taken",
+    "welcome-mailed",
     "welcome-yard",
     "welcome-connect",
     "hosted",
@@ -1947,7 +1950,8 @@ fn stand_voice() -> Talking {
 /// `setup-making`, `setup-agents`, `setup-agents-installed`, the `welcome` ones and `hosted` no yard listens:
 /// the socket names a directory that holds none, so the window opens on a
 /// yard that is down, and the switch says the stopped one is stopped. The
-/// welcome shots are the first screens: the account, where the yard runs,
+/// welcome shots are the first screens: the account, its form that makes one
+/// (`Footplate::shot_account`), where the yard runs,
 /// and the ways to one that exists, on which the refusal shot has the
 /// pairing's fields open;
 /// the setup shots are the first run posed (`FirstRun::shot`), most at its
@@ -1995,6 +1999,9 @@ fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
             | "setup-agents"
             | "setup-agents-installed"
             | "welcome"
+            | "welcome-make"
+            | "welcome-make-taken"
+            | "welcome-mailed"
             | "welcome-yard"
             | "welcome-connect"
             | "hosted"
@@ -8208,6 +8215,9 @@ mod tests {
                     | "setup-agents"
                     | "setup-agents-installed"
                     | "welcome"
+                    | "welcome-make"
+                    | "welcome-make-taken"
+                    | "welcome-mailed"
                     | "welcome-yard"
                     | "welcome-connect"
                     | "hosted"

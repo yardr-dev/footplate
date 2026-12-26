@@ -975,7 +975,7 @@ pub struct Footplate {
     /// A yard in the settings, to add, to sign in or to pair again: its
     /// name, its socket or its address, which of the account's yards at
     /// the edge, a pairing's code and a sign-in's email and password as
-    /// they are typed, which of them show, whether a code or a sign-in is
+    /// they are typed, the handle of an account to make, which of them show, whether a code or a sign-in is
     /// on its way to the yard, and what came of the last.
     yard_name: Entity<InputState>,
     socket: Entity<InputState>,
@@ -983,6 +983,7 @@ pub struct Footplate {
     edge_yard: Entity<InputState>,
     code: Entity<InputState>,
     email: Entity<InputState>,
+    handle_name: Entity<InputState>,
     password: Entity<InputState>,
     adding: Option<Adding>,
     pairing: bool,
@@ -1289,6 +1290,7 @@ impl Footplate {
         let edge_yard = field("airy", window, cx);
         let code = field("K7QM-2XPD", window, cx);
         let email = field("jo@example.net", window, cx);
+        let handle_name = field("joan", window, cx);
         // The password shows marks, as a secret ask's field does: what is
         // typed is in no draft and with no ask's words.
         let password = cx.new(|cx| InputState::new(window, cx).masked(true));
@@ -1698,6 +1700,7 @@ impl Footplate {
             edge_yard,
             code,
             email,
+            handle_name,
             password,
             adding: None,
             pairing: false,
@@ -47318,6 +47321,180 @@ yardr.dev
         );
     }
 
+    /// An account is made on the first screen: the handle and the email go to
+    /// the edge once, and the sign-in stands with the email kept. What the
+    /// edge does not take is said under the button with what was typed still
+    /// there, and the browser opens for the link to its page alone.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn an_account_is_made_on_the_first_screen_and_signed_in_to_there(cx: &mut TestAppContext) {
+        use crate::fake::Router;
+
+        let dir = tempfile::tempdir().unwrap();
+        let far = Yard::start_tcp();
+        let edge = Router::start(&far, "kratos-dev-other");
+        let (view, cx) = no_yard(dir.path(), cx);
+        let opened: Rc<RefCell<Vec<String>>> = Rc::default();
+        let pages = opened.clone();
+        view.update(cx, |v, _| {
+            v.means.edge = edge.address().to_string();
+            v.means.open = Rc::new(move |url, _| pages.borrow_mut().push(url.to_string()));
+        });
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(418.)));
+        let typed = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, cx| {
+                [&v.email, &v.handle_name, &v.password]
+                    .map(|field| field.read(cx).value().to_string())
+            })
+        };
+        let has_keys = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                let v = view.read(cx);
+                [&v.email, &v.handle_name, &v.password]
+                    .map(|field| field.focus_handle(cx).is_focused(window))
+            })
+        };
+        // The links under the button are past the fold here.
+        let press_low = |cx: &mut VisualTestContext, part: &str| {
+            scroll_on(cx, "welcome scroll", gpui::point(px(0.), px(-4000.)));
+            frames(cx);
+            click_on(cx, part);
+            frames(cx);
+        };
+        let said = |cx: &mut VisualTestContext| {
+            wait(cx, "what the edge said", |cx| drawn(cx, "welcome said"));
+            frames(cx);
+            let [scroll, said] = ["welcome scroll", "welcome said"].map(|part| bounds_of(cx, part));
+            assert!(
+                said.top() >= scroll.top() && said.bottom() <= scroll.bottom(),
+                "{scroll:?} {said:?}"
+            );
+            assert!(said.top() >= bounds_of(cx, "welcome make").bottom());
+            ui::measured_text("welcome said").0
+        };
+
+        // The email that was typed to sign in with stands in the form, and
+        // Tab goes on to the handle and the button. Enter presses it from a
+        // field, from itself and from the screen. A handle the edge would
+        // refuse is not sent to it.
+        frames(cx);
+        cx.simulate_input("jo+yard@example.net");
+        press_low(cx, "welcome make account");
+        assert_eq!(has_keys(cx), [true, false, false]);
+        cx.simulate_keystrokes("tab");
+        assert_eq!(has_keys(cx), [false, true, false]);
+        cx.simulate_input("-jo");
+        let wrong =
+            "A handle is 3 to 20 lowercase letters, digits and dashes, and starts with no dash.";
+        for keys in ["enter", "tab enter", ""] {
+            view.update(cx, |v, cx| v.welcome_to(welcome::At::Make, cx));
+            frames(cx);
+            assert!(!drawn(cx, "welcome said"));
+            if keys.is_empty() {
+                click_on(cx, "welcome head");
+                assert_eq!(has_keys(cx), [false; 3]);
+                cx.simulate_keystrokes("enter");
+            } else {
+                cx.simulate_keystrokes(keys);
+                // A focused button is pressed as the key comes up.
+                cx.simulate_event(gpui::KeyUpEvent {
+                    keystroke: gpui::Keystroke::parse("enter").unwrap(),
+                });
+            }
+            assert!(drawn(cx, "welcome said"), "{keys:?}");
+            assert_eq!(said(cx), wrong, "{keys:?}");
+        }
+        assert!(edge.sign_ups().is_empty());
+
+        // Esc goes back to the sign-in form, and does nothing there.
+        cx.simulate_keystrokes("escape");
+        assert!(drawn(cx, "welcome sign in") && !drawn(cx, "welcome make"));
+        cx.simulate_keystrokes("escape");
+        assert!(drawn(cx, "welcome sign in"));
+        press_low(cx, "welcome make account");
+
+        // What is not taken, or not known to be, keeps what was typed.
+        view.update_in(cx, |v, window, cx| {
+            v.handle_name
+                .update(cx, |input, cx| input.set_value("Joe", window, cx));
+        });
+        let unsure =
+            "my.yardr.dev has not said that it is done. Look for its mail before you try again.";
+        for (status, why, page) in [
+            (
+                Some(400),
+                "The handle or the email was not taken. Check both.",
+                false,
+            ),
+            (Some(409), "The handle joe is taken. Choose another.", false),
+            (Some(429), "Too many tries. Try again in an hour.", false),
+            (Some(503), unsure, true),
+            // As one that is slow is told (the api's test): it went out, and
+            // no answer came.
+            (None, unsure, true),
+        ] {
+            let before = edge.sign_ups().len();
+            edge.answer_sign_ups(status);
+            press_low(cx, "welcome make");
+            assert_eq!(said(cx), why);
+            assert_eq!(drawn(cx, "welcome web page"), page, "{why}");
+            assert_eq!(typed(cx), ["jo+yard@example.net", "joe", ""]);
+            assert_eq!(edge.sign_ups().len(), before + 1, "{why}");
+        }
+        assert!(opened.borrow().is_empty());
+        press_low(cx, "welcome web page");
+        assert_eq!(*opened.borrow(), ["https://my.yardr.dev/signup"]);
+
+        // Taken: one post for two presses, and the sign-in with the password
+        // to type.
+        let before = edge.sign_ups().len();
+        edge.answer_sign_ups(Some(200));
+        view.update_in(cx, |v, window, cx| {
+            window.focus(&v.handle_name.focus_handle(cx), cx);
+            v.submit_account(window, cx);
+            v.submit_account(window, cx);
+        });
+        wait(cx, "the sign-in", |cx| drawn(cx, "welcome sign in"));
+        assert_eq!(
+            edge.sign_ups()[before..],
+            ["handle=joe&email=jo%2Byard%40example.net"]
+        );
+        frames(cx);
+        assert_eq!(
+            ui::measured_text("welcome lede").0,
+            "If jo+yard@example.net has no account yet, a link is on its way there. Set your password on the page it opens, then sign in here."
+        );
+        let [scroll, mailed] = ["welcome scroll", "welcome lede"].map(|part| bounds_of(cx, part));
+        assert!(
+            mailed.top() >= scroll.top() && mailed.bottom() <= scroll.bottom(),
+            "{scroll:?} {mailed:?}"
+        );
+        assert!(mailed.top() >= bounds_of(cx, "welcome head").bottom());
+        assert!(!drawn(cx, "welcome said"));
+        assert_eq!(typed(cx), ["jo+yard@example.net", "", ""]);
+        assert_eq!(has_keys(cx), [false, false, true]);
+
+        // Nothing answers.
+        press_low(cx, "welcome make account");
+        view.update_in(cx, |v, window, cx| {
+            v.handle_name
+                .update(cx, |input, cx| input.set_value("joe", window, cx));
+        });
+        edge.stop();
+        press_low(cx, "welcome make");
+        assert_eq!(said(cx), "my.yardr.dev could not be asked.");
+        assert!(drawn(cx, "welcome web page"));
+        assert_eq!(typed(cx), ["jo+yard@example.net", "joe", ""]);
+        assert_eq!(opened.borrow().len(), 1);
+
+        // No file footplate keeps has a word of it.
+        let kept = std::fs::read_dir(dir.path().join("footplate"));
+        for file in kept.into_iter().flatten() {
+            let text = std::fs::read_to_string(file.unwrap().path()).unwrap_or_default();
+            assert!(!text.contains("joe") && !text.contains("jo+yard"), "{text}");
+        }
+    }
+
     /// A hosted yard whose session the edge no longer knows is signed in
     /// again from where it says so: the session file is renewed, and the
     /// yard opens with the new one.
@@ -50376,12 +50553,38 @@ yardr.dev
             );
         };
         ends(cx);
+        // An account is made in the same place, with one filled button there
+        // too, and no password that was typed for the other form.
+        view.update_in(cx, |v, window, cx| {
+            v.password
+                .update(cx, |input, cx| input.set_value("half-typed", window, cx));
+        });
         reach(cx, "welcome make account");
-        // An account is made in the browser, and the screen stays.
-        assert!(!drawn(cx, "welcome making"));
         click_on(cx, "welcome make account");
-        assert_eq!(*opened.borrow(), ["https://my.yardr.dev/signup"]);
-        assert!(drawn(cx, "welcome making") && drawn(cx, "welcome email"));
+        assert_eq!(ui::measured_text("welcome head").0, "Make a yardr account");
+        assert_eq!(ui::measured_text("welcome step").0, "1 of 3");
+        assert!(!drawn(cx, "welcome sign in") && !drawn(cx, "welcome password"));
+        view.read_with(cx, |v, cx| assert_eq!(v.password.read(cx).value(), ""));
+        let [scroll, have_one, not_now] = ["welcome scroll", "welcome have one", "welcome not now"]
+            .map(|part| bounds_of(cx, part));
+        assert!(
+            have_one.bottom() > scroll.bottom(),
+            "the sign-in link scrolls"
+        );
+        assert!(not_now.bottom() <= px(418.), "Not now stays in view");
+        // The sign-in link is below the fold, but scrolls into view while
+        // the fixed footer stays put.
+        for part in [
+            "welcome email",
+            "welcome handle",
+            "welcome make",
+            "welcome have one",
+        ] {
+            reach(cx, part);
+        }
+        click_on(cx, "welcome have one");
+        assert!(drawn(cx, "welcome sign in") && !drawn(cx, "welcome make"));
+        assert!(!drawn(cx, "welcome mailed") && opened.borrow().is_empty());
 
         // Tab goes from the email to the password, whose Enter signs in.
         view.update_in(cx, |v, window, cx| {

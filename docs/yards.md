@@ -334,8 +334,13 @@ nothing. While it is not known yet whether there is a yard, it says
 1. **Sign in to yardr** (`1 of 3`) asks for your account at my.yardr.dev, by
    its email and password. It reaches your yard from your phone and keeps
    any hosted yards; a yard on this computer needs none, so "Not now" goes
-   on without it. "Make an account" opens `https://my.yardr.dev/signup` in
-   the browser, and you sign in here afterwards. The sign-in is held in
+   on without it. "Make an account" turns the screen into a form for an email
+   and a handle, the name your yard's web addresses have you by. my.yardr.dev
+   mails you a link, whose page in the browser sets the password, and you sign
+   in here afterwards. An email that has an account already gets no mail, and
+   the window cannot tell you so. What was typed is kept in no file. Where
+   my.yardr.dev does not answer, "Make it on the web page" opens
+   `https://my.yardr.dev/signup` instead. The sign-in is held in
    footplate's memory until it quits, in no file and no setting. For a yard on
    this computer it does little yet: "Use it from your phone" starts past its
    account, and the yard is still approved on the web page.

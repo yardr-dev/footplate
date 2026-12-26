@@ -2954,6 +2954,11 @@ struct EdgeShared {
     /// A pause before login answers, so the window can be checked while
     /// its request is still in flight.
     login_delay: Mutex<Duration>,
+    /// What a sign-up is answered with, and none where the edge takes it and
+    /// hangs up with no answer.
+    sign_up: Mutex<Option<u16>>,
+    /// The body of each sign-up, oldest first.
+    sign_ups: Mutex<Vec<String>>,
     /// The router's refusal past the session check, where one stands in
     /// for every request: no ready yard (403), no live link (503), no
     /// answer in time (504), or past what the link holds (429). None
@@ -3044,6 +3049,8 @@ impl Router {
             expire: Mutex::new(0),
             logins: Mutex::new(0),
             login_delay: Mutex::new(Duration::ZERO),
+            sign_up: Mutex::new(Some(200)),
+            sign_ups: Mutex::new(Vec::new()),
             edge_refusal: Mutex::new(None),
             turned_away: Mutex::new(Vec::new()),
             yard: yard.shared.clone(),
@@ -3140,6 +3147,17 @@ impl Router {
     /// observed in a window test.
     pub fn delay_logins(&self, delay: Duration) {
         *self.shared.login_delay.lock().unwrap() = delay;
+    }
+
+    /// Every sign-up from now on is answered with `status`, or with nothing:
+    /// the edge takes the form and hangs up. It makes no account either way.
+    pub fn answer_sign_ups(&self, status: Option<u16>) {
+        *self.shared.sign_up.lock().unwrap() = status;
+    }
+
+    /// The form of each sign-up that came, as it was sent, oldest first.
+    pub fn sign_ups(&self) -> Vec<String> {
+        self.shared.sign_ups.lock().unwrap().clone()
     }
 
     /// The edge knows this session from now on.
@@ -3324,8 +3342,8 @@ impl Drop for Router {
     }
 }
 
-/// One request at the edge: under `/kratos` the login API flow, which
-/// takes no session, else refused with the edge's own 401 where the
+/// One request at the edge: under `/kratos` the login API flow, and at
+/// `/signup` the sign-up form, which take no session, else refused with the edge's own 401 where the
 /// session is none it knows, else proxied to the yard with the credential
 /// stripped and the yard's answer relayed byte for byte.
 #[cfg(any(test, debug_assertions))]
@@ -3366,6 +3384,22 @@ fn serve_edge(conn: TcpStream, target: &str, origin: &str, shared: &EdgeShared) 
         || asked.starts_with("POST /kratos/self-service/login")
     {
         return serve_kratos(conn, origin, &asked, &body, shared);
+    }
+    // The sign-up page's form, which takes no session: the status is what
+    // tells, and the page is the edge's own.
+    if asked.starts_with("POST /signup ") {
+        let form = String::from_utf8_lossy(&body).into_owned();
+        shared.sign_ups.lock().unwrap().push(form);
+        let Some(status) = *shared.sign_up.lock().unwrap() else {
+            return Ok(());
+        };
+        let page = "<!doctype html><title>Sign up for yardr</title>";
+        write!(
+            conn,
+            "HTTP/1.1 {status} Reply\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+            page.len()
+        )?;
+        return conn.flush();
     }
     let known = session
         .as_ref()

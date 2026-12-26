@@ -383,6 +383,9 @@ impl Footplate {
             Ok("welcome-connect" | "refusal" | "answered" | "hosted") => {
                 this.welcome.at = At::Connect;
             }
+            Ok(state @ ("welcome-make" | "welcome-make-taken" | "welcome-mailed")) => {
+                this.shot_account(state, window, cx);
+            }
             _ => {}
         }
         // The refusal shot pairs with a yard at an http address off this

@@ -655,6 +655,8 @@ warning's frame, the reason in plain words under it and in the notice over
 the composer, and the line holding what was typed; `SHOT_SIZE=624x800`
 shoots it where the sentence wraps),
 `welcome` (the first screen, with no yard made here: the account),
+`welcome-make` (its form that makes an account), `welcome-make-taken` (that
+form with its handle refused), `welcome-mailed` (the sign-in after a sign-up),
 `welcome-yard` (the next: where the yard runs), `welcome-connect` (the ways to a
 yard that exists), `refusal` (the way there to a yard at an address, with a
 pairing's http address refused under its fields), `undelivered` (the conversation with one of

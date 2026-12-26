@@ -1,14 +1,17 @@
 //! What a computer with no yard opens on: one question a screen, with no
 //! rail, no tiles and no list, until a conversation opens. First the account
-//! at my.yardr.dev (1 of 3), which can wait; then where the yard runs
-//! (2 of 3): on this computer, where the first run (firstrun.rs) gets it
-//! ready in that row and has the pane from the agents on (3 of 3), or one
-//! that exists, by the ways the settings add a yard
+//! at my.yardr.dev (1 of 3), signed in to or made, which can wait; then where
+//! the yard runs (2 of 3): on this computer, where the first run (firstrun.rs)
+//! gets it ready in that row and has the pane from the agents on (3 of 3), or
+//! one that exists, by the ways the settings add a yard
 //! ([`Footplate::yard_asked`]).
 //!
 //! The account that is signed in to is held in memory for this run of
 //! footplate, and its session is sent to the edge it came from alone. It
 //! goes into a file only as a hosted yard is added with it, that yard's own.
+//! One that is made here is asked for by a handle and an email, which are
+//! kept nowhere: the edge mails a link, and the page it opens sets the
+//! password.
 
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, MouseButton,
@@ -19,6 +22,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     input::InputState,
     kbd::Kbd,
+    link::Link,
 };
 
 use super::edge::SIGN_UP;
@@ -38,6 +42,8 @@ const FORM: f32 = 25.;
 pub(crate) enum At {
     #[default]
     Account,
+    /// The same step's other form: an account is made.
+    Make,
     /// Where the yard runs.
     Yard,
     /// The ways to a yard that exists.
@@ -54,13 +60,81 @@ pub(crate) enum First {
     Waiting(&'static str),
 }
 
+/// What the account's button came to.
+#[derive(Clone, Debug, PartialEq)]
+struct Said {
+    why: String,
+    /// Whether the edge's own page is offered beside it, where it is not
+    /// known that this form gets through.
+    page: bool,
+}
+
+impl Said {
+    fn plain(why: impl Into<String>) -> Said {
+        Said {
+            why: why.into(),
+            page: false,
+        }
+    }
+}
+
+/// The handle and the email as the edge takes them, or what is wrong with
+/// them: its own rules, held here so that a slip costs none of the few tries
+/// an hour has. Capitals are made small, since a handle has none.
+fn sign_up_form(handle: &str, email: &str) -> Result<(String, String), &'static str> {
+    let handle = handle.trim().to_lowercase();
+    let email = email.trim();
+    let whole = email.split_once('@').is_some_and(|(name, host)| {
+        let dotted = host
+            .char_indices()
+            .any(|(at, c)| c == '.' && at > 0 && at + 1 < host.len());
+        !name.is_empty() && !host.contains('@') && dotted
+    });
+    if !whole || email.contains(|c: char| c.is_whitespace() || matches!(c, ',' | ';')) {
+        return Err("An email address is wanted, such as jo@example.net.");
+    }
+    let letter = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+    if !(3..=20).contains(&handle.len())
+        || !handle.starts_with(letter)
+        || !handle.chars().all(|c| letter(c) || c == '-')
+    {
+        return Err(
+            "A handle is 3 to 20 lowercase letters, digits and dashes, and starts with no dash.",
+        );
+    }
+    Ok((handle, email.to_string()))
+}
+
+/// What the edge's answer to a sign-up says to the person, or none where it
+/// was taken. Where the form went out and it is not known what came of it,
+/// the account may be there: that is no refusal.
+fn sign_up_refused(answer: api::Result<u16>, handle: &str) -> Option<Said> {
+    let page = |why: &str| Said {
+        why: why.to_string(),
+        page: true,
+    };
+    Some(match answer {
+        Ok(200) => return None,
+        Ok(400) => Said::plain("The handle or the email was not taken. Check both."),
+        Ok(409) => Said::plain(format!("The handle {handle} is taken. Choose another.")),
+        Ok(429) => Said::plain("Too many tries. Try again in an hour."),
+        Ok(503) | Err(api::Error::Slow { sent: true, .. }) => page(
+            "my.yardr.dev has not said that it is done. Look for its mail before you try again.",
+        ),
+        _ => page("my.yardr.dev could not be asked."),
+    })
+}
+
 /// Where the first screens stand.
 pub(crate) struct Welcome {
     pub(crate) at: At,
-    /// Why the account is not signed in to.
-    pub(crate) said: Option<String>,
-    /// The page an account is made on was opened.
+    /// Why the account is not signed in to, or not made.
+    said: Option<Said>,
+    /// The edge is asked to make an account, and has not answered yet.
     making: bool,
+    /// The email a sign-up was taken for: its link comes by mail, and the
+    /// sign-in is next.
+    mailed: Option<String>,
     /// The hosted yard that was added on Connect, whose device is paired
     /// there next: it is the open one by then.
     pub(crate) pairs: Option<String>,
@@ -83,6 +157,7 @@ impl Welcome {
             at: At::default(),
             said: None,
             making: false,
+            mailed: None,
             pairs: None,
             opens: false,
             read: false,
@@ -161,6 +236,7 @@ impl Footplate {
         }
         if self.down.is_none() {
             self.welcome.pairs = None;
+            self.welcome.mailed = None;
             self.welcome.at = At::default();
         }
         let covered = self.sheet_open()
@@ -174,7 +250,7 @@ impl Footplate {
         }
         let at = self.asks(cx);
         // A way's fields that the settings opened are not these screens'.
-        if matches!(at, Some(At::Account | At::Yard)) && self.adding.is_some() {
+        if matches!(at, Some(At::Account | At::Make | At::Yard)) && self.adding.is_some() {
             self.adding = None;
             self.yard_said = None;
         }
@@ -184,14 +260,21 @@ impl Footplate {
         let was = std::mem::replace(&mut self.welcome.held, at);
         let email = self.email.focus_handle(cx);
         match at {
-            Some(At::Account) => window.focus(&email, cx),
+            // The email stands from the sign-up: the password is wanted.
+            Some(At::Account) if self.welcome.mailed.is_some() => {
+                window.focus(&self.password.focus_handle(cx), cx)
+            }
+            Some(At::Account | At::Make) => window.focus(&email, cx),
             // A way's fields have them while they stand open.
             Some(_) if self.adding.is_some() => {}
             Some(_) => window.focus(&self.welcome.focus.clone(), cx),
             None if was.is_none() || self.first_run.is_some() => {}
             None => {
-                let password = self.password.focus_handle(cx);
-                if email.is_focused(window) || password.is_focused(window) {
+                let fields = [&self.email, &self.handle_name, &self.password];
+                if fields
+                    .iter()
+                    .any(|field| field.focus_handle(cx).is_focused(window))
+                {
                     self.forget_password(cx);
                     window.focus(&self.focus.clone(), cx);
                 } else if self.welcome.focus.is_focused(window) {
@@ -240,7 +323,7 @@ impl Footplate {
         match self.first_screen(cx) {
             None => return false,
             Some(First::At(At::Connect)) => self.welcome_to(At::Yard, cx),
-            Some(First::At(At::Yard)) => self.welcome_to(At::Account, cx),
+            Some(First::At(At::Yard | At::Make)) => self.welcome_to(At::Account, cx),
             Some(_) => {}
         }
         true
@@ -261,8 +344,8 @@ impl Footplate {
 
     /// Enter in a field of the account, where that is what is asked.
     pub(crate) fn submit_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.asks(cx) == Some(At::Account) {
-            self.sign_in_account(window, cx);
+        if matches!(self.asks(cx), Some(At::Account | At::Make)) {
+            self.welcome_enter(window, cx);
         }
     }
 
@@ -270,6 +353,7 @@ impl Footplate {
     fn welcome_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.asks(cx) {
             Some(At::Account) => self.sign_in_account(window, cx),
+            Some(At::Make) => self.sign_up_account(cx),
             Some(At::Yard) => self.set_up_here(window, cx),
             _ => {}
         }
@@ -285,7 +369,7 @@ impl Footplate {
         cx.notify();
         let (email, password) = match self.typed_account(window, cx) {
             Ok(typed) => typed,
-            Err(why) => return self.account_refused(why),
+            Err(why) => return self.account_refused(Said::plain(why)),
         };
         self.welcome.said = None;
         self.signing_in = true;
@@ -306,12 +390,16 @@ impl Footplate {
                     Ok(signed) => {
                         set_input_value(this.handle, &this.email, String::new(), cx);
                         this.account = Some(signed);
-                        this.welcome.making = false;
-                        if this.welcome.at == At::Account {
+                        this.welcome.mailed = None;
+                        if matches!(this.welcome.at, At::Account | At::Make) {
                             this.welcome_to(At::Yard, cx);
                         }
                     }
-                    Err(why) => this.account_refused(why),
+                    Err(why) if this.welcome.at == At::Account => {
+                        this.account_refused(Said::plain(why))
+                    }
+                    // Its form was left meanwhile.
+                    Err(_) => {}
                 }
             })
             .ok();
@@ -319,10 +407,90 @@ impl Footplate {
         .detach();
     }
 
-    /// Says why the account is not signed in to, under the button, which a
-    /// low window is scrolled to.
-    fn account_refused(&mut self, why: String) {
-        self.welcome.said = Some(why);
+    /// Asks the edge to make the account that is typed, once, and goes back
+    /// to the sign-in where it was taken: the edge mails a link, and the page
+    /// that opens sets the password. What was typed stays where it was not.
+    fn sign_up_account(&mut self, cx: &mut Context<Self>) {
+        if self.welcome.making {
+            return;
+        }
+        cx.notify();
+        let typed = sign_up_form(
+            &self.handle_name.read(cx).value(),
+            &self.email.read(cx).value(),
+        );
+        let (name, email) = match typed {
+            Ok(typed) => typed,
+            Err(why) => return self.account_refused(Said::plain(why)),
+        };
+        // The field says the handle that is asked for.
+        if *self.handle_name.read(cx).value() != name {
+            set_input_value(self.handle, &self.handle_name, name.clone(), cx);
+        }
+        self.welcome.said = None;
+        self.welcome.making = true;
+        let edge = self.means.edge.clone();
+        cx.spawn(async move |this, cx| {
+            let form = (name.clone(), email.clone());
+            let answer = cx
+                .background_executor()
+                .spawn(async move {
+                    let edge = Address::parse(&edge).map_err(api::Error::Protocol)?;
+                    api::sign_up(&edge, &form.0, &form.1)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.welcome.making = false;
+                cx.notify();
+                let stands = this.welcome.at == At::Make;
+                match sign_up_refused(answer, &name) {
+                    None => {
+                        this.welcome.mailed = Some(email);
+                        set_input_value(this.handle, &this.handle_name, String::new(), cx);
+                        if stands {
+                            this.welcome_to(At::Account, cx);
+                        }
+                    }
+                    Some(said) if stands => this.account_refused(said),
+                    // Its form was left meanwhile.
+                    Some(_) => {}
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Stands the account's forms as the shot `state` has them: the one that
+    /// makes an account, that one refused, and the sign-in after it was taken.
+    /// Nothing is sent.
+    #[cfg(debug_assertions)]
+    pub(crate) fn shot_account(
+        &mut self,
+        state: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (email, handle) = ("jo@example.net", "joan");
+        if state != "welcome-make" {
+            self.email
+                .update(cx, |input, cx| input.set_value(email, window, cx));
+        }
+        match state {
+            "welcome-mailed" => self.welcome.mailed = Some(email.to_string()),
+            _ => self.welcome.at = At::Make,
+        }
+        if state == "welcome-make-taken" {
+            self.handle_name
+                .update(cx, |input, cx| input.set_value(handle, window, cx));
+            self.welcome.said = sign_up_refused(Ok(409), handle);
+        }
+    }
+
+    /// Says why the account is not signed in to or made, under the button,
+    /// which a low window is scrolled to.
+    fn account_refused(&mut self, said: Said) {
+        self.welcome.said = Some(said);
         self.welcome.scroll.scroll_to_bottom();
     }
 
@@ -363,6 +531,7 @@ impl Footplate {
                 .text_color(palette.faint)
                 .child(waiting(words.to_string()).debug_selector(|| "welcome waiting".to_string())),
             First::At(At::Account) => self.account_screen(palette, cx),
+            First::At(At::Make) => self.make_screen(palette, cx),
             First::At(At::Yard) => self.yard_screen(palette, cx),
             First::At(At::Connect) => self.connect_screen(palette, cx),
         };
@@ -464,7 +633,8 @@ impl Footplate {
         &self,
         step: Option<String>,
         head: &'static str,
-        line: &'static str,
+        line: impl Into<gpui::SharedString>,
+        line_color: gpui::Rgba,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -502,7 +672,7 @@ impl Footplate {
                 .into_any_element(),
             div()
                 .pt_2()
-                .text_color(palette.faint)
+                .text_color(line_color)
                 .debug_selector(|| "welcome lede".to_string())
                 .child(text_measured("welcome lede", line))
                 .into_any_element(),
@@ -512,74 +682,135 @@ impl Footplate {
 
     /// The account, with the way past it.
     fn account_screen(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
-        let field = |name: &'static str, id: &'static str, field: &Entity<InputState>| {
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(meta_line(name.to_string(), palette))
-                .child(
-                    div()
-                        .debug_selector(move || id.to_string())
-                        .child(kit_input(field)),
-                )
+        let line = self
+            .welcome
+            .mailed
+            .as_ref()
+            .map_or_else(
+                || "Your account at my.yardr.dev lets you reach your yard from your phone, and keeps any hosted yards. A yard on this computer needs no account.".to_string(),
+                |email| mailed_words(email),
+            );
+        let line_color = if self.welcome.mailed.is_some() {
+            palette.text
+        } else {
+            palette.faint
         };
-        let sign_in = Button::new("welcome sign in")
-            .primary()
-            .w_full()
-            .label(match self.signing_in {
-                true => "Signing in",
-                false => "Sign in",
-            })
-            .when(!self.signing_in, |el| el.child(Kbd::label("↵")))
-            .loading(self.signing_in)
-            .disabled(self.signing_in)
-            .debug_selector(|| "welcome sign in".to_string())
+        let sign_in = account_button("welcome sign in", "Sign in", "Signing in", self.signing_in)
             .on_click(cx.listener(|this, _, window, cx| this.sign_in_account(window, cx)));
-        let make = kit_link("welcome make account".to_string(), "Make an account").on_click(
-            cx.listener(|this, _, _, cx| {
-                (this.means.open.clone())(SIGN_UP, cx);
-                this.welcome.making = true;
-                cx.notify();
-            }),
+        let make = kit_link("welcome make account".to_string(), "Make an account")
+            .on_click(cx.listener(|this, _, _, cx| this.welcome_to(At::Make, cx)));
+        let form = div()
+            .pt_6()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(account_field(
+                "Email",
+                "welcome email",
+                &self.email,
+                palette,
+            ))
+            .child(account_field(
+                "Password",
+                "welcome password",
+                &self.password,
+                palette,
+            ))
+            .child(sign_in)
+            .children(self.account_said(palette, cx))
+            .child(div().flex().flex_col().gap_1().child(other_form(
+                "New to yardr?",
+                make,
+                palette,
+            )));
+        let mut parts = self.asked(
+            Some("1 of 3".to_string()),
+            "Sign in to yardr",
+            line,
+            line_color,
+            palette,
+            cx,
+        );
+        parts.push(form.into_any_element());
+        let past = self.past_account(palette, cx);
+        self.question(FORM, keys::SETUP_CONTEXT, parts, Some(past), cx)
+    }
+
+    /// The account's other form, which makes one.
+    fn make_screen(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
+        let make = account_button(
+            "welcome make",
+            "Make the account",
+            "Making it",
+            self.welcome.making,
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.sign_up_account(cx)));
+        let sign_in = kit_link("welcome have one".to_string(), "Sign in")
+            .on_click(cx.listener(|this, _, _, cx| this.welcome_to(At::Account, cx)));
+        let handle = account_field("Handle", "welcome handle", &self.handle_name, palette).child(
+            meta_line(
+                "Lowercase letters, digits and dashes, 3 to 20 of them. It names you in your yard's web addresses."
+                    .to_string(),
+                palette,
+            ),
         );
         let form = div()
             .pt_6()
             .flex()
             .flex_col()
             .gap_3()
-            .child(field("Email", "welcome email", &self.email))
-            .child(field("Password", "welcome password", &self.password))
-            .child(sign_in)
-            .children(self.welcome.said.clone().map(|why| {
-                div()
-                    .text_color(palette.warn)
-                    .debug_selector(|| "welcome said".to_string())
-                    .child(text_measured("welcome said", why))
-            }))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_baseline()
-                            .gap_x_1()
-                            .child(meta_line("New to yardr?".to_string(), palette))
-                            .child(make),
+            .child(account_field(
+                "Email",
+                "welcome email",
+                &self.email,
+                palette,
+            ))
+            .child(handle)
+            .child(make)
+            .children(self.account_said(palette, cx))
+            .child(other_form("Have one?", sign_in, palette));
+        let mut parts = self.asked(
+            Some("1 of 3".to_string()),
+            "Make a yardr account",
+            "We mail you a link to set your password. Then you sign in here.",
+            palette.faint,
+            palette,
+            cx,
+        );
+        parts.push(form.into_any_element());
+        let past = self.past_account(palette, cx);
+        self.question(FORM, keys::SETUP_CONTEXT, parts, Some(past), cx)
+    }
+
+    /// What the account's button came to, with the edge's page beside it
+    /// where that is the other way.
+    fn account_said(&self, palette: Palette, cx: &mut Context<Self>) -> Option<Div> {
+        let said = self.welcome.said.clone()?;
+        Some(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_baseline()
+                .gap_x_2()
+                .child(
+                    div()
+                        .text_color(palette.warn)
+                        .debug_selector(|| "welcome said".to_string())
+                        .child(text_measured("welcome said", said.why)),
+                )
+                .children(said.page.then(|| {
+                    kit_link("welcome web page".to_string(), "Make it on the web page").on_click(
+                        cx.listener(|this, _, _, cx| {
+                            (this.means.open.clone())(SIGN_UP, cx);
+                        }),
                     )
-                    .children(self.welcome.making.then(|| {
-                        meta_line(
-                            "Make it on the page that opened, then sign in here.".to_string(),
-                            palette,
-                        )
-                        .debug_selector(|| "welcome making".to_string())
-                    })),
-            );
-        // Come back to, with an account signed in to, it says whose.
+                })),
+        )
+    }
+
+    /// The way past the account, at the foot of both its forms. Come back
+    /// to, with an account signed in to, it says whose.
+    fn past_account(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
         let (words, past) = match &self.account {
             Some(signed) => (format!("Signed in as {}.", signed.account), "Go on"),
             None => (
@@ -587,7 +818,7 @@ impl Footplate {
                 "Not now",
             ),
         };
-        let past = div()
+        div()
             .pt_3()
             .border_t_1()
             .border_color(palette.line)
@@ -607,16 +838,7 @@ impl Footplate {
                 kit_link("welcome not now".to_string(), past)
                     .text_size(rems(TYPE_BODY))
                     .on_click(cx.listener(|this, _, _, cx| this.welcome_to(At::Yard, cx))),
-            );
-        let mut parts = self.asked(
-            Some("1 of 3".to_string()),
-            "Sign in to yardr",
-            "Your account at my.yardr.dev lets you reach your yard from your phone, and keeps any hosted yards. A yard on this computer needs no account.",
-            palette,
-            cx,
-        );
-        parts.push(form.into_any_element());
-        self.question(FORM, keys::SETUP_CONTEXT, parts, Some(past), cx)
+            )
     }
 
     /// Where the yard runs: made here, whose getting ready stands in its
@@ -652,6 +874,7 @@ impl Footplate {
             Some(step),
             "Where should your yard run?",
             "A yard is where your agents work, with a yardmaster you talk to who hands them the work.",
+            palette.faint,
             palette,
             cx,
         );
@@ -773,6 +996,7 @@ impl Footplate {
             None,
             "Connect to a yard that exists",
             "It has its agents already, so you go straight to its yardmaster.",
+            palette.faint,
             palette,
             cx,
         ));
@@ -821,6 +1045,61 @@ impl Footplate {
         }
         self.question(COLUMN, keys::SETUP_CONTEXT, parts, None, cx)
     }
+}
+
+/// What the sign-in says after a sign-up. The edge answers alike for an email
+/// that has an account, and mails that one nothing.
+fn mailed_words(email: &str) -> String {
+    format!(
+        "If {email} has no account yet, a link is on its way there. Set your password on the page it opens, then sign in here."
+    )
+}
+
+/// A field of the account's forms, under its name.
+fn account_field(
+    name: &'static str,
+    id: &'static str,
+    field: &Entity<InputState>,
+    palette: Palette,
+) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(meta_line(name.to_string(), palette))
+        .child(
+            div()
+                .debug_selector(move || id.to_string())
+                .child(kit_input(field)),
+        )
+}
+
+/// The filled button of the account's forms, which turns while it `works`.
+fn account_button(
+    id: &'static str,
+    label: &'static str,
+    working: &'static str,
+    works: bool,
+) -> Button {
+    Button::new(id)
+        .primary()
+        .w_full()
+        .label(if works { working } else { label })
+        .when(!works, |el| el.child(Kbd::label("↵")))
+        .loading(works)
+        .disabled(works)
+        .debug_selector(move || id.to_string())
+}
+
+/// The line under an account's form that leads to the other one.
+fn other_form(words: &'static str, link: Link, palette: Palette) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_baseline()
+        .gap_x_1()
+        .child(meta_line(words.to_string(), palette))
+        .child(link)
 }
 
 /// The rows of a question, ruled apart from what is over them.
@@ -880,4 +1159,83 @@ fn way(
                 .children(button.map(|button| div().flex_none().child(button))),
         )
         .children(under)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sign_up_is_held_to_what_the_edge_takes() {
+        for (handle, email, sent) in [
+            ("jo-2", "jo+yard@example.net", "jo-2"),
+            (" Jo2 ", " jo@mail.example.net ", "jo2"),
+            ("0123456789abcdefghij", "a@b.c", "0123456789abcdefghij"),
+        ] {
+            assert_eq!(
+                sign_up_form(handle, email),
+                Ok((sent.to_string(), email.trim().to_string())),
+                "{handle}"
+            );
+        }
+        for handle in [
+            "",
+            "jo",
+            "-jo",
+            "jo_2",
+            "jo 2",
+            "jöe",
+            "0123456789abcdefghijk",
+        ] {
+            let why = sign_up_form(handle, "jo@example.net").unwrap_err();
+            assert!(why.starts_with("A handle is"), "{handle}: {why}");
+        }
+        for email in [
+            "",
+            "jo",
+            "@example.net",
+            "jo@example",
+            "jo@.net",
+            "jo@example.",
+            "jo@a@example.net",
+            "jo mar@example.net",
+            "jo@example.net,ana@example.net",
+            "jo;ana@example.net",
+        ] {
+            let why = sign_up_form("joe", email).unwrap_err();
+            assert!(why.starts_with("An email address"), "{email}: {why}");
+        }
+    }
+
+    /// Only what is known not to have made an account is a refusal, and the
+    /// edge's page is offered where this form may not get through.
+    #[test]
+    fn an_answer_to_a_sign_up_says_what_is_known_of_it() {
+        let slow = |sent| {
+            Err(api::Error::Slow {
+                idempotent: false,
+                sent,
+            })
+        };
+        let gone = || {
+            Err(api::Error::Down(
+                std::io::ErrorKind::ConnectionRefused.into(),
+            ))
+        };
+        assert_eq!(sign_up_refused(Ok(200), "joe"), None);
+        for (answer, why, page) in [
+            (Ok(400), "The handle or the email was not taken.", false),
+            (Ok(409), "The handle joe is taken.", false),
+            (Ok(429), "Too many tries.", false),
+            (Ok(503), "my.yardr.dev has not said", true),
+            (slow(true), "my.yardr.dev has not said", true),
+            (slow(false), "my.yardr.dev could not", true),
+            (gone(), "my.yardr.dev could not", true),
+            (Ok(302), "my.yardr.dev could not", true),
+        ] {
+            let said = sign_up_refused(answer, "joe").unwrap();
+            assert!(said.why.starts_with(why), "{said:?}");
+            assert_eq!(said.page, page, "{said:?}");
+        }
+    }
 }

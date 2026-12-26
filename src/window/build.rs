@@ -1,6 +1,7 @@
 //! The line editor. Each stage has a place on the vertical track.
 //! A selection opens the stage beside the track or on its own page.
-//! Stage files and group prompts use the same sheets as the drawer.
+//! Stage files and group prompts are edited in the window's one editor
+//! (`editor_pane` in `stagefile.rs`).
 //! What is changed of a flow is kept on the line until Review changes, whose
 //! Save puts it in force in the yard, one call a flow (`put_line_in` in
 //! `stagefile.rs`). A command, a new group and a route are still filed by the
@@ -20,9 +21,9 @@ use gpui_kit::component::{
 
 use super::line::filed_said;
 use super::metrics::{
-    BUILD_DISC, BUILD_FOLD_LINES, BUILD_PLUS, BUILD_PLUS_HALO, BUILD_SHEET_HIGH, BUILD_STAGE_GAP,
-    BUILD_TILE_HIGH, BUILD_TILE_LEAST, BUILD_TILE_WIDE, READING_WIDTH, build_floor, build_margin,
-    build_rail, build_review_low, build_sheet_wide,
+    BUILD_DISC, BUILD_FOLD_LINES, BUILD_PLUS, BUILD_PLUS_HALO, BUILD_STAGE_GAP, BUILD_TILE_HIGH,
+    BUILD_TILE_LEAST, BUILD_TILE_WIDE, READING_WIDTH, build_floor, build_margin, build_rail,
+    build_review_low, build_sheet_wide,
 };
 use super::repo::RepoAct;
 use super::stagefile::{NOT_LANDED, SaveFrom, StageAt, change_box};
@@ -83,9 +84,6 @@ impl BuildSheet {
 /// How high a layer over Build's pane is.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum LayerHigh {
-    /// An editor's: 584 at the most, its field taking what its words and
-    /// buttons leave.
-    Field,
     /// As high as what it holds, up to the pane's own height: a review's
     /// changes scroll between its words and its buttons.
     Pane,
@@ -176,7 +174,7 @@ impl Footplate {
             // Keep the stage the operator was already inspecting.
             if view == FlowView::Build
                 && self.build_cmd.is_none()
-                && self.stage_edit.is_none()
+                && !self.editor_open()
                 && let model::ContextSubject::Stage {
                     depot,
                     flow,
@@ -773,7 +771,7 @@ impl Footplate {
             || self.image_open.is_some()
             || self.screen_open.is_some()
             || !self.model.as_ref().is_some_and(Model::building)
-            || self.stage_edit.is_some()
+            || self.editor_open()
             || self.build_cards.is_some()
             || self.build_field_focused(window, cx)
         {
@@ -1600,11 +1598,6 @@ impl Footplate {
         let moved = self.build_flow_moved(model, depot, read, palette, cx);
         let kinds = self.build_kinds_row(model, depot, read, palette, cx);
         let naming = self.build_naming(depot, flow, palette, cx);
-        let editing = self.stage_edit.as_ref().filter(|edit| {
-            edit.at.file().is_some_and(|at| {
-                at.depot == depot && at.flow == flow.name && at.flow_type == flow.flow_type
-            })
-        });
         let picked = self
             .build_pick
             .as_ref()
@@ -1616,69 +1609,50 @@ impl Footplate {
                     .iter()
                     .position(|stage| stage.stage == pick.stage)
             });
-        // The layer over the pane, where one stands: the editor of a stage
-        // file or of the flow's file, a group's prompt's (of a group a stage of this flow names),
-        // or the review of the changes. One stands at a time, since each is
-        // a layer that takes the presses.
-        let prompting =
-            self.stage_edit
-                .as_ref()
-                .and_then(|edit| match edit.at.prompt_of() {
-                    Some((at, PromptOwner::Group(group))) if at == depot => Some(group.as_str()),
-                    _ => None,
-                })
-                .filter(|group| {
-                    flow.stages.iter().any(|stage| {
-                        stage.route.as_ref().is_some_and(|route| {
-                            route.chain.iter().any(|served| served.name == *group)
-                        })
-                    })
-                });
         let single = rail.is_none() && (picked.is_some() || naming.is_some());
-        let sheet: Option<AnyElement> = if let Some(edit) = editing {
-            Some(self.build_sheet(edit, flow, floor, pane, palette, cx))
-        } else if let Some(group) = prompting {
-            Some(self.build_prompt_sheet(depot, group, flow, floor, pane, palette, cx))
-        } else if let Some(sheet) = self.build_cards.as_ref().filter(|s| s.depot == depot) {
-            match model.flow_review(depot) {
-                Some(review) => {
-                    Some(self.build_flow_sheet(model, sheet, &review, floor, pane, palette, cx))
+        // The layer over the pane, where one stands. One stands at a time,
+        // since each is a layer that takes the presses.
+        let sheet: Option<AnyElement> =
+            if let Some(sheet) = self.build_cards.as_ref().filter(|s| s.depot == depot) {
+                match model.flow_review(depot) {
+                    Some(review) => {
+                        Some(self.build_flow_sheet(model, sheet, &review, floor, pane, palette, cx))
+                    }
+                    None => self.build_cards_sheet(model, depot, line, floor, pane, palette, cx),
                 }
-                None => self.build_cards_sheet(model, depot, line, floor, pane, palette, cx),
-            }
-        } else if let Some(sheet) = (self.repo_sheet.as_ref()).filter(|sheet| {
-            (&sheet.at.depot, &sheet.at.flow_type) == (&line.depot, &flow.flow_type)
-        }) {
-            Some(self.repo_sheet_view(sheet, read, line, floor, pane, palette, cx))
-        } else {
-            self.source_panel(depot, flow, palette, cx).map(|panel| {
-                let panel = panel.id("source content").on_mouse_down_out(cx.listener(
-                    |this, _: &gpui::MouseDownEvent, _, cx| {
-                        this.source_details = None;
-                        cx.notify();
-                    },
-                ));
-                // The narrow page has its own source trigger beside Back.
-                // Leave both controls visible above the floating panel.
-                div()
-                    .absolute()
-                    .inset_0()
-                    .when(single && picked.is_some(), |el| el.top(rems(2.5)))
-                    .bg(gpui::Rgba {
-                        a: 0.62,
-                        ..palette.ground
-                    })
-                    .child(self.build_layer(
-                        "build source panel",
-                        vec![panel.into_any_element()],
-                        LayerHigh::Pane,
-                        floor,
-                        pane,
-                        palette,
-                    ))
-                    .into_any_element()
-            })
-        };
+            } else if let Some(sheet) = (self.repo_sheet.as_ref()).filter(|sheet| {
+                (&sheet.at.depot, &sheet.at.flow_type) == (&line.depot, &flow.flow_type)
+            }) {
+                Some(self.repo_sheet_view(sheet, read, line, floor, pane, palette, cx))
+            } else {
+                self.source_panel(depot, flow, palette, cx).map(|panel| {
+                    let panel = panel.id("source content").on_mouse_down_out(cx.listener(
+                        |this, _: &gpui::MouseDownEvent, _, cx| {
+                            this.source_details = None;
+                            cx.notify();
+                        },
+                    ));
+                    // The narrow page has its own source trigger beside Back.
+                    // Leave both controls visible above the floating panel.
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .when(single && picked.is_some(), |el| el.top(rems(2.5)))
+                        .bg(gpui::Rgba {
+                            a: 0.62,
+                            ..palette.ground
+                        })
+                        .child(self.build_layer(
+                            "build source panel",
+                            vec![panel.into_any_element()],
+                            LayerHigh::Pane,
+                            floor,
+                            pane,
+                            palette,
+                        ))
+                        .into_any_element()
+                })
+            };
         let mut content = div().relative().flex().flex_1().min_h_0().overflow_hidden();
         if !single {
             let track = self.build_vertical(depot, flow, adds, &changed, palette, cx);
@@ -2340,8 +2314,9 @@ impl Footplate {
 
     /// The stage file read in place: its name, its first eight lines and
     /// the fold, with an Edit (an Add stage file where the stage has none),
-    /// which opens the sheet, on every flow whose file the window can save,
-    /// and under it what its last save left. On one of a source it does not
+    /// which opens the editor in the main area, on every flow whose file the
+    /// window can save, and under it the card of its draft or what its last
+    /// save left. On one of a source it does not
     /// know the stage file's section (`stage_file_source`) stands under it
     /// instead.
     fn build_stage_read(
@@ -2386,10 +2361,11 @@ impl Footplate {
             file.map(|file| file.text.as_str()),
             "No instructions for this stage.".to_string(),
             control,
-            source
-                .editable()
-                .then(|| self.line_said(&at, "build read stagefile", palette))
-                .flatten(),
+            match self.stage_draft(&at) {
+                Some(draft) => Some(self.draft_card(draft, palette, cx)),
+                None if source.editable() => self.line_said(&at, "build read stagefile", palette),
+                None => None,
+            },
             palette,
             cx,
         );
@@ -2399,7 +2375,6 @@ impl Footplate {
                 flow,
                 stage,
                 &format!("build stagefile {}", stage.stage),
-                true,
                 palette,
                 cx,
             )
@@ -2412,8 +2387,8 @@ impl Footplate {
     /// The group's prompt read in place, as the stage file is, with an Edit
     /// where the read says a card can carry it: a prompt that no card can
     /// carry has its reason where an Edit would stand, and a group with no
-    /// prompt says why. Edit opens the editor in a sheet over the pane; what
-    /// a save of the prompt left stands under the read.
+    /// prompt says why. Edit opens the editor in the main area; the card of
+    /// its draft, and what a save of the prompt left, stand under the read.
     #[allow(clippy::too_many_arguments)]
     fn build_prompt_read(
         &self,
@@ -2468,13 +2443,12 @@ impl Footplate {
             (!prompt.text.is_empty()).then_some(prompt.text.as_str()),
             prompt_empty(prompt),
             control,
-            None,
+            self.prompt_draft(depot, &owner)
+                .map(|draft| self.draft_card(draft, palette, cx)),
             palette,
             cx,
         );
-        if let Some(saved) =
-            self.prompt_saved(depot, &owner, prompt, "build prompt", true, palette, cx)
-        {
+        if let Some(saved) = self.prompt_saved(depot, &owner, prompt, "build prompt", palette, cx) {
             read = read.child(saved);
         }
         read
@@ -2831,65 +2805,6 @@ impl Footplate {
         )
     }
 
-    /// The sheet the editor of a stage file of this flow, or of the flow's
-    /// own file, stands in: 756 wide at the most and 584 high, in from the
-    /// pane's sides and under the line's name, or the whole pane at the
-    /// floor. Its head names the file and the stage or the flow, under it
-    /// stand where the text comes from, and the editor of
-    /// `src/window/stagefile.rs` is drawn whole under that over a field that
-    /// takes what the sheet leaves. Its Cancel, review and Save are that
-    /// editor's.
-    fn build_sheet(
-        &self,
-        edit: &super::stagefile::StageEdit,
-        flow: &LineFlow,
-        floor: bool,
-        pane: f32,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let mono = select::mono(cx);
-        let (kind, name, of, selector) = match edit.at.stage() {
-            Some(at) => (
-                "stage file",
-                at.stage.as_str(),
-                model::line_flow_heading(flow),
-                format!("build stagefile {}", at.stage),
-            ),
-            None => (
-                "flow file",
-                flow.name.as_str(),
-                edit.at.depot().to_string(),
-                "build flowfile".into(),
-            ),
-        };
-        let head = sheet_head(kind, name, of, mono.clone(), palette);
-        let path = match &edit.repo {
-            Some(repo) => Some(repo.path.as_str()),
-            None => flow
-                .stages
-                .iter()
-                .find(|stage| stage.stage == name)
-                .and_then(|stage| stage.stage_file.as_ref())
-                .map(|file| file.path.as_str()),
-        };
-        let from = sheet_from(
-            path.map(|path| model::build_path_words(path, 4)),
-            Some(self.editor_source(flow)),
-            mono,
-            palette,
-        );
-        let editor = self.file_sheet(&edit.at, &selector, palette, cx);
-        let mut parts = vec![head.into_any_element(), from.into_any_element()];
-        parts.extend(editor.map(IntoElement::into_any_element));
-        let editing = edit.step == super::stagefile::StageStep::Edit;
-        let high = match editing {
-            true => LayerHigh::Field,
-            false => LayerHigh::Pane,
-        };
-        self.build_layer("build sheet", parts, high, floor, pane, palette)
-    }
-
     /// A layer over Build's pane under the line's name, named `name` in the
     /// selectors a test finds it by: a card of `parts`, 756 wide at the most,
     /// in from the pane's sides, with the pane under it taking no press; at
@@ -2909,12 +2824,10 @@ impl Footplate {
             .map(|el| match high {
                 LayerHigh::Content if floor => el.flex_none().min_h_full(),
                 LayerHigh::Pane if floor => el.flex_1(),
-                LayerHigh::Field => el.flex_1(),
                 LayerHigh::Pane | LayerHigh::Content => el.flex_none(),
             })
             // The cards' view is no higher than its pane, however many cards
-            // there are: they scroll inside it. An editor's sheet is as high
-            // as its field, words and buttons need, and its layer scrolls.
+            // there are: they scroll inside it.
             .when(high == LayerHigh::Pane, |el| el.min_h_0())
             .flex()
             .flex_col()
@@ -2956,13 +2869,7 @@ impl Footplate {
                     .when(!source, |el| el.items_center())
                     .child(
                         card.w(px(width))
-                            .when(high == LayerHigh::Field, |el| {
-                                el.max_h(px(BUILD_SHEET_HIGH))
-                            })
-                            .when(
-                                high == LayerHigh::Pane && name != "build sheet" && !source,
-                                |el| el.max_h_full(),
-                            )
+                            .when(high == LayerHigh::Pane && !source, |el| el.max_h_full())
                             .rounded_lg()
                             .border_1()
                             .border_color(palette.line)
@@ -2979,54 +2886,7 @@ impl Footplate {
         }
     }
 
-    /// The sheet a group's prompt is edited in, over the flow whose stage
-    /// the group serves: 756 wide at the most and 584 high, as the stage
-    /// file's is. Its head names the prompt and its group, under it stand
-    /// the prompt's file and what it is, and the editor of
-    /// `src/window/stagefile.rs` is drawn whole under that over a field that
-    /// takes what the sheet leaves. Its Cancel, Save…, review and Confirm
-    /// save are that editor's.
-    #[allow(clippy::too_many_arguments)]
-    fn build_prompt_sheet(
-        &self,
-        depot: &str,
-        group: &str,
-        flow: &LineFlow,
-        floor: bool,
-        pane: f32,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let owner = PromptOwner::Group(group.to_string());
-        let mono = select::mono(cx);
-        let head = sheet_head(
-            "prompt",
-            group,
-            model::line_flow_heading(flow),
-            mono.clone(),
-            palette,
-        );
-        let path = self
-            .model
-            .as_ref()
-            .and_then(|m| m.line_read_for(depot))
-            .and_then(|line| model::line_prompt_of(line, &owner))
-            .map(|prompt| model::build_path_words(&prompt.path, 4));
-        let from = sheet_from(
-            path,
-            Some(format!(
-                "the prompt of the group {group} · read when each of its sessions starts"
-            )),
-            mono,
-            palette,
-        );
-        let editor = self.prompt_sheet(depot, &owner, "build prompt", palette, cx);
-        let mut parts = vec![head.into_any_element(), from.into_any_element()];
-        parts.extend(editor.map(IntoElement::into_any_element));
-        self.build_layer("build sheet", parts, LayerHigh::Field, floor, pane, palette)
-    }
-
-    /// The review of one flow's changes, in the sheet's place: the flow's
+    /// The review of one flow's changes, in a sheet over the pane: the flow's
     /// stages and each text that changes, line by line, whom else it changes,
     /// the gate and Save. A save that did not go is said over the buttons,
     /// with nothing of the changes gone.
@@ -3062,7 +2922,7 @@ impl Footplate {
             .debug_selector(|| "build cards list".to_string())
             .map(|el| match sheet.high() {
                 LayerHigh::Pane => el.flex_auto().min_h_0().overflow_y_scroll(),
-                LayerHigh::Field | LayerHigh::Content => el.flex_none(),
+                LayerHigh::Content => el.flex_none(),
             })
             .flex()
             .flex_col()
@@ -3102,13 +2962,11 @@ impl Footplate {
         );
         if !self.unlock_available() && !sheet.too_old {
             parts.push(
-                self.stage_typeback(
+                Self::stage_typeback(
                     &sheet.typeback,
                     format!("Type {} to save it.", review.flow),
                     "build review",
-                    true,
                     palette,
-                    cx,
                 )
                 .flex_none()
                 .into_any_element(),
@@ -4007,42 +3865,6 @@ pub(super) fn sheet_head(
                 .text_color(palette.faint)
                 .child(meta),
         )
-}
-
-/// Under a sheet's head, where its text comes from: its path as a chip on
-/// the code ground, and the words that say what it is.
-fn sheet_from(
-    path: Option<String>,
-    source: Option<String>,
-    mono: Option<SharedString>,
-    palette: Palette,
-) -> Div {
-    let mut from = div().flex().flex_row().flex_wrap().items_center().gap_2();
-    if let Some(path) = path {
-        let mut chip = div()
-            .debug_selector(|| "build sheet path".to_string())
-            .flex_none()
-            .px(px(6.))
-            .rounded_sm()
-            .bg(palette.code)
-            .text_color(palette.text)
-            .text_size(rems(TYPE_CODE))
-            .child(path);
-        if let Some(mono) = mono {
-            chip = chip.font_family(mono);
-        }
-        from = from.child(chip);
-    }
-    if let Some(words) = source {
-        from = from.child(
-            div()
-                .debug_selector(|| "build sheet source".to_string())
-                .text_size(rems(TYPE_META))
-                .text_color(palette.faint)
-                .child(words),
-        );
-    }
-    from
 }
 
 /// The source control stays in place while its panel is open.

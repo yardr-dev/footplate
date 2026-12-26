@@ -271,6 +271,7 @@ impl Footplate {
             || self.sheet_open()
             || self.home_open
             || self.screen_open.is_some()
+            || self.editor_open()
             || self.image_open.is_some()
             || self.drawer.is_some()
             || self.context.is_some()

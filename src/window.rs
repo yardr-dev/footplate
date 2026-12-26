@@ -595,6 +595,8 @@ pub struct Footplate {
     /// the pane's bottom, where the input line is, and a read it makes by
     /// itself keeps it there or where the reader scrolled to.
     screen_scroll: ScrollHandle,
+    /// The editor's review, which scrolls under its head.
+    editor_scroll: ScrollHandle,
     /// The stage Build has picked, if any: a press on a stage picks it and
     /// another on it lets it go. Its panel opens beside the track, and its
     /// stage file is edited in a sheet.
@@ -632,8 +634,8 @@ pub struct Footplate {
     /// The "+" held in the fill the pointer gives it, which a screenshot
     /// state sets, since a shot has no pointer: its place on the track.
     build_hot: Option<usize>,
-    /// The editor of the context drawer and Build's sheet, while one is
-    /// open: over a stage file or a prompt, the text as the read named it,
+    /// The editor in the main area, or the draft it was put away as: over a
+    /// stage file or a prompt, the text as the read named it,
     /// and the text typed over it. It saves straight to the yard, after the
     /// weighty gate, and holds no mail or card.
     stage_edit: Option<stagefile::StageEdit>,
@@ -1559,6 +1561,7 @@ impl Footplate {
             screen_open: None,
             screen_read: 0,
             screen_scroll: ScrollHandle::new(),
+            editor_scroll: ScrollHandle::new(),
             build_pick: None,
             build_whole: HashSet::new(),
             build_scroll: ScrollHandle::new(),
@@ -1915,6 +1918,9 @@ impl Render for Footplate {
             // A session's screen stands where the pane does, a sheet's too,
             // and its keys go nowhere.
             _ if self.screen_open.is_some() => CONTEXT,
+            // The editor's field takes the letters, and none of them is for
+            // the row it stands in the place of.
+            _ if self.editor_open() => CONTEXT,
             // The Agents view stands where the card or the notices do, and
             // holds no field: the keys that pick and mark read are not for
             // what is not in view, and its own (space, `r`) are its pages'.
@@ -2216,11 +2222,12 @@ impl Render for Footplate {
         let whole = self.bead_full && self.inspected_bead().is_some();
         let shown = match (&self.down, &self.model) {
             // A session's screen stands where the pane would, whatever that
-            // is, beside the list that stood there with it.
+            // is, beside the list that stood there with it; and so does the
+            // editor, under a screen opened since.
             (_, Some(model))
                 if self.keeps_view()
                     && self.switch_question.is_none()
-                    && let Some(open) = &self.screen_open =>
+                    && (self.screen_open.is_some() || self.editor_open()) =>
             {
                 let list = if self.settings_open {
                     None
@@ -2234,8 +2241,11 @@ impl Render for Footplate {
                     Some(self.list(model, palette, top, window, cx))
                 };
                 let listed = list.is_some();
-                root.children(list)
-                    .child(self.screen_pane(open, listed, window, cx))
+                let pane = match &self.screen_open {
+                    Some(open) => self.screen_pane(open, listed, window, cx),
+                    None => self.editor_pane(model, listed, palette, window, cx),
+                };
+                root.children(list).child(pane)
             }
             (_, Some(model))
                 if self.bead_full
@@ -24203,7 +24213,7 @@ yardr.dev
         wait(cx, "the read", |cx| drawn(cx, "context prompt file"));
         click_on(cx, "context edit");
         stage_type(&view, cx, "Build the thing, then test it.\n");
-        click_on(cx, "context prompt editor save");
+        click_on(cx, "editor save");
         assert_eq!(stage_step(&view, cx), Some(Review));
         let said = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
             view.read_with(cx, |v, _| {
@@ -24215,23 +24225,20 @@ yardr.dev
         // typed, nothing is saved and nothing is asked.
         assert!(!view.read_with(cx, |v, _| v.unlock_available()));
         for part in ["review typeback", "review typeback words"] {
-            assert!(
-                drawn(cx, &format!("context prompt editor {part}")),
-                "{part}"
-            );
+            assert!(drawn(cx, &format!("editor {part}")), "{part}");
         }
-        click_on(cx, "context prompt editor confirm");
+        click_on(cx, "editor confirm");
         cx.run_until_parked();
         assert_eq!(yard.asked("PutPrompt"), Vec::<Value>::new());
         assert_eq!(
             said(&view, cx).as_deref(),
             Some("the group's name, builders, was not typed back, so nothing was saved")
         );
-        assert!(drawn(cx, "context prompt editor said"));
+        assert!(drawn(cx, "editor said"));
         // The wrong name is no name, and the stage's is not the group's.
-        click_on(cx, "context prompt editor review typeback");
+        click_on(cx, "editor review typeback");
         cx.simulate_input("new");
-        click_on(cx, "context prompt editor confirm");
+        click_on(cx, "editor confirm");
         cx.run_until_parked();
         assert_eq!(yard.asked("PutPrompt"), Vec::<Value>::new());
 
@@ -24242,10 +24249,10 @@ yardr.dev
             "PutPrompt",
             &json!({"error": {"code": "error", "message": moved}}).to_string(),
         );
-        click_on(cx, "context prompt editor review typeback");
+        click_on(cx, "editor review typeback");
         cx.simulate_keystrokes("secondary-a");
         cx.simulate_input("builders");
-        click_on(cx, "context prompt editor confirm");
+        click_on(cx, "editor confirm");
         wait(cx, "the refusal", |_| yard.asked("PutPrompt").len() == 1);
         wait(cx, "its words", |cx| {
             said(&view, cx).is_some_and(|said| said.starts_with("not saved: "))
@@ -24258,7 +24265,7 @@ yardr.dev
         );
         view.read_with(cx, |v, _| assert!(!v.stage_edit.as_ref().unwrap().sending));
         // The name is used up by a try, as the system's unlock is.
-        click_on(cx, "context prompt editor confirm");
+        click_on(cx, "editor confirm");
         cx.run_until_parked();
         assert_eq!(yard.asked("PutPrompt").len(), 1);
 
@@ -24268,9 +24275,9 @@ yardr.dev
             "PutPrompt",
             r#"{"error": {"code": "error", "message": "no such method PutPrompt"}}"#,
         );
-        click_on(cx, "context prompt editor review typeback");
+        click_on(cx, "editor review typeback");
         cx.simulate_input("builders");
-        click_on(cx, "context prompt editor confirm");
+        click_on(cx, "editor confirm");
         wait(cx, "the old yard", |_| yard.asked("PutPrompt").len() == 2);
         wait(cx, "its words", |cx| {
             said(&view, cx).is_some_and(|said| said.starts_with("this yard is older"))
@@ -24296,31 +24303,29 @@ yardr.dev
         );
         view.update(cx, |v, cx| v.change(cx, |m| m.reread_line("yardr")));
         wait(cx, "the line again", |_| yard.asked("Line").len() == 2);
-        wait(cx, "the moved prompt", |cx| {
-            drawn(cx, "context prompt editor moved")
-        });
-        click_on(cx, "context prompt editor review typeback");
+        wait(cx, "the moved prompt", |cx| drawn(cx, "editor moved"));
+        click_on(cx, "editor review typeback");
         cx.simulate_input("builders");
-        click_on(cx, "context prompt editor confirm");
+        click_on(cx, "editor confirm");
         cx.run_until_parked();
         assert_eq!(yard.asked("PutPrompt").len(), 2);
-        click_on(cx, "context prompt editor back");
+        click_on(cx, "editor back");
         assert_eq!(stage_step(&view, cx), Some(Edit));
-        click_on(cx, "context prompt editor save");
+        click_on(cx, "editor save");
         assert_eq!(stage_step(&view, cx), Some(Edit));
         assert_eq!(
             stage_typed(&view, cx).as_deref(),
             Some("Build the thing, then test it.\n")
         );
         // Cancel drops it, and Edit opens over the text that stands now.
-        click_on(cx, "context prompt editor cancel");
+        click_on(cx, "editor cancel");
         view.read_with(cx, |v, _| assert!(v.stage_edit.is_none()));
         click_on(cx, "context edit");
         assert_eq!(
             stage_typed(&view, cx).as_deref(),
             Some("Someone else was here.\n")
         );
-        click_on(cx, "context prompt editor cancel");
+        click_on(cx, "editor cancel");
 
         // A crew member's is named as one where its name is typed back.
         view.update_in(cx, |v, window, cx| {
@@ -24333,8 +24338,8 @@ yardr.dev
         wait(cx, "the crew role", |cx| drawn(cx, "context role file"));
         click_on(cx, "context edit");
         stage_type(&view, cx, "Mind the yard, well.\n");
-        click_on(cx, "context role editor save");
-        click_on(cx, "context role editor confirm");
+        click_on(cx, "editor save");
+        click_on(cx, "editor confirm");
         cx.run_until_parked();
         assert_eq!(
             said(&view, cx).as_deref(),
@@ -24514,16 +24519,14 @@ yardr.dev
         };
         yard.hold_calls("Line");
         edit(&view, cx, "yardr", &group_owner);
-        assert!(drawn_untick(cx, "context prompt editor reach assigned"));
-        assert!(drawn_untick(cx, "context prompt editor reach reading"));
-        assert!(!drawn_untick(cx, "context prompt editor reach uses"));
+        assert!(drawn_untick(cx, "editor reach assigned"));
+        assert!(drawn_untick(cx, "editor reach reading"));
+        assert!(!drawn_untick(cx, "editor reach uses"));
         yard.release_calls("Line");
         wait(cx, "the other depots' lines", |_| {
             yard.asked("Line").len() == 4
         });
-        wait(cx, "the list", |cx| {
-            drawn(cx, "context prompt editor reach uses")
-        });
+        wait(cx, "the list", |cx| drawn(cx, "editor reach uses"));
         let asked = |yard: &Yard| {
             let mut asked: Vec<String> = yard
                 .asked("Line")
@@ -24575,36 +24578,30 @@ yardr.dev
             vec![("broken".to_string(), "store busy".to_string())]
         );
         assert!(!all);
-        // Eight rows stand, the rest wait behind "and 3 more", and the
-        // depot that was not read is named under them.
-        for n in 0..8 {
-            assert!(
-                drawn(cx, &format!("context prompt editor reach use {n}")),
-                "{n}"
-            );
-        }
-        assert!(!drawn(cx, "context prompt editor reach use 8"));
-        assert!(drawn(cx, "context prompt editor reach more"));
-        assert!(drawn(cx, "context prompt editor reach unread broken"));
-        assert!(!drawn(cx, "context prompt editor reach unread other"));
-        assert!(!drawn(cx, "context prompt editor reach unread third"));
-        click_on(cx, "context prompt editor reach more");
-        assert!(drawn(cx, "context prompt editor reach use 10"));
-        assert!(reach(&view, cx).2);
+        // Over the field stand whose it is, how much uses it and the depot
+        // that was not read, with the rows behind one press.
+        assert!(!drawn(cx, "editor reach use 0"));
+        assert!(drawn(cx, "editor reach more"));
+        assert!(drawn(cx, "editor reach unread broken"));
+        assert!(!drawn(cx, "editor reach unread other"));
+        assert!(!drawn(cx, "editor reach unread third"));
 
-        // The review stands the same list under its weight line, and no
-        // step of the editor asks the yard for a line again.
+        // The review has the list under its weight line: eight rows, and the
+        // rest behind "and 3 more". No step of the editor asks the yard for
+        // a line again, and the list once whole stands over the field too.
         stage_type(&view, cx, "Build the thing.\nThen test it.\n");
-        click_on(cx, "context prompt editor save");
+        click_on(cx, "editor save");
         assert_eq!(stage_step(&view, cx), Some(Review));
-        for part in ["assigned", "uses", "use 0", "use 10", "unread broken"] {
-            assert!(
-                drawn(cx, &format!("context prompt editor review reach {part}")),
-                "{part}"
-            );
+        for part in ["assigned", "uses", "use 0", "use 7", "unread broken"] {
+            assert!(drawn(cx, &format!("editor review reach {part}")), "{part}");
         }
-        click_on(cx, "context prompt editor back");
+        assert!(!drawn(cx, "editor review reach use 8"));
+        click_on(cx, "editor review reach more");
+        assert!(drawn(cx, "editor review reach use 10"));
+        assert!(reach(&view, cx).2);
+        click_on(cx, "editor back");
         cx.run_until_parked();
+        assert!(drawn(cx, "editor reach use 10"));
         assert_eq!(yard.asked("Line").len(), 4);
 
         // An Edit that finds the editor open over the prompt asks nothing;
@@ -24613,7 +24610,7 @@ yardr.dev
         edit(&view, cx, "yardr", &group_owner);
         cx.run_until_parked();
         assert_eq!(yard.asked("Line").len(), 4);
-        click_on(cx, "context prompt editor cancel");
+        click_on(cx, "editor cancel");
         edit(&view, cx, "yardr", &group_owner);
         wait(cx, "the lines read again", |_| {
             yard.asked("Line").len() == 7
@@ -24625,14 +24622,14 @@ yardr.dev
                     .reads
                     .iter()
                     .all(|(_, read)| !matches!(read, DepotRead::Reading))
-            }) && drawn(cx, "context prompt editor reach uses")
+            }) && drawn(cx, "editor reach uses")
         });
         assert!(!reach(&view, cx).2);
 
         // A crew member's prompt is listed by the same rule: the crew
         // members that read the file, and no stage, and it is named as a
         // crew member.
-        click_on(cx, "context prompt editor cancel");
+        click_on(cx, "editor cancel");
         view.update_in(cx, |v, window, cx| {
             v.select(Selected::Conversation("yardmaster".into()), window, cx)
         });
@@ -24653,12 +24650,13 @@ yardr.dev
             yard.asked("Line").len() == before + 3
         });
         wait(cx, "the crew member's list", |cx| {
-            drawn(cx, "context role editor reach uses")
+            drawn(cx, "editor reach uses")
         });
-        assert!(drawn(cx, "context role editor reach assigned"));
-        assert!(drawn(cx, "context role editor reach use 0"));
-        assert!(!drawn(cx, "context role editor reach use 1"));
-        assert!(!drawn(cx, "context role editor reach more"));
+        assert!(drawn(cx, "editor reach assigned"));
+        click_on(cx, "editor reach more");
+        assert!(drawn(cx, "editor reach use 0"));
+        assert!(!drawn(cx, "editor reach use 1"));
+        assert!(!drawn(cx, "editor reach more"));
         assert_eq!(yard.asked("PutPrompt"), Vec::<Value>::new());
         assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
     }
@@ -24779,16 +24777,16 @@ yardr.dev
         wait(cx, "the read", |cx| drawn(cx, "context stage file"));
         click_on(cx, "context stage edit");
         stage_type(&view, cx, "Start here, then test.\n");
-        click_on(cx, "context stage editor save");
+        click_on(cx, "editor save");
         assert_eq!(stage_step(&view, cx), Some(Review));
 
         // No unlock is offered: the review takes the stage's name. With
         // none typed, nothing is saved and nothing is asked.
         assert!(!view.read_with(cx, |v, _| v.unlock_available()));
         for part in ["review typeback", "review typeback words"] {
-            assert!(drawn(cx, &format!("context stage editor {part}")), "{part}");
+            assert!(drawn(cx, &format!("editor {part}")), "{part}");
         }
-        click_on(cx, "context stage editor confirm");
+        click_on(cx, "editor confirm");
         cx.run_until_parked();
         assert_eq!(yard.asked("PutDepotFlow"), Vec::<Value>::new());
         let said = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
@@ -24800,11 +24798,11 @@ yardr.dev
             said(&view, cx).as_deref(),
             Some("the stage's name, new, was not typed back, so nothing was saved")
         );
-        assert!(drawn(cx, "context stage editor said"));
+        assert!(drawn(cx, "editor said"));
         // The wrong name is no name.
-        click_on(cx, "context stage editor review typeback");
+        click_on(cx, "editor review typeback");
         cx.simulate_input("review");
-        click_on(cx, "context stage editor confirm");
+        click_on(cx, "editor confirm");
         cx.run_until_parked();
         assert_eq!(yard.asked("PutDepotFlow"), Vec::<Value>::new());
 
@@ -24813,10 +24811,10 @@ yardr.dev
         let theirs = "Start here.\nSomeone else was here.\n";
         yard.answer_for("Line", "depot", "yardr", &line(theirs));
         let confirm = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
-            click_on(cx, "context stage editor review typeback");
+            click_on(cx, "editor review typeback");
             cx.simulate_keystrokes("secondary-a");
             cx.simulate_input("new");
-            click_on(cx, "context stage editor confirm");
+            click_on(cx, "editor confirm");
             wait(cx, "the answer and the line", |cx| {
                 view.read_with(cx, |v, _| {
                     v.stage_edit.as_ref().is_none_or(|edit| !edit.sending)
@@ -24833,7 +24831,7 @@ yardr.dev
                 "Not saved: the text of stage new is not as it was read, so nothing is saved: read the Line again"
             )
         );
-        assert!(drawn(cx, "context stage editor followed"));
+        assert!(drawn(cx, "editor followed"));
         assert_eq!(stage_step(&view, cx), Some(Review));
         let typed = "Start here, then test.\n";
         assert_eq!(stage_typed(&view, cx).as_deref(), Some(typed));
@@ -24843,10 +24841,10 @@ yardr.dev
             assert_eq!(edit.over_text, theirs);
             assert_eq!(edit.over_digest, crate::fake::digest(theirs));
         });
-        assert!(drawn(cx, "context stage editor review removed 1"));
+        assert!(drawn(cx, "editor review removed 1"));
         // The name is used up by a try, as the system's unlock is: it is
         // typed again for the next.
-        click_on(cx, "context stage editor confirm");
+        click_on(cx, "editor confirm");
         cx.run_until_parked();
         assert_eq!(yard.asked("PutDepotFlow").len(), 1);
 
@@ -24880,15 +24878,15 @@ yardr.dev
         yard.answer("FileBead", &role_bead_filed());
         click_on(cx, "context stage edit");
         stage_type(&view, cx, "Start here, then rest.\n");
-        click_on(cx, "context stage editor save");
-        assert!(!drawn(cx, "context stage editor bead"));
+        click_on(cx, "editor save");
+        assert!(!drawn(cx, "editor bead"));
         confirm(&view, cx);
         assert_eq!(said(&view, cx).as_deref(), Some(model::PUT_FLOW_TOO_OLD));
         assert_eq!(
             stage_typed(&view, cx).as_deref(),
             Some("Start here, then rest.\n")
         );
-        click_on(cx, "context stage editor bead");
+        click_on(cx, "editor bead");
         wait(cx, "the bead", |cx| {
             view.read_with(cx, |v, _| v.stage_edit.is_none())
         });
@@ -24903,7 +24901,7 @@ yardr.dev
         // nothing, and the text stays for the person to copy.
         click_on(cx, "context stage edit");
         stage_type(&view, cx, "Rest.\n");
-        click_on(cx, "context stage editor save");
+        click_on(cx, "editor save");
         let sent = yard.asked("PutDepotFlow").len();
         yard.answer_for(
             "Line",
@@ -24987,10 +24985,10 @@ yardr.dev
         assert!(drawn(cx, "context stage edit"));
         assert!(drawn(cx, "context stage restore"));
         click_on(cx, "context stage edit");
-        assert!(drawn(cx, "context stage editor"));
+        assert!(drawn(cx, "editor field"));
         assert_eq!(stage_typed(&view, cx).as_deref(), Some("Begin.\n"));
         stage_type(&view, cx, "Begin.\nThen test.\n");
-        click_on(cx, "context stage editor save");
+        click_on(cx, "editor save");
         assert_eq!(stage_step(&view, cx), Some(Review));
         for part in [
             "review diff",
@@ -24998,12 +24996,12 @@ yardr.dev
             "review added 1",
             "review weight",
         ] {
-            assert!(drawn(cx, &format!("context stage editor {part}")), "{part}");
+            assert!(drawn(cx, &format!("editor {part}")), "{part}");
         }
         // No unlock: the stage's name is typed back, and then it writes.
-        click_on(cx, "context stage editor review typeback");
+        click_on(cx, "editor review typeback");
         cx.simulate_input("new");
-        click_on(cx, "context stage editor confirm");
+        click_on(cx, "editor confirm");
         wait(cx, "the save", |_| yard.asked("PutDepotFlow").len() == 1);
         assert_eq!(
             yard.asked("PutDepotFlow"),
@@ -25022,9 +25020,9 @@ yardr.dev
         click_on(cx, "context stage restore");
         assert_eq!(stage_step(&view, cx), Some(Review));
         assert_eq!(stage_typed(&view, cx).as_deref(), Some("Begin.\n"));
-        click_on(cx, "context stage editor review typeback");
+        click_on(cx, "editor review typeback");
         cx.simulate_input("new");
-        click_on(cx, "context stage editor confirm");
+        click_on(cx, "editor confirm");
         wait(cx, "the restore", |_| yard.asked("PutDepotFlow").len() == 2);
         assert_eq!(
             yard.asked("PutDepotFlow")[1]["files"],
@@ -25053,17 +25051,17 @@ yardr.dev
             assert_eq!(stage_typed(&view, cx).as_deref(), Some(text));
             let typed = format!("{text}Then file it.\n");
             stage_type(&view, cx, &typed);
-            click_on(cx, "context stage editor save");
+            click_on(cx, "editor save");
             assert_eq!(stage_step(&view, cx), Some(Review));
             // An unlock that is cancelled saves nothing, and the review
             // stands as it was.
             unlock_as(&view, cx, true, false);
-            click_on(cx, "context stage editor confirm");
+            click_on(cx, "editor confirm");
             cx.run_until_parked();
             assert_eq!(yard.asked("PutDepotFlow").len(), n);
             assert_eq!(stage_step(&view, cx), Some(Review));
             unlock_as(&view, cx, true, true);
-            click_on(cx, "context stage editor confirm");
+            click_on(cx, "editor confirm");
             wait(cx, "the saved line", |cx| drawn(cx, "context stage saved"));
             assert_eq!(
                 yard.asked("PutDepotFlow")[n],
@@ -25711,8 +25709,478 @@ yardr.dev
         assert_eq!(prime_count(&other_view, cx, "operator_probe"), None);
     }
 
-    /// Edit in the drawer's Prompt tab opens the stage file's editor under
-    /// the prompt, and its review and gate save it in place through
+    /// The editor as it stands, whichever text it is over: a page's head, the
+    /// field at the pane's height in a window of 1280 by 800, and at the
+    /// window's floor the head, the foot and every button inside it, while
+    /// the text is edited and in the review. Leaves it at the review of a
+    /// line typed at the end.
+    fn editor_fits(view: &Entity<Footplate>, cx: &mut VisualTestContext, title: &str) {
+        let resize = |cx: &mut VisualTestContext, wide: f32, high: f32| {
+            cx.simulate_resize(gpui::size(px(wide), px(high)));
+            cx.run_until_parked();
+        };
+        let inside = |cx: &mut VisualTestContext, parts: &[&str]| {
+            let window = cx.update(|window, _| window.viewport_size());
+            let pane = bounds_of(cx, "editor pane");
+            assert_eq!(
+                (pane.right(), pane.bottom()),
+                (window.width, window.height),
+                "{title}"
+            );
+            for part in parts {
+                let at = bounds_of(cx, &format!("editor {part}"));
+                assert!(
+                    at.left() >= pane.left()
+                        && at.right() <= pane.right()
+                        && at.top() >= pane.top()
+                        && at.bottom() <= pane.bottom(),
+                    "{title}, {part}: {at:?} in {pane:?}"
+                );
+            }
+        };
+        wait(cx, title, |cx| drawn(cx, "editor pane"));
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.stage_edit.as_ref().unwrap().at.title(), title);
+            assert!(v.editor_open());
+        });
+        if stage_step(view, cx) == Some(stagefile::StageStep::Review) {
+            click_on(cx, "editor back");
+        }
+        let typed = stage_typed(view, cx).unwrap();
+        stage_type(view, cx, &format!("{typed}One more line.\n"));
+        resize(cx, 1280., 800.);
+        assert_eq!(bounds_of(cx, "editor head").size.height, px(52.));
+        // Close is said in words, since Cancel stands beside it.
+        assert!(bounds_of(cx, "editor close").size.width >= px(80.));
+        let field = bounds_of(cx, "editor field");
+        assert!(field.size.height >= px(560.), "{title}: {field:?}");
+        assert!(field.size.width <= px(880.), "{title}: {field:?}");
+        let editing = ["head", "title", "close", "field", "foot", "cancel", "save"];
+        inside(cx, &editing);
+        resize(cx, WINDOW_MIN, WINDOW_MIN_H);
+        inside(cx, &editing);
+        assert!(
+            bounds_of(cx, "editor field").size.height >= px(100.),
+            "{title}"
+        );
+        let wide = bounds_of(cx, "editor pane").size.width >= px(400.);
+        assert_eq!(drawn(cx, "editor words"), wide, "{title}");
+        click_on(cx, "editor save");
+        let review = [
+            "head",
+            "close",
+            "review body",
+            "foot",
+            "cancel",
+            "back",
+            "confirm",
+        ];
+        inside(cx, &review);
+        assert!(
+            bounds_of(cx, "editor review body").size.height >= px(80.),
+            "{title}"
+        );
+        resize(cx, 1280., 800.);
+        inside(cx, &review);
+    }
+
+    /// Each place with an Edit opens the one editor in the main area: the
+    /// drawer's Stage, Prompt and Role tabs, Build's two reads, and a file
+    /// under Apply mine to the repository.
+    #[gpui::test]
+    fn the_editor_takes_the_main_area_from_every_place(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("Flows", &stage_file_flows());
+        let mut line: Value =
+            serde_json::from_str(&prompt_line("Build it.\n", "Mind it.\n")).unwrap();
+        line["result"]["flows"][0]["stages"][0]["stage_file"] =
+            stage_file_read("/home/jo/.yardr/flows/default/new.md", "Start.\n", "", "");
+        yard.answer_for("Line", "depot", "yardr", &line.to_string());
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+        to_timetable(&view, cx);
+        view.update_in(cx, |v, window, cx| v.select(Selected::Arrivals, window, cx));
+        wait(cx, "the panel", |cx| drawn(cx, "panel track yardr default"));
+        click_on(cx, "panel station yardr default new open");
+        wait(cx, "the drawer", |cx| drawn(cx, "context drawer"));
+        click_on(cx, "context tab stage");
+        wait(cx, "the stage file", |cx| drawn(cx, "context stage edit"));
+        click_on(cx, "context stage edit");
+        editor_fits(&view, cx, "Instructions of new");
+        // What stood there stands again once it is cancelled.
+        click_on(cx, "editor cancel");
+        assert!(drawn(cx, "context drawer"));
+        click_on(cx, "context tab prompt");
+        click_on(cx, "context edit");
+        editor_fits(&view, cx, "Prompt of builders");
+        click_on(cx, "editor cancel");
+        view.update_in(cx, |v, window, cx| {
+            v.select(Selected::Conversation("yardmaster".into()), window, cx)
+        });
+        wait(cx, "the conversation", |cx| {
+            drawn(cx, "talk context yardmaster")
+        });
+        click_on(cx, "talk context yardmaster");
+        wait(cx, "the role", |cx| drawn(cx, "context edit"));
+        click_on(cx, "context edit");
+        editor_fits(&view, cx, "Role of yardmaster");
+        assert!(drawn(cx, "row yardmaster"));
+    }
+
+    /// As above, from Build.
+    #[gpui::test]
+    fn build_opens_the_editor_in_the_main_area(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = draft_in_build(&yard, cx);
+        click_on(cx, "build read stagefile edit");
+        editor_fits(&view, cx, "Instructions of review");
+        click_on(cx, "editor cancel");
+        cx.simulate_resize(gpui::size(px(1280.), px(1600.)));
+        click_on(cx, "build read prompt edit");
+        editor_fits(&view, cx, "Prompt of reviewers");
+    }
+
+    /// And from the Apply sheet, whose row has the way back to a draft.
+    #[gpui::test]
+    fn a_repository_s_file_opens_in_the_main_area_and_keeps_its_draft(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = repo_file_in_build(&yard, cx);
+        // A review that was only looked at leaves nothing behind.
+        click_on(cx, "editor close");
+        view.read_with(cx, |v, _| assert!(v.stage_edit.is_none()));
+        assert!(drawn(cx, "build repo list") && !drawn(cx, "editor draft"));
+        click_on(cx, "build repo open review");
+        editor_fits(&view, cx, "Instructions of review");
+        let typed = stage_typed(&view, cx);
+        click_on(cx, "editor close");
+        assert!(drawn(cx, "editor draft") && drawn(cx, "build repo open review"));
+        // Its own button opens the draft, with no second read of the file.
+        let read = yard.asked("DepotFile").len();
+        click_on(cx, "build repo open review");
+        assert!(drawn(cx, "editor pane"));
+        assert_eq!(stage_typed(&view, cx), typed);
+        assert_eq!(yard.asked("DepotFile").len(), read);
+        // The yard's own text of that stage is another text.
+        click_on(cx, "editor close");
+        click_on(cx, "build repo close");
+        click_on(cx, "build stage review");
+        wait(cx, "the panel", |cx| drawn(cx, "build read stagefile edit"));
+        assert!(!drawn(cx, "editor draft"));
+        click_on(cx, "build read stagefile edit");
+        assert!(view.read_with(cx, |v, _| v.editor_open()));
+        assert_eq!(stage_typed(&view, cx), typed);
+    }
+
+    /// A file that is read once the person has gone elsewhere opens no editor
+    /// over where they are.
+    #[gpui::test]
+    fn a_repository_s_file_read_late_opens_nothing(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = repo_file_in_build(&yard, cx);
+        click_on(cx, "editor cancel");
+        let read = yard.asked("DepotFile").len();
+        view.update_in(cx, |v, window, cx| {
+            v.repo_key(repo::RepoAct::Apply, window, cx);
+            v.set_mode(Mode::Chat, window, cx);
+        });
+        wait(cx, "the read", |_| yard.asked("DepotFile").len() > read);
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| assert!(v.stage_edit.is_none()));
+    }
+
+    /// The text of a stage on the line alone is a draft too, and one whose
+    /// stage was taken back meanwhile cannot be kept: the editor says so.
+    #[gpui::test]
+    fn a_draft_of_a_stage_taken_back_is_held(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = worked_in_build(&yard, &worked_line("store"), cx);
+        add_stage(cx, 0, "check");
+        click_on(cx, "build stage check");
+        wait(cx, "its panel", |cx| drawn(cx, "build role fields"));
+        click_on(cx, "build read stagefile edit");
+        stage_type(&view, cx, "Check it.\n");
+        assert!(!drawn(cx, "editor moved"));
+        click_on(cx, "editor close");
+        assert!(drawn(cx, "editor draft"));
+        click_on(cx, "build undo");
+        view.update_in(cx, |v, window, cx| v.open_draft(window, cx));
+        assert!(drawn(cx, "editor moved"));
+        click_on(cx, "editor save");
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some("Check it.\n"));
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.model.as_ref().unwrap().changes_count("yardr"), (0, 0))
+        });
+    }
+
+    /// Build on the default flow with review picked, whose stage file and
+    /// prompt both have an Edit.
+    fn draft_in_build<'a>(
+        yard: &Yard,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Footplate>, &'a mut VisualTestContext) {
+        a_yard_of_jo(yard);
+        yard.answer("Flows", &panel_flows());
+        let line = panel_line(&numbered("the check", 12)).to_string();
+        yard.answer_for("Line", "depot", "yardr", &line);
+        let (view, cx) = opened_in_build(yard, "default", 1280., 1600., cx);
+        click_on(cx, "build stage review");
+        wait(cx, "the panel", |cx| drawn(cx, "build read prompt edit"));
+        (view, cx)
+    }
+
+    /// Close and Esc put the editor away with its text, and a card stands
+    /// where the text is read: it opens the draft as it was left, at the
+    /// review too, and Drop it lets it go, as Cancel does. A draft blocks
+    /// nothing of what stands. An Edit of its text opens it, and an Edit of
+    /// another brings it back and says to finish it first. With nothing
+    /// typed there is no draft.
+    #[gpui::test]
+    fn a_closed_editor_keeps_its_draft_and_a_card_opens_it(cx: &mut TestAppContext) {
+        use stagefile::StageStep::{Edit, Review};
+        let yard = Yard::start();
+        let (view, cx) = draft_in_build(&yard, cx);
+        let open = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| v.editor_open())
+        };
+        let gone = |view: &Entity<Footplate>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |v, _| v.stage_edit.is_none())
+        };
+        let typed = format!("{}- the check 13\n", numbered("the check", 12));
+
+        // Nothing typed: Close leaves nothing.
+        click_on(cx, "build read stagefile edit");
+        click_on(cx, "editor close");
+        assert!(gone(&view, cx) && !drawn(cx, "editor draft"));
+
+        // Typed, Esc leaves the field and the next Esc closes. The window
+        // has the keys again, and Build is still there.
+        click_on(cx, "build read stagefile edit");
+        stage_type(&view, cx, &typed);
+        cx.simulate_keystrokes("escape");
+        assert!(open(&view, cx));
+        cx.update(|window, cx| assert!(!view.read(cx).stage_field_focused(window, cx)));
+        cx.simulate_keystrokes("escape");
+        assert!(!open(&view, cx) && drawn(cx, "build panel"));
+        assert!(drawn(cx, "editor draft"));
+        view.read_with(cx, |v, _| {
+            assert_eq!(
+                v.stage_edit.as_ref().unwrap().draft_words(),
+                "0 lines taken out, 1 line put in, not saved."
+            )
+        });
+
+        // Build's keys work beside it, and its reads keep their Edit.
+        cx.simulate_keystrokes("alt-y");
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |v, _| v.model.as_ref().unwrap().beside()));
+        assert!(drawn(cx, "editor draft"));
+        cx.simulate_keystrokes("alt-y");
+        cx.run_until_parked();
+        assert!(!view.read_with(cx, |v, _| v.model.as_ref().unwrap().beside()));
+
+        // The card opens the draft, and Close at the review comes back to
+        // the review.
+        click_on(cx, "editor draft open");
+        assert!(open(&view, cx));
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some(typed.as_str()));
+        assert_eq!(stage_step(&view, cx), Some(Edit));
+        cx.update(|window, cx| assert!(view.read(cx).stage_field_focused(window, cx)));
+        click_on(cx, "editor save");
+        click_on(cx, "editor close");
+        // Edit of the same text opens it too.
+        click_on(cx, "build read stagefile edit");
+        assert!(open(&view, cx));
+        assert_eq!(stage_step(&view, cx), Some(Review));
+        assert!(drawn(cx, "editor review diff"));
+        click_on(cx, "editor close");
+
+        // Edit of another text brings the draft back and says so.
+        click_on(cx, "build read prompt edit");
+        assert!(open(&view, cx));
+        view.read_with(cx, |v, _| {
+            assert_eq!(
+                v.model.as_ref().unwrap().notice.text,
+                "finish or cancel the open edit of the stage file of review in yardr first"
+            )
+        });
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some(typed.as_str()));
+
+        // Drop it, and Cancel, let it go: the other text opens then.
+        click_on(cx, "editor close");
+        click_on(cx, "editor draft drop");
+        assert!(gone(&view, cx) && !drawn(cx, "editor draft"));
+        click_on(cx, "build read prompt edit");
+        view.read_with(cx, |v, _| {
+            assert_eq!(
+                v.stage_edit.as_ref().unwrap().at.title(),
+                "Prompt of reviewers"
+            )
+        });
+        stage_type(&view, cx, &typed);
+        click_on(cx, "editor cancel");
+        assert!(gone(&view, cx) && !drawn(cx, "editor draft"));
+        assert_eq!(yard.asked("PutDepotFlow"), Vec::<Value>::new());
+        assert_eq!(yard.asked("PutPrompt"), Vec::<Value>::new());
+    }
+
+    /// Whatever the person goes on to puts the editor away with its text: a
+    /// row, a mode, a bead, a page, the settings. No key of what comes next
+    /// goes to the field that is not in view.
+    #[gpui::test]
+    fn going_elsewhere_puts_the_editor_away_with_its_text(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = draft_in_build(&yard, cx);
+        let typed = "Read it whole.\n";
+        click_on(cx, "build read stagefile edit");
+        stage_type(&view, cx, typed);
+        type Go = fn(&mut Footplate, &mut Window, &mut Context<Footplate>);
+        let ways: [(&str, Go); 6] = [
+            ("a row", |v, window, cx| {
+                v.select(Selected::Conversation("yardmaster".into()), window, cx)
+            }),
+            ("a mode", |v, window, cx| {
+                let on = v.mode() == Mode::Chat;
+                let to = if on { Mode::Decisions } else { Mode::Chat };
+                v.set_mode(to, window, cx)
+            }),
+            ("a bead", |v, window, cx| {
+                v.open_bead("yd-a".into(), window, cx)
+            }),
+            ("a page", |v, window, cx| v.toggle_pages(window, cx)),
+            ("the settings", |v, window, cx| {
+                v.toggle_settings(window, cx)
+            }),
+            ("the yard's config", |v, window, cx| {
+                v.toggle_agents(window, cx)
+            }),
+        ];
+        for (way, go) in ways {
+            view.update_in(cx, |v, window, cx| {
+                v.open_draft(window, cx);
+                assert!(v.editor_open(), "{way}");
+                window.focus(&v.stage_edit.as_ref().unwrap().field.focus_handle(cx), cx);
+            });
+            view.update_in(cx, go);
+            cx.run_until_parked();
+            view.read_with(cx, |v, _| assert!(!v.editor_open(), "{way}"));
+            assert!(!drawn(cx, "editor pane"), "{way}");
+            cx.simulate_input("x");
+            assert_eq!(stage_typed(&view, cx).as_deref(), Some(typed), "{way}");
+        }
+    }
+
+    /// The editor stands over a card as a session's screen does: with the
+    /// focus out of its field a letter does nothing to the card, and a
+    /// Screen opened meanwhile stands over it.
+    #[gpui::test]
+    fn no_key_reaches_the_row_under_the_editor(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        yard.answer("SessionScreen", r#"{"result": {"screen": "one line"}}"#);
+        let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
+        view.update_in(cx, |v, window, cx| {
+            v.select(Selected::Decision("yd-1".into()), window, cx);
+            let at = stagefile::StageAt {
+                depot: "yardr".into(),
+                flow: "default".into(),
+                flow_type: String::new(),
+                stage: "new".into(),
+            };
+            v.edit_stage_file(at, None, false, window, cx);
+        });
+        stage_type(&view, cx, "Start.\n");
+        cx.simulate_keystrokes("escape");
+        let before = view.read_with(cx, |v, _| v.model.as_ref().unwrap().selected().cloned());
+        cx.simulate_keystrokes("1 y x d i enter down");
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            assert!(v.editor_open() && v.covered() && v.row_covered());
+            assert!(v.declining.is_none());
+            assert_eq!(v.model.as_ref().unwrap().selected().cloned(), before);
+        });
+        for call in ["AnswerAsk", "ApproveAsk", "LaterAsk", "DeclineAsk"] {
+            assert_eq!(yard.asked(call), Vec::<Value>::new(), "{call}");
+        }
+        view.update_in(cx, |v, window, cx| {
+            v.open_screen("assembly".into(), window, cx)
+        });
+        assert!(drawn(cx, "screen pane assembly") && !drawn(cx, "editor pane"));
+        cx.simulate_keystrokes("escape");
+        assert!(drawn(cx, "editor pane"));
+        assert_eq!(stage_typed(&view, cx).as_deref(), Some("Start.\n"));
+    }
+
+    /// A save on its way holds Close, and lands in a draft that was put away
+    /// meanwhile: a refusal is said on its card, and one that went shuts it
+    /// and moves no focus.
+    #[gpui::test]
+    fn a_save_lands_in_the_draft_it_left(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (view, cx) = draft_in_build(&yard, cx);
+        click_on(cx, "build read prompt edit");
+        stage_type(&view, cx, "Read it whole.\n");
+        click_on(cx, "editor save");
+        unlock_as(&view, cx, true, true);
+        yard.answer(
+            "PutPrompt",
+            r#"{"error": {"code": "error", "message": "store busy"}}"#,
+        );
+        for (asked, fails) in [(1, true), (2, false)] {
+            yard.hold_calls("PutPrompt");
+            view.update(cx, |v, cx| v.confirm_stage_edit(cx));
+            view.update_in(cx, |v, window, cx| {
+                assert!(v.stage_edit.as_ref().unwrap().sending);
+                v.close_editor(window, cx);
+                assert!(v.editor_open());
+                v.set_mode(Mode::Chat, window, cx);
+                window.focus(&v.line.focus_handle(cx), cx);
+                assert!(!v.editor_open());
+                assert_eq!(
+                    v.stage_edit.as_ref().unwrap().draft_words(),
+                    "It is being saved."
+                );
+            });
+            if !fails {
+                let text = "Read it whole.\n";
+                let file = "/home/jo/.yardr/roles/reviewers.md";
+                yard.answer(
+                    "PutPrompt",
+                    &json!({"result": {"path": file, "source": "file", "found": file,
+                        "text": text, "digest": crate::fake::digest(text),
+                        "carriable": true}})
+                    .to_string(),
+                );
+            }
+            yard.release_calls("PutPrompt");
+            wait(cx, "the answer", |cx| {
+                yard.asked("PutPrompt").len() == asked
+                    && view.read_with(cx, |v, _| {
+                        v.stage_edit.as_ref().is_none_or(|edit| !edit.sending)
+                    })
+            });
+            cx.update(|window, cx| {
+                let v = view.read(cx);
+                assert!(v.line.focus_handle(cx).is_focused(window));
+            });
+            if fails {
+                view.update_in(cx, |v, window, cx| {
+                    assert_eq!(
+                        v.stage_edit.as_ref().unwrap().draft_words(),
+                        "not saved: store busy"
+                    );
+                    v.open_draft(window, cx);
+                });
+                assert!(drawn(cx, "editor said"));
+            }
+        }
+        view.read_with(cx, |v, _| {
+            assert!(v.stage_edit.is_none() && v.stage_saved.is_some())
+        });
+    }
+
+    /// Edit in the drawer's Prompt tab opens the stage file's editor in the
+    /// main area, and its review and gate save it in place through
     /// `PutPrompt`: the depot, the group, the text whole and the digest as
     /// read, with no mail. What the save left stands under the prompt. The
     /// crew drawer's Role tab does the same for a member, named as `crew`.
@@ -25747,15 +26215,14 @@ yardr.dev
         click_on(cx, "context tab prompt");
         wait(cx, "the prompt", |cx| drawn(cx, "context prompt file"));
 
-        // Edit, in the foot, opens the editor under the prompt over the text
-        // that stands, and the foot gives way to it; Save… is held while
-        // nothing is changed.
+        // Edit, in the foot, opens the editor over the text that stands;
+        // Save… is held while nothing is changed.
         assert!(drawn(cx, "context foot note"));
         click_on(cx, "context edit");
-        wait(cx, "the editor", |cx| drawn(cx, "context prompt editor"));
-        assert!(drawn(cx, "context prompt editor words"));
+        wait(cx, "the editor", |cx| drawn(cx, "editor field"));
+        assert!(drawn(cx, "editor words"));
         assert_eq!(stage_typed(&view, cx).as_deref(), Some(builders));
-        click_on(cx, "context prompt editor save");
+        click_on(cx, "editor save");
         assert_eq!(
             view.read_with(cx, |v, _| v.stage_edit.as_ref().map(|edit| edit.step)),
             Some(stagefile::StageStep::Edit)
@@ -25765,17 +26232,17 @@ yardr.dev
         // Save… and Confirm save write once, after the gate, and the line is
         // read again; nothing is mailed, and the saved line stands under the
         // prompt.
-        click_on(cx, "context prompt editor");
+        click_on(cx, "editor field");
         cx.simulate_keystrokes("secondary-a");
         cx.simulate_input("Build it well.\n");
-        click_on(cx, "context prompt editor save");
+        click_on(cx, "editor save");
         assert_eq!(
             view.read_with(cx, |v, _| v.stage_edit.as_ref().map(|edit| edit.step)),
             Some(Review)
         );
-        assert!(drawn(cx, "context prompt editor review weight"));
+        assert!(drawn(cx, "editor review weight"));
         unlock_as(&view, cx, true, true);
-        click_on(cx, "context prompt editor confirm");
+        click_on(cx, "editor confirm");
         wait(cx, "the save", |_| yard.asked("PutPrompt").len() == 1);
         assert_eq!(
             yard.asked("PutPrompt")[0],
@@ -25799,14 +26266,14 @@ yardr.dev
         click_on(cx, "talk context yardmaster");
         wait(cx, "the crew role", |cx| drawn(cx, "context role file"));
         click_on(cx, "context edit");
-        wait(cx, "the role editor", |cx| drawn(cx, "context role editor"));
+        wait(cx, "the role editor", |cx| drawn(cx, "editor field"));
         assert_eq!(stage_typed(&view, cx).as_deref(), Some(yardmaster));
-        click_on(cx, "context role editor");
+        click_on(cx, "editor field");
         cx.simulate_keystrokes("secondary-a");
         cx.simulate_input("Mind the yard well.\n");
-        click_on(cx, "context role editor save");
+        click_on(cx, "editor save");
         unlock_as(&view, cx, true, true);
-        click_on(cx, "context role editor confirm");
+        click_on(cx, "editor confirm");
         wait(cx, "the crew save", |_| yard.asked("PutPrompt").len() == 2);
         assert_eq!(
             yard.asked("PutPrompt")[1],
@@ -25855,9 +26322,9 @@ yardr.dev
             ))
         });
         stage_type(&view, cx, "Build it well.\n");
-        click_on(cx, "context prompt editor save");
+        click_on(cx, "editor save");
         assert_eq!(stage_step(&view, cx), Some(Review));
-        click_on(cx, "context prompt editor confirm");
+        click_on(cx, "editor confirm");
         wait(cx, "the filing", |_| yard.asked("FileBead").len() == 1);
         let filed = yard.asked("FileBead");
         assert_eq!(
@@ -29713,7 +30180,7 @@ yardr.dev
             for (n, (answer, row, place)) in places.iter().enumerate() {
                 yard.answer("Search", &answer.to_string());
                 view.update(cx, |v, cx| {
-                    v.shut_sheets();
+                    v.shut_sheets(cx);
                     v.drawer = None;
                     v.home_open = from == "work";
                     v.settings_open = from == "settings";
@@ -35963,9 +36430,7 @@ yardr.dev
     /// read at, after the gate. Esc leaves the field with the text kept,
     /// and Cancel drops it.
     #[gpui::test]
-    fn a_picked_stage_reads_its_texts_in_place_and_saves_its_stage_file_from_a_sheet(
-        cx: &mut TestAppContext,
-    ) {
+    fn a_picked_stage_reads_its_texts_in_place_and_saves_its_stage_file(cx: &mut TestAppContext) {
         use stagefile::StageStep::{Edit, Review};
         let (first, typed) = (numbered("the check", 12), numbered("the check", 13));
         let yard = Yard::start();
@@ -36021,34 +36486,19 @@ yardr.dev
         assert!(whole > folded, "{whole:?} is not more than {folded:?}");
         view.read_with(cx, |v, _| assert_eq!(v.build_whole.len(), 1));
 
-        // Edit opens the editor in a sheet over the track and panel, under
-        // the line's name: no wider than 756 or higher than 584, in from the
-        // pane's sides. The picked stage remains under the sheet.
+        // Edit opens the editor in the place of the line, with the pane's
+        // width and its whole height, the line's name included.
         click_on(cx, "build read stagefile edit");
-        wait(cx, "the sheet", |cx| drawn(cx, "build sheet"));
-        assert!(drawn(cx, "build stagefile review editor"));
-        let (sheet, name) = (bounds_of(cx, "build sheet"), bounds_of(cx, "build meta"));
-        let covered = bounds_of(cx, "build row");
-        assert!(sheet.top() >= name.bottom(), "{sheet:?} under {name:?}");
-        assert!(sheet.size.width <= px(756.) && sheet.size.height <= px(584.));
-        assert!(sheet.left() > pane.left() && sheet.right() < pane.right());
-        assert!(sheet.intersects(&covered), "{sheet:?} over {covered:?}");
-        for part in ["kicker", "title", "path", "source"] {
-            assert!(drawn(cx, &format!("build sheet {part}")), "{part}");
-        }
-        // Its field takes what the buttons and words leave, well past the
-        // eight rems it has at the least, and the sheet ends below them.
-        let field = bounds_of(cx, "build stagefile review editor");
-        assert!(field.size.height > px(250.), "{field:?} in {sheet:?}");
-        assert!(
-            sheet.bottom() - field.bottom() < px(160.),
-            "{field:?} in {sheet:?}"
-        );
+        wait(cx, "the editor", |cx| drawn(cx, "editor field"));
+        assert!(!drawn(cx, "build row") && !drawn(cx, "build panel"));
+        let editor = bounds_of(cx, "editor pane");
+        assert_eq!((editor.left(), editor.right()), (pane.left(), pane.right()));
+        assert_eq!((editor.top(), editor.bottom()), (px(0.), pane.bottom()));
         assert_eq!(stage_typed(&view, cx).as_deref(), Some(first.as_str()));
 
-        // Typed over, Esc leaves the field with the text kept, and the sheet
-        // stays; Cancel drops the text and the sheet.
-        click_on(cx, "build stagefile review editor");
+        // Typed over, Esc leaves the field with the text kept, and the editor
+        // stays; Cancel drops the text and the editor.
+        click_on(cx, "editor field");
         cx.simulate_input("x");
         assert_ne!(stage_typed(&view, cx).as_deref(), Some(first.as_str()));
         cx.simulate_keystrokes("escape");
@@ -36057,7 +36507,7 @@ yardr.dev
             assert!(v.stage_edit.is_some());
             assert!(!v.stage_field_focused(window, cx));
         });
-        click_on(cx, "build stagefile review editor cancel");
+        click_on(cx, "editor cancel");
         view.read_with(cx, |v, _| assert!(v.stage_edit.is_none()));
         wait(cx, "the panel again", |cx| {
             drawn(cx, "build read stagefile edit")
@@ -36068,19 +36518,19 @@ yardr.dev
         // review, and Confirm save writes once, over the digest the file was
         // read at, after the gate: a cancelled unlock writes nothing.
         click_on(cx, "build read stagefile edit");
-        wait(cx, "the sheet again", |cx| drawn(cx, "build sheet"));
-        click_on(cx, "build stagefile review editor save");
+        wait(cx, "the editor again", |cx| drawn(cx, "editor field"));
+        click_on(cx, "editor save");
         assert_eq!(stage_step(&view, cx), Some(Edit));
         stage_type(&view, cx, &typed);
-        click_on(cx, "build stagefile review editor save");
+        click_on(cx, "editor save");
         assert_eq!(stage_step(&view, cx), Some(Review));
-        assert!(drawn(cx, "build stagefile review editor review diff"));
+        assert!(drawn(cx, "editor review diff"));
         unlock_as(&view, cx, true, false);
-        click_on(cx, "build stagefile review editor confirm");
+        click_on(cx, "editor confirm");
         cx.run_until_parked();
         assert_eq!(yard.asked("PutDepotFlow"), Vec::<Value>::new());
         unlock_as(&view, cx, true, true);
-        click_on(cx, "build stagefile review editor confirm");
+        click_on(cx, "editor confirm");
         wait(cx, "the save", |_| yard.asked("PutDepotFlow").len() == 1);
         assert_eq!(
             yard.asked("PutDepotFlow"),
@@ -36088,7 +36538,7 @@ yardr.dev
                 {"stage": "review", "text": typed, "read": crate::fake::digest(&first)}],
                 "actor": "jo", "weighed": true})]
         );
-        // The sheet is gone, the line is read again and the panel reads what
+        // The editor is gone, the line is read again and the panel reads what
         // the yard holds now.
         wait(cx, "the line again", |_| yard.asked("Line").len() == 2);
         wait(cx, "the saved file", |cx| {
@@ -36557,29 +37007,23 @@ yardr.dev
             view.read_with(cx, |v, _| v.build_cards.is_some())
         };
 
-        // The prompt of the reviewers: Edit opens its sheet under the line's
-        // name, over the text that stands, and Save… is held while the text
+        // The prompt of the reviewers: Edit opens the editor in the main
+        // area, over the text that stands, and Save… is held while the text
         // is that text.
         click_on(cx, "build stage review");
         wait(cx, "the panel", |cx| drawn(cx, "build read prompt edit"));
         click_on(cx, "build read prompt edit");
-        wait(cx, "the sheet", |cx| drawn(cx, "build prompt editor"));
-        for part in ["kicker", "title", "path", "source"] {
-            assert!(drawn(cx, &format!("build sheet {part}")), "{part}");
-        }
-        let (sheet, name) = (bounds_of(cx, "build sheet"), bounds_of(cx, "build meta"));
-        assert!(sheet.top() >= name.bottom(), "{sheet:?} under {name:?}");
-        assert!(sheet.size.width <= px(756.) && sheet.size.height <= px(584.));
+        wait(cx, "the editor", |cx| drawn(cx, "editor field"));
         let rules = numbered("the rule", 10);
         assert_eq!(stage_typed(&view, cx).as_deref(), Some(rules.as_str()));
-        click_on(cx, "build prompt editor save");
+        click_on(cx, "editor save");
         assert_eq!(counts(&view, cx), (0, 0));
         assert_eq!(
             view.read_with(cx, |v, _| v.stage_edit.as_ref().map(|edit| edit.step)),
             Some(stagefile::StageStep::Edit)
         );
-        // Esc leaves the field with the text kept, and the sheet stays.
-        click_on(cx, "build prompt editor");
+        // Esc leaves the field with the text kept, and the editor stays.
+        click_on(cx, "editor field");
         cx.simulate_keystrokes("escape");
         cx.update(|window, cx| {
             let v = view.read(cx);
@@ -36587,23 +37031,21 @@ yardr.dev
             assert!(!v.stage_field_focused(window, cx));
         });
         // A line put in the text, and Save… shows the change and its weight,
-        // under the sheet's own head. Nothing is asked of the yard yet.
+        // under the editor's own head. Nothing is asked of the yard yet.
         let longer = format!("{rules}- the rule 11\n");
         stage_type(&view, cx, &longer);
-        click_on(cx, "build prompt editor save");
-        wait(cx, "the review", |cx| {
-            drawn(cx, "build prompt editor review weight")
-        });
+        click_on(cx, "editor save");
+        wait(cx, "the review", |cx| drawn(cx, "editor review weight"));
         for part in ["review count", "review diff", "review added 4"] {
-            assert!(drawn(cx, &format!("build prompt editor {part}")), "{part}");
+            assert!(drawn(cx, &format!("editor {part}")), "{part}");
         }
         assert_eq!(yard.asked("PutPrompt"), Vec::<Value>::new());
         // Confirm save passes the gate and writes once, whole, over the
-        // digest the prompt was read at: the sheet shuts, the line is read
+        // digest the prompt was read at: the editor shuts, the line is read
         // again, and what the save left stands under the prompt's read. The
         // prompt is no change on the line and no stage carries the mark.
         unlock_as(&view, cx, true, true);
-        click_on(cx, "build prompt editor confirm");
+        click_on(cx, "editor confirm");
         wait(cx, "the save", |_| yard.asked("PutPrompt").len() == 1);
         assert_eq!(
             yard.asked("PutPrompt"),
@@ -36620,7 +37062,7 @@ yardr.dev
         assert_eq!(yard.asked("Mail"), Vec::<Value>::new());
 
         // The builders' prompt, a depot's own role file, has its Edit in the
-        // same sheet. Its save files a bead (`FileBead`) with no unlock and
+        // same editor. Its save files a bead (`FileBead`) with no unlock and
         // writes no prompt, and under the prompt's read stands the line that
         // names the bead. It is no change on the line either.
         click_on(cx, "build stage new");
@@ -36646,8 +37088,8 @@ yardr.dev
             cx,
             &format!("{}- the rule 11\n", numbered("the rule", 10)),
         );
-        click_on(cx, "build prompt editor save");
-        click_on(cx, "build prompt editor confirm");
+        click_on(cx, "editor save");
+        click_on(cx, "editor confirm");
         wait(cx, "the filing", |_| yard.asked("FileBead").len() == 1);
         wait(cx, "the filed line", |cx| {
             drawn(cx, "build prompt saved bead")
@@ -37099,11 +37541,9 @@ yardr.dev
         wait(cx, "its panel", |cx| drawn(cx, "build role fields"));
         // Its text is kept with the change, with no gate of its own.
         click_on(cx, "build read stagefile edit");
-        wait(cx, "the sheet", |cx| {
-            drawn(cx, "build stagefile check editor")
-        });
+        wait(cx, "the sheet", |cx| drawn(cx, "editor field"));
         stage_type(&view, cx, "Check it.\n");
-        click_on(cx, "build stagefile check editor save");
+        click_on(cx, "editor save");
         view.read_with(cx, |v, _| assert!(v.stage_edit.is_none()));
         assert_eq!(yard.asked("PutDepotFlow"), Vec::<Value>::new());
         // The roles offered are those the line names and the yard's seats.
@@ -37188,8 +37628,8 @@ yardr.dev
         wait(cx, "its panel", |cx| drawn(cx, "build read stagefile edit"));
         click_on(cx, "build read stagefile edit");
         stage_type(&view, cx, "Review it twice.\n");
-        click_on(cx, "build stagefile review editor save");
-        click_on(cx, "build stagefile review editor confirm");
+        click_on(cx, "editor save");
+        click_on(cx, "editor confirm");
         wait(cx, "the saved text", |cx| {
             view.read_with(cx, |v, _| {
                 v.stage_edit.is_none() && !v.model.as_ref().unwrap().line_rereading()
@@ -37295,7 +37735,7 @@ yardr.dev
         click_on(cx, "build read stagefile edit");
         assert_eq!(stage_typed(&view, cx).as_deref(), Some("Build it.\n"));
         stage_type(&view, cx, "Write it.\n");
-        click_on(cx, "build stagefile new editor save");
+        click_on(cx, "editor save");
         save_flow(&view, cx);
         let save = yard.asked("PutDepotFlow")[0].clone();
         assert_eq!(
@@ -37374,8 +37814,8 @@ yardr.dev
         wait(cx, "its panel", |cx| drawn(cx, "build read stagefile edit"));
         click_on(cx, "build read stagefile edit");
         stage_type(&view, cx, "Review it twice.\n");
-        click_on(cx, "build stagefile review editor save");
-        assert!(drawn(cx, "build stagefile review editor review others"));
+        click_on(cx, "editor save");
+        assert!(drawn(cx, "editor review others"));
     }
 
     /// A save of a flow that does not go keeps every change under the yard's
@@ -37712,19 +38152,15 @@ yardr.dev
         cx.run_until_parked();
         view.read_with(cx, |v, _| assert!(v.stage_edit.is_none()));
         click_on(cx, "build repo open flow file");
-        wait(cx, "the review", |cx| {
-            drawn(cx, "build flowfile editor confirm")
-        });
+        wait(cx, "the review", |cx| drawn(cx, "editor confirm"));
         let flow = "# Ours.\n\n# Ask first.\nnew -> review on done\nreview -> done on done | new on changes max 3 then done\ndone terminal\n";
         assert_eq!(stage_typed(&view, cx).as_deref(), Some(flow));
         // Cancel leaves the list as it was.
-        click_on(cx, "build flowfile editor cancel");
+        click_on(cx, "editor cancel");
         assert_eq!(gap_listed(&view, cx).len(), 2);
         cx.simulate_keystrokes("alt-a");
-        wait(cx, "the review again", |cx| {
-            drawn(cx, "build flowfile editor confirm")
-        });
-        click_on(cx, "build flowfile editor confirm");
+        wait(cx, "the review again", |cx| drawn(cx, "editor confirm"));
+        click_on(cx, "editor confirm");
         wait(cx, "the list again", |cx| {
             view.read_with(cx, |v, _| v.stage_edit.is_none())
         });
@@ -37738,15 +38174,13 @@ yardr.dev
         // takes the stage's name where no unlock is offered.
         unlock_as(&view, cx, false, false);
         click_on(cx, "build repo open review");
-        wait(cx, "the text's review", |cx| {
-            drawn(cx, "build stagefile review editor confirm")
-        });
-        click_on(cx, "build stagefile review editor confirm");
-        assert!(drawn(cx, "build stagefile review editor said"));
+        wait(cx, "the text's review", |cx| drawn(cx, "editor confirm"));
+        click_on(cx, "editor confirm");
+        assert!(drawn(cx, "editor said"));
         assert_eq!(gap_saves(&yard).len(), 1);
-        click_on(cx, "build stagefile review editor review typeback");
+        click_on(cx, "editor review typeback");
         cx.simulate_input("review");
-        click_on(cx, "build stagefile review editor confirm");
+        click_on(cx, "editor confirm");
         wait(cx, "the line to go", |cx| !drawn(cx, "build gap"));
         assert!(!drawn(cx, "build repo") && drawn(cx, "build flow saved"));
         let saves = gap_saves(&yard);
@@ -37790,15 +38224,17 @@ yardr.dev
                 .collect()
         };
         assert_eq!(gap_listed(&view, cx), listed(&[flow, new, review]));
-        for (left, editor) in [
-            (listed(&[new, review]), "flowfile"),
-            (listed(&[review]), "stagefile new"),
-            (Vec::new(), "stagefile review"),
+        for (left, title) in [
+            (listed(&[new, review]), "Flow file of memo.memo"),
+            (listed(&[review]), "Instructions of new"),
+            (Vec::new(), "Instructions of review"),
         ] {
             cx.simulate_keystrokes("alt-a");
-            let confirm = format!("build {editor} editor confirm");
-            wait(cx, "the review", |cx| drawn(cx, &confirm));
-            click_on(cx, &confirm);
+            wait(cx, "the review", |cx| drawn(cx, REPO_CONFIRM));
+            view.read_with(cx, |v, _| {
+                assert_eq!(v.stage_edit.as_ref().unwrap().at.title(), title)
+            });
+            click_on(cx, REPO_CONFIRM);
             wait(cx, "the save", |cx| {
                 view.read_with(cx, |v, _| v.stage_edit.is_none())
             });
@@ -38071,7 +38507,7 @@ yardr.dev
         [(OWN_FLOW, flow), (OWN_REVIEW, text)]
     }
 
-    const REPO_CONFIRM: &str = "build stagefile review editor confirm";
+    const REPO_CONFIRM: &str = "editor confirm";
 
     /// What the open editor says of its last save.
     fn stage_said(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> String {
@@ -38120,21 +38556,19 @@ yardr.dev
             flow_path.strip_suffix(".flow").expect("a flow file")
         );
         let (view, cx) = repo_file_in_build_at(&yard, flow_path, cx);
-        click_on(cx, "build stagefile review editor back");
+        click_on(cx, "editor back");
         let typed = "A draft with ``` inside.\n";
         stage_type(&view, cx, typed);
-        click_on(cx, "build stagefile review editor save");
-        assert!(!drawn(cx, "build stagefile review editor bead"));
+        click_on(cx, "editor save");
+        assert!(!drawn(cx, "editor bead"));
         let why = json!({"error": {"code": "error", "message": "origin took no push"}});
         yard.answer_once_status("DepotFile", 200, &why.to_string());
         click_on(cx, REPO_CONFIRM);
-        wait(cx, "the refusal", |cx| {
-            drawn(cx, "build stagefile review editor bead")
-        });
+        wait(cx, "the refusal", |cx| drawn(cx, "editor bead"));
         assert_eq!(stage_said(&view, cx), "Not saved: origin took no push");
         assert_eq!(stage_typed(&view, cx).as_deref(), Some(typed));
         assert!(drawn(cx, REPO_CONFIRM));
-        click_on(cx, "build stagefile review editor bead");
+        click_on(cx, "editor bead");
         wait(cx, "the receipt", |cx| drawn(cx, "build flow saved"));
         let filed = yard.asked("FileBead");
         assert_eq!(filed.len(), 1);
@@ -38213,7 +38647,7 @@ yardr.dev
             "{said}"
         );
         assert_eq!(stage_typed(&view, cx).as_deref(), Some(typed));
-        assert!(!drawn(cx, "build stagefile review editor bead"));
+        assert!(!drawn(cx, "editor bead"));
         // The next one went, though its answer was lost as well.
         yard.repository("yardr", &"abcdef02".repeat(5), &repo_files(typed));
         yard.answer_once_status("DepotFile", 200, &none.to_string());
@@ -38236,7 +38670,7 @@ yardr.dev
     fn a_repository_file_is_read_again_when_its_line_moves(cx: &mut TestAppContext) {
         let yard = Yard::start();
         let (view, cx) = repo_file_in_build(&yard, cx);
-        let moved = "build stagefile review editor moved";
+        let moved = "editor moved";
         yard.repository("yardr", &"abcdef02".repeat(5), &repo_files("Look.\n"));
         line_moves_to(&yard, &view, cx, "repo@abcdef02");
         assert!(!drawn(cx, moved));
@@ -38281,13 +38715,13 @@ yardr.dev
         click_on(cx, "build stage new");
         wait(cx, "the panel", |cx| drawn(cx, "build read stagefile edit"));
         click_on(cx, "build read stagefile edit");
-        wait(cx, "the sheet", |cx| drawn(cx, "build sheet"));
+        wait(cx, "the editor", |cx| drawn(cx, "editor field"));
         assert_eq!(stage_typed(&view, cx).as_deref(), Some(""));
         let typed = "Build it, then test it.\n";
         stage_type(&view, cx, typed);
-        click_on(cx, "build stagefile new editor save");
+        click_on(cx, "editor save");
         unlock_as(&view, cx, true, true);
-        click_on(cx, "build stagefile new editor confirm");
+        click_on(cx, "editor confirm");
         // The flow has another name from here on, and its panel stays open
         // with the text and what the save came to.
         wait(cx, "the saved line", |cx| {
@@ -38316,9 +38750,9 @@ yardr.dev
 
     /// At the window's floor the panel of a picked stage is a page under the
     /// head in the place of the track, with a way back to the line, and the
-    /// sheet fills the pane.
+    /// editor takes the pane.
     #[gpui::test]
-    fn at_the_floor_the_panel_is_a_page_and_the_sheet_fills_the_pane(cx: &mut TestAppContext) {
+    fn at_the_floor_the_panel_is_a_page_and_the_editor_takes_the_pane(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
         yard.answer("Flows", &panel_flows());
@@ -38353,40 +38787,21 @@ yardr.dev
             (pane.left(), pane.size.width)
         );
         assert!(back.bottom() <= panel.top());
-        // Edit, below the fold of a pane this high, opens the sheet over the
-        // whole pane. The page stays underneath and the sheet is scrolled to
-        // bring its buttons into view.
+        // Edit, below the fold of a pane this high, opens the editor in the
+        // whole pane, and the page is as it was once it is cancelled.
         let edit = bounds_of(cx, "build read stagefile edit");
-        view.update(cx, |v, _| {
-            v.decision
-                .set_offset(gpui::point(px(0.), pane.top() - edit.top() + px(50.)))
-        });
+        let scrolled = gpui::point(px(0.), pane.top() - edit.top() + px(50.));
+        view.update(cx, |v, _| v.decision.set_offset(scrolled));
         cx.run_until_parked();
         click_on(cx, "build read stagefile edit");
-        wait(cx, "the sheet", |cx| drawn(cx, "build sheet"));
-        assert!(drawn(cx, "build back"));
-        let sheet = bounds_of(cx, "build sheet");
-        assert_eq!(
-            (sheet.left(), sheet.size.width),
-            (pane.left(), pane.size.width)
-        );
-        assert_eq!(sheet.top(), pane.top());
-        // The sheet is taller than the pane by a few lines of the editor's
-        // words, which a pane this narrow breaks in five, with the field
-        // at the three rems it has at the least: the sheet's layer scrolls
-        // to the buttons.
-        let cancel = bounds_of(cx, "build stagefile new editor cancel");
-        let over = cancel.bottom() - pane.bottom();
-        assert!(over < px(60.), "{cancel:?} in {pane:?}");
-        let field = bounds_of(cx, "build stagefile new editor");
-        assert!(field.size.height >= px(48.), "{field:?}");
-        view.update(cx, |v, _| {
-            v.decision
-                .set_offset(gpui::point(px(0.), px(0.) - over - px(8.)))
-        });
-        cx.run_until_parked();
-        click_on(cx, "build stagefile new editor cancel");
+        wait(cx, "the editor", |cx| drawn(cx, "editor field"));
+        assert!(!drawn(cx, "build back"));
+        let editor = bounds_of(cx, "editor pane");
+        assert_eq!((editor.left(), editor.right()), (pane.left(), pane.right()));
+        assert_eq!((editor.top(), editor.bottom()), (px(0.), pane.bottom()));
+        click_on(cx, "editor cancel");
         wait(cx, "the page again", |cx| drawn(cx, "build back"));
+        view.read_with(cx, |v, _| assert_eq!(v.decision.offset().y, scrolled.y));
         // The way back, at the page's top, lets the pick go and leaves the
         // line.
         view.update(cx, |v, _| {

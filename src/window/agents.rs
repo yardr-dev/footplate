@@ -1678,7 +1678,7 @@ impl Footplate {
         if self.agents_editing.is_some() {
             return;
         }
-        self.screen_open = None;
+        self.leave_main(cx);
         self.next_act();
         let names = self.walked_names(self.yard_entry());
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -2396,7 +2396,7 @@ impl Footplate {
                 row_shell(id, shown == entry, palette)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.agents_entry = entry;
-                        this.screen_open = None;
+                        this.leave_main(cx);
                         // A menu or a popover stands over its band: it goes
                         // with the entry, and so does the walk.
                         this.next_provider_act();
@@ -2496,7 +2496,7 @@ impl Footplate {
             .when(!shown, |el| el.hover(|style| style.bg(palette.hover)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.agents_stage = Some(picked.clone());
-                this.screen_open = None;
+                this.leave_main(cx);
                 // A menu or the walk stands on a band of the stage left.
                 this.next_provider_act();
                 this.agents_band = None;

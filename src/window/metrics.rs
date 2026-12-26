@@ -280,13 +280,11 @@ pub(crate) fn build_rail(pane: f32, rem: f32) -> Option<f32> {
     (pane >= 760. * scale).then(|| (pane / 3.).clamp(260. * scale, 360. * scale))
 }
 
-/// Side margins for the stage file and prompt sheets on wide screens.
+/// Side margins of the sheets over Build on wide screens.
 pub(crate) const BUILD_MARGIN: f32 = 40.;
 
-/// The sheet's width at the most, and its height: the drawing's 756 by 584,
-/// which a pane that is smaller than them gives up.
+/// The width at the most of a sheet over Build's pane.
 pub(crate) const BUILD_SHEET_WIDE: f32 = 756.;
-pub(crate) const BUILD_SHEET_HIGH: f32 = 584.;
 
 /// Whether a window `high` pixels high is too low for a review in Build whose
 /// changes scroll between the words over them and the buttons: the heads over

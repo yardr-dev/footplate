@@ -464,7 +464,7 @@ impl Footplate {
     }
 
     pub(super) fn step_panel(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
-        self.screen_open = None;
+        self.leave_main(cx);
         let Some(model) = self.model.as_ref() else {
             return;
         };

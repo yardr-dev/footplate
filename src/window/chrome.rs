@@ -2380,7 +2380,7 @@ impl Footplate {
                 self.unreached
                     .insert(self.yard.clone(), session::PAIR_AGAIN);
                 self.switch_question = None;
-                self.screen_open = None;
+                self.leave_main(cx);
             }
             Update::SignedOut(why) => {
                 self.down = Some(why);
@@ -2388,7 +2388,7 @@ impl Footplate {
                 self.unreached
                     .insert(self.yard.clone(), session::SIGN_IN_AGAIN);
                 self.switch_question = None;
-                self.screen_open = None;
+                self.leave_main(cx);
             }
             Update::Removed => {
                 let yard = self.yard.clone();
@@ -3283,6 +3283,11 @@ impl Footplate {
     /// shares the pane's handle; none is shown under settings or for a
     /// conversation of mail, whose view is the list's.
     pub(crate) fn scrolled(&self) -> Option<&ScrollHandle> {
+        // The editor's review, where it is what stands: its field scrolls
+        // itself.
+        if self.editor_open() && self.screen_open.is_none() && !self.sheet_open() {
+            return Some(&self.editor_scroll);
+        }
         if self.covered() {
             return None;
         }
@@ -3297,7 +3302,6 @@ impl Footplate {
                 if model.building()
                     && self.build_cards.is_none()
                     && self.repo_sheet.is_none()
-                    && self.stage_edit.is_none()
                     && !self.build_pick.as_ref().is_some_and(|pick| {
                         pick.depot == *depot && Some(pick.flow_type.as_str()) == kind
                     })
@@ -3966,7 +3970,7 @@ impl Footplate {
     /// Opens an open ask's card in Decide, with the ask current, as a press
     /// on its row does: the sheet shuts, and the window keeps the keys.
     pub(crate) fn open_card(&mut self, bead: String, ask: u64, cx: &mut Context<Self>) {
-        self.shut_sheets();
+        self.shut_sheets(cx);
         self.change(cx, |m| m.select(Selected::Decision(bead.clone())));
         self.select_ask(bead, ask, cx);
     }
@@ -5214,7 +5218,7 @@ impl Footplate {
         {
             self.toggle_quiet(cx);
         }
-        self.shut_sheets();
+        self.shut_sheets(cx);
         self.repo_sheet = None;
         self.change_in_window(Some(window), cx, |m| m.select(sel));
         self.focus_row(window, cx);
@@ -5317,7 +5321,7 @@ impl Footplate {
         if self.model.as_ref().is_some_and(Model::building) {
             return;
         }
-        self.shut_sheets();
+        self.shut_sheets(cx);
         let mode = self.mode();
         self.change_in_window(Some(window), cx, |m| m.step_in(mode, by));
         self.focus_row(window, cx);
@@ -5346,7 +5350,7 @@ impl Footplate {
             // The row and scroll are still in place under the sheet, and
             // where a session's screen stands for them.
             if self.covered() {
-                self.shut_sheets();
+                self.shut_sheets(cx);
                 self.sheet_changed(cx);
                 self.focus_row(window, cx);
                 cx.notify();
@@ -5374,7 +5378,7 @@ impl Footplate {
         }
         self.set(settings, cx);
         let row = self.places.get(&yard).and_then(|kept| kept.row(mode));
-        self.shut_sheets();
+        self.shut_sheets(cx);
         self.change_in_window(Some(window), cx, |m| m.show(mode, row));
         let mut at = self.rows.offset();
         at.y = px(0.)
@@ -5404,9 +5408,10 @@ impl Footplate {
     }
 
     /// Esc leaves what it can: the cheatsheet, the About card, the Feedback
-    /// form, a picture's menu, the image over the window, the letter the
-    /// line answers (with the words kept), a decline asked for words, the field of a stage file's or a prompt's editor (with
-    /// the text kept), the words for the card's keys, the pick, then the
+    /// form, a picture's menu, the image over the window, a session's screen,
+    /// the editor's field and then the editor (with the text kept), the letter
+    /// the line answers (with the words kept), a decline asked for words, the
+    /// words for the card's keys, the pick, then the
     /// words.
     pub(crate) fn leave(&mut self, _: &Leave, window: &mut Window, cx: &mut Context<Self>) {
         if self.show_keys {
@@ -5439,6 +5444,15 @@ impl Footplate {
         // under what is above.
         if self.screen_open.is_some() {
             return self.shut_screen(window, cx);
+        }
+        // The editor stands there too, under a refusal's words. Esc in its
+        // field leaves the field, and what is typed stays: Cancel is what
+        // drops it.
+        if self.editor_open() {
+            if (self.model.as_ref()).is_some_and(|m| m.notice.fault && !m.notice.text.is_empty()) {
+                return self.notice(String::new(), cx);
+            }
+            return self.leave_editor(window, cx);
         }
         // A crew member's menu or popover beside the line shuts first,
         // switching nothing, and the line has the keys.
@@ -5560,10 +5574,8 @@ impl Footplate {
             window.focus(&self.focus.clone(), cx);
             return;
         }
-        // Esc in the editor of a stage file or a prompt leaves its field, and
-        // what is typed stays: Cancel is what drops it. So it does in the
-        // name its review takes back and in Build's command field.
-        if self.stage_field_focused(window, cx) || self.build_field_focused(window, cx) {
+        // Esc in Build's command field leaves it, and what is typed stays.
+        if self.build_field_focused(window, cx) {
             window.focus(&self.focus.clone(), cx);
             return;
         }
@@ -5573,9 +5585,8 @@ impl Footplate {
             self.build_close_cards(cx);
             return;
         }
-        // And the sheet of Apply, Take or Follow, where no editor of one of
-        // its files stands over it.
-        if self.repo_sheet.is_some() && self.stage_edit.is_none() {
+        // And the sheet of Apply, Take or Follow.
+        if self.repo_sheet.is_some() {
             self.shut_repo_sheet(cx);
             return;
         }
@@ -5636,7 +5647,6 @@ impl Footplate {
         // Fields, menus and the proposal review own Escape first.
         if !self.home_open
             && self.model.as_ref().is_some_and(Model::building)
-            && self.stage_edit.is_none()
             && !self.build_depot_open(cx)
             && !self.line.focus_handle(cx).is_focused(window)
         {
@@ -5717,7 +5727,7 @@ impl Footplate {
         self.react_hover = None;
         self.depot_panel = None;
         self.drawer = None;
-        self.screen_open = None;
+        self.leave_main(cx);
         self.shut_context(cx);
         // A card under a sheet is not in view, and neither is its field:
         // nothing typed of a secret waits there.
@@ -5734,10 +5744,10 @@ impl Footplate {
     }
 
     /// Shuts the sheet that stands where the conversation is, whichever,
-    /// and the session's screen that does: what opens a row or a mode shows
-    /// it.
-    pub(crate) fn shut_sheets(&mut self) {
-        self.screen_open = None;
+    /// and the session's screen or the editor that does: what opens a row or
+    /// a mode shows it.
+    pub(crate) fn shut_sheets(&mut self, cx: &mut Context<Self>) {
+        self.leave_main(cx);
         self.settings_open = false;
         self.agents_open = false;
         self.pages.open = false;
@@ -6173,6 +6183,7 @@ impl Footplate {
         }
         if self.image_open.is_some()
             || self.screen_open.is_some()
+            || self.editor_open()
             || self.first_run.is_some()
             || self.switch_question.is_some()
         {
@@ -6311,7 +6322,7 @@ impl Footplate {
             return;
         }
         self.wanted_row = None;
-        self.shut_sheets();
+        self.shut_sheets(cx);
         self.change(cx, |m| m.select(row));
         // The keys go to it, as to a row the person opens.
         let (handle, this) = (self.handle, cx.weak_entity());
@@ -6403,7 +6414,7 @@ impl Footplate {
                         // leaves one is told of no leave. The mark goes
                         // with it, as with the settings, and its emoji's.
                         this.react_hover = None;
-                        this.screen_open = None;
+                        this.leave_main(cx);
                         this.switch_question = Some(down);
                     }
                     Ok(down) => {
@@ -8095,7 +8106,7 @@ impl Footplate {
                     if this.inspector.line_return.is_some() {
                         this.return_to_line(window, cx);
                     }
-                    this.shut_sheets();
+                    this.shut_sheets(cx);
                     this.drawer = None;
                     this.bead_full = false;
                     this.depot_panel = None;
@@ -8534,8 +8545,8 @@ impl Footplate {
     /// Whether something else is drawn where the open row's conversation
     /// would stand, so that nothing of the row is shown and none of its mail
     /// is marked read: a sheet, the Work page, a bead in full, a plugin's
-    /// view, a session's screen, the question before stopping or the first
-    /// run. The last three keep the list column beside them, which in Build
+    /// view, a session's screen, the editor, the question before stopping or
+    /// the first run. The last four keep the list column beside them, which in Build
     /// is the yardmaster's conversation: they do not cover while that stands.
     /// One function, so that a new cover is added in one place.
     pub(crate) fn row_covered(&self) -> bool {
@@ -8547,7 +8558,10 @@ impl Footplate {
         {
             return true;
         }
-        (self.screen_open.is_some() || self.switch_question.is_some() || self.first_run.is_some())
+        (self.screen_open.is_some()
+            || self.editor_open()
+            || self.switch_question.is_some()
+            || self.first_run.is_some())
             && !self.model.as_ref().is_some_and(Model::beside)
     }
 

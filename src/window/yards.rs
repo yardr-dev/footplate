@@ -264,7 +264,7 @@ impl Footplate {
                 self.switching = None;
                 // A view that stands already stays: its key and esc shut it.
                 match self.agents_shown() {
-                    true => self.screen_open = None,
+                    true => self.leave_main(cx),
                     false => self.toggle_agents(window, cx),
                 }
                 cx.notify();

@@ -12,8 +12,6 @@ use std::time::Duration;
 
 #[cfg(debug_assertions)]
 use gpui::Window;
-#[cfg(debug_assertions)]
-use gpui::px;
 use gpui::{Context, Div, SharedString, div, prelude::*};
 #[cfg(debug_assertions)]
 use gpui_kit::component::input::Position;
@@ -460,15 +458,18 @@ impl Footplate {
     /// Poses Build's shots once yardr's line is read: the panel on the
     /// stage a shot is of, an editor open, a stage added or a change
     /// proposed (`shot_line_edit`, `shot_build_changes`); and
-    /// `line-stage-review`, the drawer's stage file editor at the review of
-    /// a change typed over the pack's `new`. Once; a debug build's alone.
+    /// `line-stage-edit` and `line-stage-review`, the editor opened from the
+    /// drawer with a change typed over the pack's `new`, and at its review.
+    /// Once; a debug build's alone.
     pub(crate) fn shot_line_window(&mut self, cx: &mut Context<Self>) {
         let shot = std::env::var("FOOTPLATE_SHOT").unwrap_or_default();
         if !matches!(
             shot.as_str(),
-            "line-stage-review"
+            "line-stage-edit"
+                | "line-stage-review"
                 | "build-agent"
                 | "build-agent-edit"
+                | "build-agent-draft"
                 | "build-command"
                 | "build-command-edit"
                 | "build-command-proposed"
@@ -536,6 +537,7 @@ impl Footplate {
             "build-role"
             | "build-agent"
             | "build-agent-edit"
+            | "build-agent-draft"
             | "build-repo-review"
             | "build-repo-saved"
             | "build-command"
@@ -545,8 +547,8 @@ impl Footplate {
                 // Build's panel stands on the stage the shot is of: review,
                 // which agents work, merged, a script's, or approved, a
                 // person's; and in `build-agent-edit` the stage file's editor
-                // is open over review, with the kit's change typed in it, in
-                // the sheet. In `build-command-edit` the script's editor is
+                // is open over review, with the kit's change typed in it, and
+                // in `build-agent-draft` put away with it. In `build-command-edit` the script's editor is
                 // open in the panel with the kit's `scripts/land` typed, and
                 // in `build-command-proposed` that command is proposed.
                 let stage = match shot {
@@ -573,7 +575,10 @@ impl Footplate {
                         });
                     let edited = matches!(
                         shot,
-                        "build-agent-edit" | "build-repo-review" | "build-repo-saved"
+                        "build-agent-edit"
+                            | "build-agent-draft"
+                            | "build-repo-review"
+                            | "build-repo-saved"
                     );
                     if let (Some((at, file)), true) = (found, edited) {
                         self.edit_stage_file(at, Some(&file), false, window, cx);
@@ -585,8 +590,10 @@ impl Footplate {
                                 line.set_cursor_position(Position::new(0, 0), window, cx);
                             });
                         }
-                        if shot != "build-agent-edit" {
-                            self.review_stage_edit(window, cx);
+                        match shot {
+                            "build-agent-edit" => {}
+                            "build-agent-draft" => self.close_editor(window, cx),
+                            _ => self.review_stage_edit(window, cx),
                         }
                         if shot == "build-repo-saved" {
                             let typeback = self.stage_edit.as_ref().map(|e| e.typeback.clone());
@@ -637,12 +644,11 @@ impl Footplate {
             "build-gap-take" => {
                 self.open_repo_sheet(RepoAct::Back(model::GoBack::Take), window, cx);
             }
-            "line-stage-review" => {
+            "line-stage-edit" | "line-stage-review" => {
                 // The drawer stands on the pack's flow at new: the editor
                 // opens over its stage file with a change typed (one line
-                // of the second bullet made two), and Save… is pressed, so
-                // that the review shows the change and its weight under the
-                // pack's words.
+                // of the second bullet made two), and for the review its
+                // button is pressed.
                 let found = self
                     .model
                     .as_ref()
@@ -659,10 +665,14 @@ impl Footplate {
                         "- a note on the bead says what changed and what was verified, and ends with\n  the test line: `test: <command> @ <commit>: pass` or `fail`.",
                     );
                     if let Some(edit) = self.stage_edit.as_ref() {
-                        edit.field
-                            .update(cx, |line, cx| line.set_value(typed, window, cx));
+                        edit.field.update(cx, |line, cx| {
+                            line.set_value(typed, window, cx);
+                            line.set_cursor_position(Position::new(0, 0), window, cx);
+                        });
                     }
-                    self.review_stage_edit(window, cx);
+                    if shot == "line-stage-review" {
+                        self.review_stage_edit(window, cx);
+                    }
                 }
                 cx.notify();
             }
@@ -674,8 +684,8 @@ impl Footplate {
     /// line is read: `build-hover` holds the "+" after review in the fill the
     /// pointer gives it; `build-added` has a stage added there (`security`,
     /// dashed and proposed, with no moves); `build-prompt-edit` is the
-    /// reviewers' prompt in its sheet with the kit's line typed in it, and
-    /// `build-prompt-review` that sheet with Save… pressed, at its review;
+    /// reviewers' prompt in the editor with the kit's line typed in it, and
+    /// `build-prompt-review` that editor with Save… pressed, at its review;
     /// `build-command-card` is the script's multiword command proposed and
     /// Save pressed, so the general card's whole command is visible;
     /// `build-flow-review` the stage added, its text and a number of `new`'s
@@ -779,14 +789,9 @@ impl Footplate {
                         line.set_cursor_position(Position::new(0, 0), window, cx);
                     });
                 }
-                // The review is the sheet with Save… pressed: the change, its
-                // weight and the gate.
                 if shot == "build-prompt-review" {
                     self.review_stage_edit(window, cx);
                 }
-                // The sheet opens at its top, however far down the page its
-                // button was.
-                self.decision.set_offset(gpui::point(px(0.), px(0.)));
             }
         }
         if carding {

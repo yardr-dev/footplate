@@ -531,7 +531,7 @@ impl Footplate {
         // What opens takes the focus where it has a use for it, and the
         // window has it else: not what had it before the box.
         window.focus(&self.focus, cx);
-        self.shut_sheets();
+        self.shut_sheets(cx);
         self.image_open = None;
         match (row, place) {
             (Row::Bead(bead), _) => self.open_bead(bead.id, window, cx),

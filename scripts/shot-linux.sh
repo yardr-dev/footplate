@@ -181,7 +181,8 @@
 # way on from approved to decide), `build-agent` (that five-stage line with
 # review picked: its panel under the track, its stage file folded at eight
 # lines and its prompt beside it), `build-agent-edit` (that stage file open
-# in the editor, in its sheet), `build-command` (merged picked, a script's:
+# in the editor), `build-agent-draft` (that editor closed, with its draft's
+# card), `build-command` (merged picked, a script's:
 # its command whole), `build-command-edit` (that command's Edit pressed, with
 # `scripts/land` typed in its field in the panel), `build-command-proposed`
 # (that command proposed: the disc and the read marked, the head with its

@@ -1525,7 +1525,7 @@ impl Footplate {
         if self.home_open || self.line_list_open() {
             window.focus(&self.focus, cx);
         }
-        self.screen_open = None;
+        self.leave_main(cx);
         self.depot_panel = None;
         self.drawer = Some(bead.clone());
         self.context = None;
@@ -2762,6 +2762,7 @@ impl Footplate {
             && self.switching.is_none()
             && self.image_open.is_none()
             && self.screen_open.is_none()
+            && !self.editor_open()
             && self.about.is_none()
             && !self.show_keys
     }

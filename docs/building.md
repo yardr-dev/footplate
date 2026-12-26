@@ -679,7 +679,7 @@ depots folded), `departures` (the Arrivals board, the beads by when each is expe
 banner), `arrival` (one
 arrival's bead open from the panel, its body holding the whole-text
 Markdown sample), `flow` (yardr's line open on
-its flow), `line-stage-edit` (the context drawer's Stage tab over yardr's depot page, on a line's flow before any edit: the yard's warning of an empty `## Ask` in red, where the text comes from, Edit and Restore prior text…, and the text), `line-stage-review` (that drawer with the stage file editor at its review: the change line by line, the weight, and Save), `old-lines` (the Lines pane against a yard too old to
+its flow), `line-stage-edit` (the editor opened from the context drawer's Stage tab on a line's flow, with a bullet of its stage file made two lines), `line-stage-review` (that editor at its review: the weight, the change line by line, and Save), `old-lines` (the Lines pane against a yard too old to
 serve it, saying so in plain words), `grants` (the grants view open on
 its row, with a read, an update and an `--as` grant, and a source's named
 read call and update call), `pairing` (the Pair a phone pane open on
@@ -797,9 +797,10 @@ flows; `SHOT_SIZE=624x418` shoots either at the window's floor),
 `build-agent` (that five-stage line with review picked, which agents work:
 its panel under the track, its stage file folded at eight of its twelve
 lines and the reviewers' prompt beside it), `build-agent-edit` (that panel's
-stage file open in the editor, in its sheet under the line's name, with a
-bullet put in, the yardmaster's column readable beside it;
-`SHOT_SIZE=624x418` shoots either of the two at the floor),
+stage file open in the editor, in the place of the pane, with a bullet put in;
+`SHOT_SIZE=624x418` shoots either of the two at the floor), `build-agent-draft`
+(that editor closed: the panel again, with the draft's card over the stage
+file),
 `build-command` (the same line with merged picked, which a script works: its
 command whole), `build-command-edit` (that script's Edit pressed, with the
 kit's `scripts/land` typed in the field in the panel) and `build-command-proposed`
@@ -809,8 +810,8 @@ works: its members and its stage file with its `## Ask`), `build-hover` (the
 five-stage line with the "+" after review held in the fill the pointer gives it,
 since a shot has no pointer), `build-added` (a stage, `security`, added there:
 dashed and proposed, with no moves, the head with `1 change`),
-`build-prompt-edit` (review picked, the reviewers' prompt in its sheet with the
-kit's line typed in it), `build-prompt-review` (that sheet with Save… pressed:
+`build-prompt-edit` (review picked, the reviewers' prompt in the editor with the
+kit's line typed in it), `build-prompt-review` (that editor with Save… pressed:
 the change line by line, the prompt's weight and Confirm save),
 `build-repo-review` (the default flow as the depot's repository holds it,
 review picked, its stage file edited, at the review), `build-repo-saved` (that

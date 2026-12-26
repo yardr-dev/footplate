@@ -377,6 +377,7 @@ pub const STATES: &[&str] = &[
     "build-twelve",
     "build-agent",
     "build-agent-edit",
+    "build-agent-draft",
     "build-command",
     "build-command-edit",
     "build-command-proposed",
@@ -3284,6 +3285,7 @@ fn populate(yard: &Yard, state: &str) {
         | "build-twelve"
         | "build-agent"
         | "build-agent-edit"
+        | "build-agent-draft"
         | "build-command"
         | "build-command-edit"
         | "build-command-proposed"
@@ -6456,10 +6458,10 @@ fn panel_shot(state: &str) -> bool {
 /// Whether `state` is one of the Build shots, which read yardr's line and
 /// stand on its default flow in Build: the line at rest or of twelve stages,
 /// and a picked stage's panel (an agents', a script's and a person's) with
-/// the stage file's editor open over the first, or a script's command open
-/// in its editor in the panel, with a command typed, or proposed; and the
-/// changes Build proposes: a "+" under the pointer, a stage added at one, a
-/// group's prompt in its sheet and the cards a Save lays out for it, for a
+/// the stage file's editor open over the first or put away with its draft, or
+/// a script's command open in its editor in the panel, with a command typed,
+/// or proposed; and the changes Build proposes: a "+" under the pointer, a stage added at one, a
+/// group's prompt in the editor and the cards a Save lays out for it, for a
 /// command and for the stage added.
 pub(crate) fn builds(state: &str) -> bool {
     matches!(
@@ -6469,6 +6471,7 @@ pub(crate) fn builds(state: &str) -> bool {
             | "build-twelve"
             | "build-agent"
             | "build-agent-edit"
+            | "build-agent-draft"
             | "build-command"
             | "build-command-edit"
             | "build-command-proposed"
@@ -6676,6 +6679,7 @@ fn build_line(state: &str) -> serde_json::Value {
         state,
         "build-agent"
             | "build-agent-edit"
+            | "build-agent-draft"
             | "build-command"
             | "build-command-edit"
             | "build-command-proposed"
@@ -8850,6 +8854,7 @@ mod tests {
                 | "build-twelve"
                 | "build-agent"
                 | "build-agent-edit"
+                | "build-agent-draft"
                 | "build-command"
                 | "build-command-edit"
                 | "build-command-proposed"

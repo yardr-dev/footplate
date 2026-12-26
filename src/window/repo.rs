@@ -200,7 +200,7 @@ impl Footplate {
         match &sheet.view {
             Some(RepoView::Files(files)) => {
                 if let Some(file) = files.first().cloned() {
-                    self.edit_repo_file(file, cx);
+                    self.edit_repo_file(file, window, cx);
                 }
             }
             Some(RepoView::Bead(..)) => self.file_repo_line(cx),
@@ -358,7 +358,7 @@ impl Footplate {
     /// Whether the sheet's buttons take a press: nothing is on its way, and
     /// the line it was read over still stands.
     fn repo_sheet_ready(&self) -> bool {
-        self.stage_edit.is_none()
+        !self.editor_open()
             && !self.reconnecting()
             && self.model.as_ref().is_some_and(|m| !m.line_rereading())
             && (self.repo_sheet.as_ref())
@@ -366,14 +366,23 @@ impl Footplate {
     }
 
     /// Opens `file` in the editor, on the review of the change: the file as
-    /// the repository has it now, with the yard's text over it.
-    pub(super) fn edit_repo_file(&mut self, file: RepoFileGap, cx: &mut Context<Self>) {
+    /// the repository has it now, with the yard's text over it; or the draft
+    /// of it, where one is kept.
+    pub(super) fn edit_repo_file(
+        &mut self,
+        file: RepoFileGap,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.repo_sheet_ready() {
             return;
         }
         let Some(at) = self.repo_sheet.as_ref().map(|sheet| sheet.at.clone()) else {
             return;
         };
+        if self.repo_draft(&at.depot, &file.path).is_some() {
+            return self.open_draft(window, cx);
+        }
         let Some(flow) = self.stage_flow_read(&at).map(|flow| flow.into_owned()) else {
             return;
         };
@@ -436,7 +445,16 @@ impl Footplate {
                 cx.defer(move |cx| {
                     let _ = handle.update(cx, |_, window, cx| {
                         view.update(cx, |this, cx| {
-                            if this.session == session && this.repo_sheet.is_some() {
+                            // Only over the sheet it was pressed in: the
+                            // person may be elsewhere by now.
+                            let building =
+                                (this.model.as_ref()).is_some_and(model::Model::building);
+                            if this.session == session
+                                && this.repo_sheet.is_some()
+                                && building
+                                && !this.sheet_open()
+                                && !this.home_open
+                            {
                                 let digest = String::new();
                                 this.open_editor(
                                     at,
@@ -625,8 +643,7 @@ impl Footplate {
     ) -> Option<Div> {
         let line = self.model.as_ref()?.line_read_for(depot)?;
         let gap = model::repo_gap(line, flow)?;
-        let held =
-            self.stage_edit.is_some() || self.build_cards.is_some() || self.repo_sheet.is_some();
+        let held = self.editor_open() || self.build_cards.is_some() || self.repo_sheet.is_some();
         let apply = (!gap.folder).then(|| {
             (
                 "build gap apply",
@@ -652,7 +669,6 @@ impl Footplate {
                 gap.words(),
                 "build gap words".into(),
                 palette.faint,
-                true,
             ));
         for (id, label, act) in [apply, back].into_iter().flatten() {
             row = row.child(
@@ -687,7 +703,7 @@ impl Footplate {
         let folder = line.kind == "dir";
         let ready = self.repo_sheet_ready();
         let words = |at: &str, words: String, color: gpui::Rgba| {
-            Self::stage_words(words, at.to_string(), color, true)
+            Self::stage_words(words, at.to_string(), color)
                 .flex_none()
                 .into_any_element()
         };
@@ -748,7 +764,11 @@ impl Footplate {
             Some(RepoView::Files(files)) if !files.is_empty() => {
                 let first = files[0].stage.is_empty();
                 for (n, file) in files.iter().enumerate() {
-                    list = list.child(self.repo_file_row(file, n > 0 && first, ready, palette, cx));
+                    let waits = n > 0 && first;
+                    list = list.child(self.repo_file_row(file, waits, ready, palette, cx));
+                    if let Some(draft) = self.repo_draft(depot, &file.path) {
+                        list = list.child(self.draft_card(draft, palette, cx).flex_none());
+                    }
                 }
                 parts.push(list.into_any_element());
             }
@@ -764,13 +784,11 @@ impl Footplate {
         let backs = matches!(sheet.act, RepoAct::Back(_));
         if backs && !self.unlock_available() {
             parts.push(
-                self.stage_typeback(
+                Self::stage_typeback(
                     &sheet.typeback,
                     format!("Type {} to confirm it.", sheet.at.flow),
                     "build repo",
-                    true,
                     palette,
-                    cx,
                 )
                 .flex_none()
                 .into_any_element(),
@@ -780,7 +798,7 @@ impl Footplate {
         let at = StageAt::of(depot, flow, "");
         if let Some(saved) = self.saved_at(&at) {
             parts.push(
-                Self::saved_line(saved, "build repo saved".into(), palette, true)
+                Self::saved_line(saved, "build repo saved".into(), palette)
                     .flex_none()
                     .into_any_element(),
             );
@@ -910,7 +928,9 @@ impl Footplate {
                     format!("build repo open {name}"),
                     "Review change",
                     palette,
-                    cx.listener(move |this, _, _, cx| this.edit_repo_file(opens.clone(), cx)),
+                    cx.listener(move |this, _, window, cx| {
+                        this.edit_repo_file(opens.clone(), window, cx)
+                    }),
                 )
                 .small()
                 .when(!waits, |el| el.tooltip("Alt+A opens the first"))

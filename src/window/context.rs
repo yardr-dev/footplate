@@ -1245,8 +1245,7 @@ impl Footplate {
     /// The Stage tab: the stage file rendered as the window's Markdown,
     /// with what can be done with it under its path — `stagefile.rs`'s
     /// section, over a head that names the depot and where the flow is
-    /// read from — and the stage file editor in place of the
-    /// rendered text while one stands open over the stage. A stage with no
+    /// read from — and the card of a draft of it. A stage with no
     /// file says so and offers Add stage file, on a repository's flow too.
     fn context_stage_tab(
         &self,
@@ -1263,8 +1262,7 @@ impl Footplate {
             return div();
         };
         let at = StageAt::of(depot, read, &stage.stage);
-        let section = self.stage_file_source(&at, read, stage, "context stage", true, palette, cx);
-        let editor = self.stage_file_editor(&at, "context stage", true, palette, cx);
+        let section = self.stage_file_source(&at, read, stage, "context stage", palette, cx);
         let mut tab = div().flex().flex_col();
         match stage.stage_file.as_ref() {
             None => {
@@ -1302,7 +1300,15 @@ impl Footplate {
                     .child(section),
             );
         }
-        if let (Some(file), None) = (stage.stage_file.as_ref(), editor.as_ref()) {
+        if let Some(draft) = self.stage_draft(&at) {
+            tab = tab.child(
+                div()
+                    .px_4()
+                    .pt_3()
+                    .child(self.draft_card(draft, palette, cx)),
+            );
+        }
+        if let Some(file) = stage.stage_file.as_ref() {
             let key = select::key(("context stage", depot, flow, &stage.stage));
             tab = tab.child(self.context_file(
                 key,
@@ -1312,9 +1318,6 @@ impl Footplate {
                 palette,
                 cx,
             ));
-        }
-        if let Some(editor) = editor {
-            tab = tab.child(div().px_4().py_3().child(editor));
         }
         tab
     }
@@ -1657,8 +1660,8 @@ impl Footplate {
     }
 
     /// The Prompt tab: the serving group's prompt rendered as the
-    /// window's Markdown, with the prompt's editor under it where one
-    /// stands open, and what a save of it left.
+    /// window's Markdown, under the card of a draft of it, and what a save
+    /// of it left.
     fn context_prompt_tab(
         &self,
         open: &ContextOpen,
@@ -1691,6 +1694,11 @@ impl Footplate {
             palette,
             cx,
         ));
+        let owner = PromptOwner::Group(group.name.clone());
+        if let Some(draft) = self.prompt_draft(depot, &owner) {
+            let card = self.draft_card(draft, palette, cx);
+            tab = tab.child(div().px_4().pt_3().child(card));
+        }
         tab = tab.child(self.context_file(
             key,
             "context prompt",
@@ -1713,13 +1721,7 @@ impl Footplate {
                     }),
             );
         }
-        let owner = PromptOwner::Group(group.name.clone());
-        if let Some(editor) = self.prompt_editor(depot, &owner, "context prompt", true, palette, cx)
-        {
-            tab = tab.child(div().px_4().pb_3().child(editor));
-        }
-        if let Some(saved) =
-            self.prompt_saved(depot, &owner, prompt, "context prompt", true, palette, cx)
+        if let Some(saved) = self.prompt_saved(depot, &owner, prompt, "context prompt", palette, cx)
         {
             tab = tab.child(div().px_4().pb_3().child(saved));
         }
@@ -1727,8 +1729,8 @@ impl Footplate {
     }
 
     /// The Role tab: the member's role prompt rendered as the window's
-    /// Markdown, with the prompt's editor under it where one stands open,
-    /// and what a save of it left.
+    /// Markdown, under the card of a draft of it, and what a save of it
+    /// left.
     fn context_role_tab(
         &self,
         open: &ContextOpen,
@@ -1755,6 +1757,11 @@ impl Footplate {
             palette,
             cx,
         ));
+        let owner = PromptOwner::Crew(member.clone());
+        if let Some(draft) = self.prompt_draft(depot, &owner) {
+            let card = self.draft_card(draft, palette, cx);
+            tab = tab.child(div().px_4().pt_3().child(card));
+        }
         tab = tab.child(self.context_file(
             key,
             "context role",
@@ -1777,13 +1784,7 @@ impl Footplate {
                     }),
             );
         }
-        let owner = PromptOwner::Crew(member.clone());
-        if let Some(editor) = self.prompt_editor(depot, &owner, "context role", true, palette, cx) {
-            tab = tab.child(div().px_4().pb_3().child(editor));
-        }
-        if let Some(saved) =
-            self.prompt_saved(depot, &owner, prompt, "context role", true, palette, cx)
-        {
+        if let Some(saved) = self.prompt_saved(depot, &owner, prompt, "context role", palette, cx) {
             tab = tab.child(div().px_4().pb_3().child(saved));
         }
         tab
@@ -1873,8 +1874,7 @@ impl Footplate {
 
     /// A stage drawer's foot: Copy path on a file, and on a prompt
     /// Edit with what an edit does. The Group tab carries none: its
-    /// Served by… stands in its body. None while the prompt's editor stands
-    /// open: its Cancel and Save… are the foot then.
+    /// Served by… stands in its body.
     fn context_footer(
         &self,
         open: &ContextOpen,
@@ -1911,9 +1911,6 @@ impl Footplate {
                 let group = stage.route.as_ref().and_then(|route| route.chain.first())?;
                 let prompt = group.prompt.as_ref()?;
                 let owner = PromptOwner::Group(group.name.clone());
-                if self.prompt_edit_at(depot, &owner).is_some() {
-                    return None;
-                }
                 let mut foot = div()
                     .flex_none()
                     .flex()
@@ -1968,8 +1965,7 @@ impl Footplate {
     }
 
     /// A crew drawer's foot: on the Role tab Edit with what an edit does,
-    /// and Copy path. The Prime tab lists, and carries none. None while the
-    /// role's editor stands open: its Cancel and Save… are the foot then.
+    /// and Copy path. The Prime tab lists, and carries none.
     fn context_crew_footer(
         &self,
         open: &ContextOpen,
@@ -1985,9 +1981,6 @@ impl Footplate {
         }
         let prompt = Self::context_role(open, model)?;
         let owner = PromptOwner::Crew(member.clone());
-        if self.prompt_edit_at(depot, &owner).is_some() {
-            return None;
-        }
         let mut foot = div()
             .flex_none()
             .flex()

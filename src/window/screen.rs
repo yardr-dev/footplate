@@ -249,7 +249,7 @@ pub(crate) const SCREEN_TIP: &str = "screen: what the session shows";
 
 /// How wide a tip's words run before they wrap, in rems: the yard's may be
 /// many.
-const TIP_MAX: f32 = 20.;
+pub(super) const TIP_MAX: f32 = 20.;
 
 /// The control that opens `session`'s screen: link-styled "Screen" text
 /// with the hover, small wherever it stands. A click opens the screen
@@ -716,11 +716,11 @@ impl Footplate {
         cx.notify();
     }
 
-    /// Whether something stands over the open row, a sheet or a session's
-    /// screen: nothing of the row is laid out, scrolled, answered or told of
+    /// Whether something stands over the open row, a sheet, a session's
+    /// screen or the editor: nothing of the row is laid out, scrolled, answered or told of
     /// as seen, and no key is for it.
     pub(crate) fn covered(&self) -> bool {
-        self.sheet_open() || self.screen_open.is_some()
+        self.sheet_open() || self.screen_open.is_some() || self.editor_open()
     }
 
     /// The open screen where the row's pane is: a head of one row with the

@@ -957,20 +957,12 @@ a text longer than a card shows and a text a card does not show as written. A
 prompt file the yard wrote is named by its digest, and a row says the digest
 by its first twelve digits.
 
-A prompt is edited as a stage file is ([the editor, the review and the
-gate](#the-editor-the-review-and-the-gate)), and it saves in place: no mail
-and no card, and no yardmaster between. The editor is the same one. Edit opens
-it where the text stood, over the text that
-stands, with the focus in it, and Edit gives way to it. Enter breaks a line
-there and sends nothing, Esc leaves the field and keeps the text, Cancel
-drops it, and Save… is held while the text is blank or is what stands. One
-editor stands at a time, whether it is over a prompt or a stage file: Edit
-elsewhere, while the open editor holds typed text, says to finish or
-cancel that one first. It stands under every row that shows that prompt, in
-the context drawer's Prompt and Role tabs (where Edit
-is in the foot, with a note of what an edit does) and in Build's sheet
-(below), since the prompt is the group's or the crew member's whatever stage
-reads it.
+A prompt is edited as a stage file is ([the editor](#where-the-editor-stands),
+[the review and the gate](#the-review-and-the-gate)), and it saves in place: no
+mail and no card, and no yardmaster between. The editor is the same one, opened
+from the context drawer's Prompt and Role tabs (where Edit is in the foot, with
+a note of what an edit does) and from Build's panel. Save… is held while the
+text is blank or is what stands.
 
 A prompt is one file wherever it is read, so a save changes it for every
 stage and crew member that reads that file, in every depot, and the editor
@@ -978,11 +970,13 @@ says so before Save…. Over the field it names the group the prompt is of,
 with what runs it as the stage detail words a group (`Assigned: builders
 (herdr · kind claude · model opus)`; a crew member's says `Crew member
 yardmaster`), and under that it says `Used by: 3 stages in 2 depots`, with
-`, 1 crew member` after it where crew read the file too. Each use is a row,
+`, 1 crew member` after it where crew read the file too. Show where, beside
+that, opens the list over the field. Each use is a row,
 `yardr · default · new — builders` (a flow of a bead type is named by its
-type first, `task · default`) or `crew yardmaster`, and a list of more than
-eight rows ends in `and K more`, which a press opens. The same list stands
-in the review under the weight line, so the save is made with it in view.
+type first, `task · default`) or `crew yardmaster`. The list
+stands in the review under the weight line without a press, so the save is made
+with it in view; there, more than eight rows end in `and K more`, which a
+press opens.
 Two prompts are one file where the yard found both at the same place by the
 same source; a depot's own role file is that depot's alone, so another
 depot's file of the same relative path is another file and is not listed.
@@ -1174,14 +1168,43 @@ gate of a save and are the same call (`PutDepotFlow`), with neither a flow nor
 a text in it. One that the yard refuses is said in its words, with the beads
 that are in the way where a stage they stand on would go.
 
-#### The editor, the review and the gate
+#### Where the editor stands
 
-Edit opens an editor over the text that stands, with the focus in it, as a
-prompt's does: Enter breaks a line, Esc leaves the field and keeps the
-text, Cancel drops it, and Edit elsewhere, while the open editor holds
-typed text, says to finish or cancel that one first. Review changes is held
-while the text is blank or is what stands. It opens the review, which writes
-nothing:
+Edit opens the editor in the window's main area, in the place of what stood
+there and beside the list that stood with it, as a session's Screen opens. One
+editor serves a stage file, a prompt, a role file and a file of a repository.
+Its head says what is edited (`Instructions of review`, `Prompt of reviewers`,
+`Role of jo`, `Flow file of default`) over one line with the file and where it
+comes from, cut where there is no room and whole under the pointer. The text has
+the pane's height and scrolls by itself, with the focus in it. The foot has what
+a save does and the buttons. A line about the save (that the text changed
+meanwhile, or why the yard refused) stands over the foot and is never cut.
+
+Enter breaks a line. Three things leave the editor:
+
+- **Esc** leaves the field, with the text kept. Once more, it closes the editor.
+- **Close**, at the head's right, closes it: what stood there before stands
+  again, and what you typed is kept as a draft. With nothing typed there is no
+  draft. While a save is on its way Close waits for the answer.
+- **Cancel** drops the text.
+
+Going elsewhere (another row, a mode, a bead, a page, the settings) closes it
+too, with the draft kept. A Screen opened meanwhile stands over the editor,
+which is there again when the Screen shuts.
+
+A draft is one press away. Where its text is read, in the drawer's tab, in
+Build's panel or at the file's row under Apply mine to the repository, a card
+says `Your draft is kept.` and what it changes (`1 line taken out, 2 lines put
+in, not saved.`), or why its save failed, with **Drop it** and **Open the
+draft**. Edit on that text opens the draft too. There is one draft at a time:
+Edit on another text brings the draft back, and says to finish or cancel it
+first. A draft does not outlive the window, and goes when you change to another
+yard.
+
+#### The review and the gate
+
+Review changes is held while the text is blank or is what stands. It opens the
+review in the editor's place, which writes nothing:
 
 - the change line by line, a `-` before each line taken out in red and a
   `+` before each line put in in green, three unchanged lines either side
@@ -1460,20 +1483,11 @@ A stage file has an Edit, and an Add stage file where the stage has none (see
 keeps Restore prior text and the yard's warning of a broken `## Ask`, which
 Build does not draw.
 
-The stage file's Edit opens the drawer's editor in a sheet over the
-Build pane, below the line's name: 756 pixels wide and 584 high at the most,
-in from the pane's sides. Its head names the file and the stage, under it
-stand the file's path and where its text comes from, and the editor stands
-whole under that, its field taking the room the sheet leaves. The track,
-panel stay under the sheet until it closes. It behaves as it
-does in the drawer: Esc in the field leaves it with the text kept,
-Cancel drops the text, Review changes shows the change line by line, and Save
-passes the weighty gate before one write, over the file as it was read. The
-line is read again after it, and the panel reads what
-the yard holds. At the window's floor the panel is a page under the head, in
-the place of the track, with a way back to the line; the sheet covers that
-page and fills the pane, where it is a few lines taller than the pane, which
-scrolls to Cancel and Save….
+The stage file's Edit opens [the editor](#where-the-editor-stands) in the main
+area, in the place of the whole pane; the yardmaster's column stays beside it
+where it is open. Once it is shut the panel stands as it was, with the line read
+again after a save. At the window's floor the panel is a page under the head, in
+the place of the track, with a way back to the line.
 
 A script's command is changed from its panel, in two steps: it is proposed
 here, and filed by mail. Edit opens the window's field in the code face in the
@@ -1496,27 +1510,15 @@ are the open depot's, one list for the window's life: another depot's wait for
 its return, a yard lost and found takes none away, and none is kept for the
 next start. A second change to the same group's command replaces the first.
 
-A group's prompt is changed from its panel in place, as a stage file is, in a
-sheet. Edit, where the read says a card can carry the prompt, opens the same
-editor in a sheet over the pane, as the stage file's does: its head names the
-prompt and its group, under it stand the prompt's file and what it is, and the
-editor stands whole under that, its field taking the room the sheet leaves. Its
-words and buttons are [a prompt's](#editing-a-prompt): Cancel drops the text,
-Esc in the field leaves it with the text kept, Save… shows the change line by
-line, with its weight (it is held while the text is blank or is what stands,
-and while the prompt has moved under the editor, a line read again showing
-another digest, which the sheet says), and Confirm save passes the weighty gate
-(the group's name typed back where no unlock is offered) before one write to
-the yard through `PutPrompt`, over the digest the prompt was read at. The sheet
-shuts once the save went, the line is read again, and under the prompt's read
-the line that says it was saved stands as in the drawer. The prompt is no
-change on the line: nothing of it is marked proposed, counted in the head or
-laid out in the review, and nothing is mailed. The editor is the window's one:
-a prompt's editor opened in the drawer stands in Build too,
-as the sheet, over a flow that has a stage the group serves.
+A group's prompt is changed from its panel in the same editor, where the read
+says a card can carry the prompt. Its words and buttons are [a
+prompt's](#editing-a-prompt), and under the prompt's read the line that says it
+was saved stands as in the drawer. The prompt is no change on the line: nothing
+of it is marked proposed, counted in the head or laid out in the review, and
+nothing is mailed.
 
 Review changes writes nothing. Where a flow has changed it shows that flow
-first, in a view in the sheet's place: its stages, moves and roles line by line,
+first, in a sheet over the pane: its stages, moves and roles line by line,
 each text that goes with it, the names of the others that follow the flow over
 Save (`Also changes signalbox-view and yardr-internal.`), and that Save puts it
 in force at once. Save passes the weighty gate a stage file's does, with the

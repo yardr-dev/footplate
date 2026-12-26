@@ -574,16 +574,24 @@ read the whole file. A command stage shows its command in the code face
 on `side` with a 1px `line` edge. A manual stage lists its members
 above its stage file. The narrow page uses a quiet back button.
 
-The editing sheet uses a raised card with a soft shadow, 756 wide and 584
-high at the most, with 16 of padding and its parts 12 apart: a head with the
-kicker chip (`stage file` in the code role on a 1px `line` edge), the stage in
-the title role, semibold, and the flow in the meta role; the path in the code
-role on `code`, with where the text comes from in the meta role; and the
-editor, whose field takes the rest of the height down to three rems, over its
-words and its buttons. It layers over the Build pane below the flow name;
-the track and panel stay under it. At the floor it covers the page and fills
-the pane, with no edge, radius or shadow, 12 of padding and 8 between its
-parts.
+The editor (`editor_pane`, `stagefile.rs`) stands in the window's main area, as
+a session's Screen does, on the window's ground: a head 52 high with a 1px
+`line` under it, the body, and a foot at least 56 high with a 1px `line` over
+it. The head has the title in the title role, semibold, over where the text
+comes from in the meta role, on one line, and at its right `Close  ·  Esc` in
+words, since Cancel stands in the foot. The body is a column as wide as the
+reading pane's at the most (880), 16 from the head: while the text is edited,
+the field takes all the height and scrolls itself, in the code role and face; in
+the review the body scrolls. The foot has what a save does in the meta role, cut
+where there is no room and left out of a pane under 400 wide, and the buttons at
+the right, one of them filled. What holds or refused the save, and the name to
+type back, stand over the foot and are never cut.
+
+A draft that is kept has a card where its text is read (`draft_card`): on
+`raised` with a 1px `strong` edge and an 8 radius, an 8 dot in the accent before
+`Your draft is kept.` in semibold, what it changes in the text colour, or why its
+save failed in `warn`, and at the right Drop it (quiet) and Open the draft
+(filled).
 
 What is changed and not in force yet stands dashed in the accent, with the
 word `proposed` in a pill, the kit's small outline `Tag`: 20 high at the least,
@@ -615,13 +623,10 @@ outlined, and filled as the primary one where it is chosen. A stage that is adde
 track with the dashed ring and the pill, and an empty disc, since no group
 works it yet; a press picks it as any other.
 
-A group's prompt is edited in the same sheet as a stage file, its kicker chip
-`prompt` and its group in the title role: the editor's field takes the height
-down to three rems, and under it a row with what the text changes and what
-Propose does in the meta role, the hint (`Enter breaks a line · esc leaves the
-field and keeps the text`) under that, and at the right Cancel and Propose.
-
-The review of a flow stands in the sheet's place: the kicker chip `save`, the
+The review of a flow stands in a sheet over the Build pane, below the flow's
+name: a raised card with a soft shadow, 756 wide at the most, with 16 of padding
+and its parts 12 apart. At the floor it fills the pane, with no edge, radius or
+shadow, 12 of padding and 8 between its parts. It has the kicker chip `save`, the
 flow in the title role and whose it is in the meta role; then `Stages` and
 `Instructions of <stage>` as section titles, each with its count in the meta
 role over its change box. They scroll, but in a window under 640 high, where
@@ -649,8 +654,7 @@ in `warn` and `+` in `ok`, the lines round a change in the faint text, one line
 of them either side where the review shows three, and a run of more counted. The
 cards scroll between the words over them and the foot, which stands pinned:
 Close (the small button) and Mail the yardmaster (the filled primary button) at
-the right. The sheet is 756 wide at the most and as high as its cards are, up to
-the pane's own height (an editor's is 584 at the most).
+the right. The sheet is as high as its cards are, up to the pane's own height.
 
 A bead's detail pane opens from Lines or a mail reference with the bead's
 head, its body and its notes. Where the yard holds an open ask on the bead
@@ -713,9 +717,8 @@ a yard-wide rule. No route reads as a warn
 with the accent edge, and a stage that closes the bead as the same
 shape muted, with no pick. The foot holds Copy path as a link word
 that returns the path whole; on a prompt, Edit stands before it with
-the note of what an edit does, and the stage file's editor stands under
-the prompt, over the prompt, with the line a save left after it, the
-foot going while the editor stands.
+the note of what an edit does. A draft's card stands over the prompt, and
+the line a save left under it.
 
 The Stage tab has one section for what can be done with the text
 (`stagefile.rs`). Each line is quiet in the meta role except one. The
@@ -723,8 +726,8 @@ yard's warning of a broken `## Ask` stands first, right under the file line,
 in `warn`: its words are the yard's. Then
 the controls as kit outline buttons: Edit, or Add stage file where none stands, and Restore prior text…
 where the yard kept the text before the last save; a repository's and a
-folder's have the first alone. While the editor stands over the stage the controls give way to it,
-and the file's rendered text with them.
+folder's have the first alone. A draft's card stands between them and the
+file's rendered text.
 
 The line editor names the active source first under the title, beside the
 bead type and counts. Repository lines show a short revision. A stored
@@ -734,7 +737,7 @@ even when the files still match. Directory sources and installed lines
 have their own labels. A chevron on the source opens a floating panel
 (Alt+S) with the file and revision, where the flow is read from a file.
 Opening it keeps the stages in place. The narrow stage page keeps the same control beside the back
-button, and the stage file sheet repeats the source label.
+button, and the editor's head repeats the source label.
 
 A flow the yard holds that is not as the repository has it says so in one
 line under its source (`repo_gap_line`): `Differs from the repository` or
@@ -742,10 +745,11 @@ line under its source (`repo_gap_line`): `Differs from the repository` or
 buttons with their keys in their tooltips (Alt+A, Alt+T, Alt+F). It is a normal
 state that can stay for good: grey, with no mark and no count.
 
-A button opens a sheet in the place of a stage file's (`repo.rs`). Under Apply
+A button opens a sheet over the pane (`repo.rs`). Under Apply
 each file is a row in a hairline of at least 48px: its name, its path in the
 code face, the change counted, and **Review change**, which waits, dim, while
-the flow file has to go first. Under Take and Follow the changes stand as the
+the flow file has to go first; the card of a draft of the file stands under its
+row. Under Take and Follow the changes stand as the
 review of a line has them (`review_part`), over the primary button that goes
 back. After a save the yard refused, **File a bead instead** stands before Save
 as an outline button. A change to the line made on the track is saved in the
@@ -753,23 +757,23 @@ yard from its review; a group's command, a new group and a route go to
 Yardmaster for the cards shown there.
 A group's prompt keeps its own review and approval rules.
 
-The editor uses the window's field on the `side` ground with a hairline,
-at least 8 rems high. The review opens in its
-place: `Review change` in the label role semibold, a quiet count (`1 line taken out, 2 lines put in`), the
-change in a box on the `raised` ground with a hairline and a 6px radius,
-and under it the weight in the accent text colour, as a card's head
+The review opens in the field's
+place: `Review change` in the label role semibold, the weight in the accent text
+colour, as a card's head
 says it (`WEIGHTY · code: …`), never in red; a repository's flow file names the
 commit in the same line. Where others follow the flow, they are named under it
-in the body role (`Also changes signalbox-view and yardr-internal.`). The change is set in the
+in the body role (`Also changes signalbox-view and yardr-internal.`), and what
+reads a prompt is listed there. Then a quiet count (`1 line taken out, 2 lines put in`) and the
+change in a box on the `raised` ground with a hairline and a 6px radius. The change is set in the
 code role, one row a line with a 10-wide marker before it: `-` and the
 line in `warn` for what is taken out, `+` and the line in `ok` for what is
 put in, and what stands round them in quiet text, three lines either
 side of a change and a longer run as one quiet row (`12 unchanged
 lines`). Where the system offers no unlock, the stage's name (a prompt's:
-the group's or the crew member's) is typed back in a field under the weight,
-with the words that ask for it above it. Cancel, Back to edit and Save (a prompt's: Confirm save) stand under it, the last the
+the group's or the crew member's) is typed back in a field over the foot,
+with the words that ask for it above it. Cancel, Back to edit and Save (a prompt's: Confirm save) stand in the foot, the last the
 filled button. A refusal and a name that was not typed back stand over
-the buttons in `warn`; a file that moved says so in quiet text.
+it in `warn`; a file that moved says so in quiet text.
 What the last save left stands under the section as one quiet
 line, or in `warn` where the yard warned of the saved file's `## Ask`; a
 prompt's stands under the prompt, and says where the old text is kept and
@@ -811,9 +815,8 @@ digest in a file name said by its first twelve, over `depot X · N
 lines · read when its session starts` — and the role as the window's
 Markdown, folded past 30 lines behind `N more lines · Show the whole
 file`. Where the read has no role prompt it says `No role prompt.`
-The foot holds Edit with the note of what an edit does and Copy path;
-the editor stands under the role, with the line a save left after it, the
-foot going while the editor stands.
+The foot holds Edit with the note of what an edit does and Copy path; a
+draft's card stands over the role, and the line a save left under it.
 
 The Prime tab opens with what the member's session reads when it
 starts, in order, with the yard's command for the whole (`yardr prime

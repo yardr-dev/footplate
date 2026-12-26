@@ -993,7 +993,7 @@ impl Footplate {
     /// it, and reads it: one the yard does not answer for the window's user
     /// shows as missing.
     pub(crate) fn open_page(&mut self, id: String, cx: &mut Context<Self>) {
-        self.screen_open = None;
+        self.leave_main(cx);
         if self.pages.picked.as_ref() != Some(&id) {
             self.pages.version = None;
             self.pages.said = None;
@@ -1333,6 +1333,7 @@ impl Footplate {
             || self.picture_menu.is_some()
             || self.open_picture_menu.is_some()
             || self.screen_open.is_some()
+            || self.editor_open()
             || self.show_keys
             || self.about.is_some()
             || self.feedback.is_some()

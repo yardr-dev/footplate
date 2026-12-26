@@ -2440,9 +2440,9 @@ impl Footplate {
         if self.switching.is_some() {
             return self.step_switcher(by, cx);
         }
-        // Nor do they walk a pane that a session's screen stands in the
-        // place of.
-        if self.screen_open.is_some() {
+        // Nor do they walk a pane that a session's screen or the editor
+        // stands in the place of.
+        if self.screen_open.is_some() || self.editor_open() {
             return;
         }
         // On the Agents view's Routing the arrows walk the stage's routes.

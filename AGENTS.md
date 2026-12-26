@@ -334,27 +334,22 @@ The window, its state and the yard:
     lines (`context.rs`'s `folded`, `build_whole`): an agents' stage its
     stage file and its group's prompt, a script's its `cmd` whole, a
     person's its members and its stage file. The stage file's Edit calls
-    `edit_stage_file` and `build_sheet` then draws `file_sheet` (the
-    editor of `stagefile.rs`, whole) as a layer over the track and panel,
-    below the line's name, 756 by 584 at the most; the track and panel
-    stand under it (`build_layer` is that layer for each sheet
-    and the cards' view below, with `sheet_head` and `sheet_from` its head
-    and where its text comes from). Esc, Cancel, the review and Save
-    are that editor's, a repository's file included. The head
+    `edit_stage_file`, whose editor (`stagefile.rs`'s `editor_pane`) stands in
+    the place of the whole pane. The sheets of the review, the cards and a
+    repository's files are layers over the track and panel, below the line's
+    name (`build_layer`, with `sheet_head` its head). The head
     (`build_name`) ends with the flow's top line, `stagefile.rs`'s
     `flow_source_line`, under which `repo.rs`'s `repo_gap_line` says how the
     flow differs from the repository's.
     At the floor the panel is a page
-    with a way back (`build_page`) and the sheet covers the pane. A script's
+    with a way back (`build_page`). A script's
     command has an Edit too (`build_command`), whose editor stands in the
     panel in the read's place: the kit's `Input` (`ui::input`) in the code face
     (`Footplate::build_cmd`, `BuildCmd`), where Propose is held by
     `model::build_cmd_held` (several words are taken: a general card files
     them). A prompt a card can carry, or a depot's own role file, has an Edit
     as well (`build_prompt_read`, by `model::prompt_editable`):
-    it opens `stagefile.rs`'s editor over the prompt (`Footplate::edit_prompt`)
-    and `build_prompt_sheet` draws it in a sheet, as `build_sheet` draws a
-    stage file's, over the flow that has a stage the group serves; its Save…,
+    it opens the same editor over the prompt (`Footplate::edit_prompt`); its Save…,
     review and Confirm save are that editor's, and the save is `PutPrompt`
     (no change on the line, no mail), or for a role file a bead filed in the
     depot (`FileBead`, below). What Propose keeps of a command is a
@@ -445,10 +440,10 @@ The window, its state and the yard:
     role file's says a bead is filed: `edit_note`), and what opens and shuts
     it. It
     reads the depot's line through `Line` (`Model::open_context`), as Build
-    does; its prompt editor (`stagefile.rs`'s, over the prompt, with the
-    line a save left) and its Group tab's Served-by picker (`line.rs`'s
-    `line_served`) are drawn here, and its Stage tab draws `src/window/stagefile.rs`'s section and editor over the
-    file. A crew drawer's Prime tab is not the line's: it lists
+    does; its Group tab's Served-by picker (`line.rs`'s
+    `line_served`) is drawn here, and its Stage, Prompt and Role tabs draw
+    `src/window/stagefile.rs`'s pieces: the stage file's section, the line a
+    save left and the card of a draft (`draft_card`). A crew drawer's Prime tab is not the line's: it lists
     the yard's `Prime` answer for its member (`Model::prime_read_for`),
     asked for when the drawer opens, on the socket alone (a yard at an
     address says the prime is read on the yard's machine, and is not
@@ -801,8 +796,9 @@ The window, its state and the yard:
     the terminal (monospace, dark in both looks, the styling as printed).
     Opened by `open_screen`, shut by `shut_screen` (the close button, Esc in
     `leave`), which gives the focus back, and by whatever chooses another row
-    or view (`shut_sheets`, `sheet_changed` and the steps of a list set
-    `screen_open` to none). `covered` is `sheet_open` or an open screen: what
+    or view (`shut_sheets`, `sheet_changed` and the steps of a list call
+    `leave_main`, which puts the editor of `stagefile.rs` away too).
+    `covered` is `sheet_open`, an open screen or the open editor: what
     asks whether the row's pane is in view asks it (whether the row's mail
     is marked read asks `row_covered`). The yard's stream is
     asked for first (`ask_screen`, `Client::screen_stream`): a thread reads it
@@ -861,11 +857,21 @@ The window, its state and the yard:
     `Model::switch_said` under the row, a yard from before the call in
     `model::yard_switch_refusal`'s words; a far yard that tells a key turns
     it the same way for its operator's window.
-  - `src/window/stagefile.rs`: a stage file edited in place, which the
-    context drawer's Stage tab and Build's sheet (`file_sheet`, the same editor over a field that takes the
-    sheet's height) draw, and a prompt edited by the same editor, which the
-    drawer's Prompt and Role tabs and Build's
-    prompt sheet (`prompt_editor`, `prompt_sheet`) draw. Which of the two an
+  - `src/window/stagefile.rs`: the one editor, over a stage file, a flow
+    file, a prompt or a depot's role file, opened from the context drawer's
+    tabs, Build's panel and the Apply sheet. `editor_pane` draws it in the
+    window's main area, where `src/window.rs`'s `render` stands a session's
+    Screen and beside the same list, a Screen opened since over it
+    (`editor_head`; `editor_text` or `editor_review` by the step; the foot with
+    the buttons; what holds or refused a save, and the name to type back, over
+    the foot). Close and Esc (`close_editor`, `leave_editor`) and whatever
+    leaves for another row or view (`leave_main`) put it away
+    (`put_editor_away`, `StageEdit::away`) with what was typed (`keeps`,
+    against `seed`, what the field opened with), and a save on its way lands in
+    it there. `editor_open` is an editor that stands; `draft_card` is the way
+    back, drawn where the text is read (`stage_draft`, `prompt_draft`,
+    `repo_draft`); an Edit of another text brings the draft back
+    (`open_editor`, `editor_holds`). What an
     editor is over is `EditAt` (`StageFile(StageAt)`, `FlowFile` with the flow
     and its file's path, `Prompt` with its
     depot and `model::PromptOwner`, or the role file below): the editor, its
@@ -882,7 +888,7 @@ The window, its state and the yard:
     it was saved, the file the yard kept the old text in (`prior_path`), that
     one more Edit with that text is the way back (no Restore), and that a
     session already running keeps its prompt. A prompt's editor also says,
-    over its field and again in the review under the weight line, whose the
+    over its field (with the rows behind Show where) and again in the review under the weight line, whose the
     prompt is and where else its file is read (`reach_view`, over
     `model::prompt_uses` and `prompt_assigned_words`): the `Line` of every
     other depot of `Model::depots()`, which `read_reach` asks for once as the

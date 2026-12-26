@@ -552,6 +552,7 @@ impl Footplate {
             || self.show_keys
             || self.image_open.is_some()
             || self.screen_open.is_some()
+            || self.editor_open()
             || self.sheet_open()
             || !e.keystroke.modifiers.alt
         {

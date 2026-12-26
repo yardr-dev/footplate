@@ -32471,7 +32471,14 @@ yardr.dev
             ]})
             .to_string(),
         );
-        yard.answer("Providers", &providers_answer(""));
+        // Codex's agent lists no models here, so its harness file's offers
+        // are what there is to pick from.
+        let mut providers: Value = serde_json::from_str(&providers_answer("")).unwrap();
+        let codex = &mut providers["result"]["kinds"][1];
+        codex["models"] = json!([]);
+        codex["models_unknown"] = json!("no model lister");
+        codex["offers"] = json!(["gpt-5.5", "gpt-5.5-mini"]);
+        yard.answer("Providers", &providers.to_string());
         yard.answer(
             "ProviderStatus",
             &status_answer(json!([]), status_kinds(), json!([]), json!([])),
@@ -32667,6 +32674,36 @@ yardr.dev
         assert_eq!(editing(cx), None);
         assert!(agents_open(&view, cx));
         assert!(yard.asked("PutGroupSettings").is_empty());
+
+        // The Model of a group whose agent lists none offers what its
+        // harness file does, after the default, and each can be picked.
+        click_on(cx, "agents group workers menu");
+        click_on(cx, "agents group workers menu edit");
+        click_on(cx, "agents edit model");
+        assert_eq!(
+            view.read_with(cx, |v, cx| v.group_pick_choices(agents::Pick::Model, cx)),
+            Some((
+                vec![
+                    String::new(),
+                    "gpt-5.5".to_string(),
+                    "gpt-5.5-mini".to_string()
+                ],
+                String::new()
+            ))
+        );
+        click_on(cx, "agents edit model pick gpt-5.5-mini");
+        assert_eq!(
+            view.read_with(cx, |v, _| v
+                .agents_editing
+                .as_ref()
+                .unwrap()
+                .now
+                .model
+                .clone()),
+            "gpt-5.5-mini"
+        );
+        cx.simulate_keystrokes("escape");
+        assert_eq!(editing(cx), None);
 
         // A model saved: the model alone, over the one read, weighed, at
         // once; the panel shuts and the band reads the new model.

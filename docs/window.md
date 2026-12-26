@@ -2165,8 +2165,8 @@ Edit… floats a panel under the band, over the bands below, which stay where
 they stand; while it stands the band's ⋯ is filled, as for its menu, and the
 key hint bar holds the panel's keys alone: `esc cancel`, and `⏎ save` once
 something changed. It holds the group's Model (a Select of `harness default` and the
-models its harness's agent lists, the group's own first where the list lacks
-it), its Effort (a field: a level of the group's kind, empty for the
+models its harness's agent lists, or its harness file offers where the agent
+lists none, the group's own first where the list lacks it), its Effort (a field: a level of the group's kind, empty for the
 harness's own; the yard refuses a level the kind lacks, naming those it has),
 At once (a stepper, 1 or more) and Login (a Select of `the yard's own` and the
 yard's users), with the prompt's path under them, read only (the context drawer and Build

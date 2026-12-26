@@ -49,6 +49,7 @@ use gpui_kit::component::{
 
 use super::Footplate;
 use super::chrome::row_shell;
+use super::crewrun::models_of;
 use super::keys::SECONDARY;
 use super::metrics::{RADIUS_CARD, RAIL_DOT, ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT, ledger_fits};
 use super::providers::{
@@ -508,8 +509,9 @@ pub(crate) fn edit_rows(read: &Settings, now: &Settings) -> Vec<(&'static str, S
     rows
 }
 
-/// What the Model picker offers: the harness's default, then the models its
-/// agent lists, with the group's own first where the list lacks it.
+/// What the Model picker offers: the harness's default, then the models
+/// `listed` (what its agent lists, or what its harness file offers where it
+/// lists none), with the group's own first where the list lacks it.
 pub(crate) fn model_choices(current: &str, listed: &[String]) -> Vec<String> {
     let mut choices = vec![String::new()];
     if !current.is_empty() && !listed.iter().any(|model| model == current) {
@@ -2127,22 +2129,21 @@ impl Footplate {
     }
 
     /// What a picker of the open Edit panel offers, in its list's order,
-    /// and what stands chosen: the models the group's harness lists, or the
-    /// yard's users, each with the group's own first where it is not
-    /// among them. The kit's Select is given these at each frame.
+    /// and what stands chosen: the models the group's harness lists, or
+    /// its harness file offers where it lists none, or the yard's users,
+    /// each with the group's own first where it is not among them. The
+    /// kit's Select is given these at each frame.
     pub(crate) fn group_pick_choices(&self, pick: Pick, cx: &App) -> Option<(Vec<String>, String)> {
         let draft = self.agents_editing.as_ref()?;
         let now = self.draft_now(cx)?;
         let model = self.model.as_ref()?;
         Some(match pick {
             Pick::Model => {
-                let listed = (model.groups())
+                let kind = (model.groups())
                     .and_then(|groups| groups.iter().find(|group| group.name == draft.group))
                     .zip(model.providers())
-                    .and_then(|(group, providers)| group_kind(group, providers))
-                    .map(|kind| kind.models.clone())
-                    .unwrap_or_default();
-                (model_choices(&draft.read.model, &listed), now.model)
+                    .and_then(|(group, providers)| group_kind(group, providers));
+                (models_of(kind, &draft.read.model), now.model)
             }
             Pick::Login => (
                 login_choices(&draft.read.login_for, model.user_names()),

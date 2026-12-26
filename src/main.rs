@@ -202,7 +202,7 @@ fn main() {
         return;
     }
     // The page check, which a run starts as a child before WebKit would
-    // start in its own process (wpe::sandbox_failed): it ends the program,
+    // start in its own process (wpe::check_failed): it ends the program,
     // since what it tries may abort it. A debug build's page drawing runs
     // the same check first, then draws a file to a picture.
     #[cfg(target_os = "linux")]

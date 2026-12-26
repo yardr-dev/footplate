@@ -441,98 +441,28 @@ impl Footplate {
             this.yard_name
                 .update(cx, |input, cx| input.set_value("far", window, cx));
         }
-        // The setup-blocked shot is the first run at the start of the yard,
-        // posed beside a yard that answers. A debug build's alone, as above,
-        // and one with a socket: the shots are taken against a fake yard at
-        // one.
+        // The setup shots are the first run posed with the shot's own answer
+        // of doctor, with nothing read, fetched or run (`FirstRun::shot`):
+        // the start of a yard that is there, beside a yard that answers
+        // (setup-blocked); the agents, with none here (setup-agents), two
+        // here and one signed in to (setup-agents-installed), a sign-in open
+        // under its row (setup-login), a claude on PATH that is not Claude
+        // Code (setup-other), and a Linux box where one cannot be used
+        // (setup-linux); and the first step, waiting for a herdr that comes
+        // by hand (setup-copy). A debug build's alone, as above, and one
+        // with a socket: the shots are taken against a fake yard at one.
         #[cfg(all(debug_assertions, unix))]
-        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("setup-blocked") {
-            let first_run = cx.new(|cx| {
-                FirstRun::shot_start(
-                    this.means.clone(),
-                    &this.env.socket,
-                    &this.name,
-                    &this.selection,
-                    this.handle,
-                    window,
-                    cx,
-                )
-            });
-            this.first_run = Some(first_run);
-        }
-        // The setup-terminal shot is the step that asks whether the PATH
-        // line goes in the shell's file, posed on a zsh with nothing read
-        // or written. A debug build's alone, and with a socket, as above.
-        #[cfg(all(debug_assertions, unix))]
-        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("setup-terminal") {
-            let first_run = cx.new(|cx| {
-                FirstRun::shot_terminal(
-                    this.means.clone(),
-                    &this.env.socket,
-                    &this.name,
-                    &this.selection,
-                    this.handle,
-                    window,
-                    cx,
-                )
-            });
-            this.first_run = Some(first_run);
-        }
-        // The setup-login shot is the login's step at a device sign-in: the
-        // page to open, the note before it, and the code to type there. A
-        // debug build's alone, and with a socket, as above.
-        #[cfg(all(debug_assertions, unix))]
-        if std::env::var("FOOTPLATE_SHOT").as_deref() == Ok("setup-login") {
-            let first_run = cx.new(|cx| {
-                FirstRun::shot_login(
-                    this.means.clone(),
-                    &this.env.socket,
-                    &this.name,
-                    &this.selection,
-                    this.handle,
-                    window,
-                    cx,
-                )
-            });
-            this.first_run = Some(first_run);
-        }
-        // The setup-other shot is the step that lists what the machine has,
-        // posed with a claude on PATH that is not Claude Code and the fetched
-        // one standing behind it, with nothing read or fetched. The
-        // setup-linux and setup-copy shots are the same step on a Linux box:
-        // herdr with its one-click install, and herdr where yardr pins no
-        // file for the machine, with its command to copy, after a click on
-        // "copy". The setup-agents shots are the step as a Mac with git and
-        // herdr has it, before the person says which agent they have: with
-        // none installed, and with one of the four and opencode. A debug
-        // build's alone, and with a socket, as above.
-        #[cfg(all(debug_assertions, unix))]
-        if let Ok(
-            state @ ("setup-other"
-            | "setup-linux"
-            | "setup-copy"
-            | "setup-agents"
-            | "setup-agents-installed"),
-        ) = std::env::var("FOOTPLATE_SHOT").as_deref()
+        if let Ok(state) = std::env::var("FOOTPLATE_SHOT")
+            && state.starts_with("setup-")
         {
-            use crate::shot::{agents_doctor, linux_doctor, other_doctor};
-            let (doctor, chosen, said) = match state {
-                "setup-linux" => (linux_doctor(true), None, None),
-                "setup-copy" => (linux_doctor(false), None, Some("Copied.")),
-                "setup-agents" => (agents_doctor(&[]), None, None),
-                "setup-agents-installed" => (agents_doctor(&["claude", "opencode"]), None, None),
-                _ => (other_doctor(), Some("claude"), Some("herdr is installed.")),
-            };
             let first_run = cx.new(|cx| {
-                FirstRun::shot_needs(
+                FirstRun::shot(
                     this.means.clone(),
                     &this.env.socket,
                     &this.name,
                     &this.selection,
                     this.handle,
-                    doctor,
-                    chosen,
-                    said,
+                    &state,
                     window,
                     cx,
                 )

@@ -404,27 +404,32 @@ a delivery and put it away, are link words in the meta role, as the run block's
 yard has pruned says `body pruned or unavailable` in the meta role and `faint`;
 a refusal is the card's warn line, in the yard's words.
 
-The first run's step of what the machine needs keeps the rule: its one fill
-is "go on", and "install", "open its page", "check again" and the rest are
-kit outline buttons. Where a row
-says how to install by hand ("To install it: …", in yardr's words) and
-yardr names the command to paste, "copy" is one more of them: it puts that
-command alone on the clipboard, and the step says "Copied." under its rows.
-It stands beside the words where there is room and under them where there
-is none, so that an address in the words is not broken to make room for it;
-words longer than the column wrap in it. "check again" is there while herdr
-or the harness is missing; once both are found it goes, and "go on" stands
-alone, or "try again" after yardr refused to create the yard.
+The first run keeps the rule too. Its head is in the question role with a
+`faint` line under it. On the agents' screen the one fill is "Sign in" on the
+first agent that is here, until one is signed in to; then it is "Go on", with
+its key, and every other "Sign in" and "Install" is a kit outline button.
+What the rows offer beside a button ("Already signed in", "Run the yardmaster
+on it", "Stop this sign-in", "Check again") is a link in the meta role.
 
-The question over those rows, "Which of these do you have?" in the title role,
-has a kit outline button for each agent, four to a row and all of one size:
-the name people know in the body role at medium weight, its program under it
-in the meta role and `faint`, and `installed` under that where it is. The
-chosen one is filled with `open`,
-with its edge in `faint`, and none is chosen before a press. One that cannot be used is disabled, its
-name `faint`, with the sentence why under the four in the meta role. The
-harnesses under "Or one that is installed already" are small buttons, their
-words in the meta role.
+The agents stand in two groups under section heads, "On this computer" and
+"Not on this computer". A row ends in a hairline (`line`) and has the name in
+the label role, a line under it in the meta role and `faint`, and the three
+lamps of Yard's Providers ("installed", "signed in", "in use"), green where it
+is so. Its button stands at the right and goes under the name where there is
+no room. What went wrong is at the row, in `warn` and the meta role. A
+sign-in opens under its row on `side`, in a `line` edge with the control's
+radius, with a turning mark in the button's place.
+
+"Go on" stands in a foot under a hairline, which the rows scroll behind, so
+that it is in view at the window's floor. The words beside it are in the
+accent while they say what "Go on" waits for, and `faint` after; what yardr
+refused is above them.
+
+Where a row says how to install by hand ("To install it: …", in yardr's words)
+and yardr names the command to paste, "Copy" puts that command alone on the
+clipboard, and the step says "Copied." It stands beside the words where there
+is room and under them where there is none, so that an address in the words is
+not broken to make room for it; words longer than the column wrap in it.
 
 ## Lines
 

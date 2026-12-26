@@ -658,20 +658,17 @@ shoots it where the sentence wraps),
 pairing's http address refused under its fields), `undelivered` (the conversation with one of
 a linked yard whose mail was refused over the hour), `answered` (the
 first screen with a way's fields open after the yard answered, with the
-line that esc opens it), `setup-terminal` (the step that asks
-whether the line that puts `~/.local/bin` on the PATH goes in the shell's
-startup file, posed on zsh with yardr, herdr and claude in that
-directory), `setup-login` (the login's step at a device sign-in: a note, the
-page's button and the code to type there, with "copy"), `setup-other` (the step that asks which agent the person has, posed
-with Claude chosen and a claude on PATH that is not Claude Code, what it
-printed, and the claude fetched to `~/.local/bin` standing behind it),
-`setup-agents` (that step with none of the four agents installed and none
-chosen), `setup-agents-installed` (the same with Claude and opencode
-installed), `setup-blocked` (the first run at the yard's start, beside that
-yard, whose yardmaster waits at a prompt in its pane), `setup-linux` (that step on a Linux box with no password store:
-Copilot that cannot be used, herdr with its one-click install, git by
-hand), `setup-copy` (that step where yardr pins no file for herdr: its line
-of how to install it by hand, with "copy" beside it, pressed), `hosted` (the first screen with
+line that esc opens it), `setup-login` (the first run's agents, with a device sign-in open under
+its row: a note, the page's button and the code to type there, with "Copy"),
+`setup-other` (the agents with a claude on PATH that is not Claude Code, what
+it printed, and the claude fetched to `~/.local/bin` standing behind it),
+`setup-agents` (the agents with none installed), `setup-agents-installed`
+(the same with Claude Code and Codex installed and Claude Code signed in),
+`setup-blocked` (the first run at the yard's start, beside that yard, whose
+yardmaster waits at a prompt in its pane), `setup-linux` (the agents on a
+Linux box with no password store: Copilot that cannot be used), `setup-copy`
+(the step before, where yardr pins no file for herdr: its line of how to
+install it by hand, with "Copy" beside it, pressed), `hosted` (the first screen with
 the hosted way's fields open and filled), `signedout` (the away
 screen of a hosted yard that is signed out), `away` (the away
 screen of a yard at an address that no longer lets the device in,

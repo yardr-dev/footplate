@@ -535,12 +535,21 @@ The window, its state and the yard:
     what it sends is `src/feedback.rs`'s.
   - `src/window/firstrun.rs`: the first run, "Set up a yard here", where the
     yard will be; each step is a command of the yardr on this machine, made
-    through `src/setup.rs`. It asks for no name, model, style, folder or
-    work: `create` makes the yard of a `Form` of defaults as the programs are
-    ready, and a refusal stays on "What this needs" with "try again"
-    (`refused`). It ends (`Ended::Talking`) with where the yard stands with
-    its edge, which the switch shows, and `chrome.rs`'s `set_up_here` wants
-    the yardmaster's conversation.
+    through `src/setup.rs`. `Step::Ready` puts yardr and herdr here with no
+    press more (`find`, `check`, `herdr`; `put` is every install), and asks a
+    Mac's installer for a missing git once (`Means::git`). `Step::Agents` is
+    the agents' screen (`agents`, an `agent_row` each, `acts` its right end,
+    `login_asks` the sign-in open under it, `foot` with "Go on"): what is
+    signed in to is `signed`, in order, whose first runs the yardmaster unless
+    the person gave it to another (`runner`); `failed` is what went wrong, by
+    kind. A look at the machine there (`check`, `look_again`) holds no button
+    back. "Go on" (`go_on`) runs `create` on a `Form` of defaults and then
+    `start`; `made` keeps that this run created the yard, so that another
+    press only starts it, and doctor is not asked. `Step::Start` is a home
+    whose yard is there and stopped. Enter is the filled button
+    (`keys::SETUP_CONTEXT`, `GoOn`, `enter`). It ends (`Ended::Talking`) with
+    where the yard stands with its edge, which the switch shows, and
+    `chrome.rs`'s `set_up_here` wants the yardmaster's conversation.
   - `src/window/invite.rs`: the Teammates pane's Invite form (`n` or the
     head's Invite), floating from its button by `agents.rs`'s `kit_hang`
     (`Footplate::invite`, an `InviteDraft`, over the `invite_name` and
@@ -1636,8 +1645,7 @@ Setup, release and tests:
   either empty there is no project, so no button. It sends by
   `api::post_json`, the post to a site that is no yard.
 - `src/fetch.rs`: finds the yardr on this machine (`Machine`: the yard's
-  `<home>/binary`, `~/.local/bin`, the PATH, the login shell, which it also
-  asks for the PATH a terminal starts with), moves the copy
+  `<home>/binary`, `~/.local/bin`, the PATH, the login shell), moves the copy
   an older footplate kept, and runs yardr's installer from yardr.dev; fetches
   `yardr doctor`-named programs by checksum; and asks the yardr its version,
   for the About card.
@@ -1654,11 +1662,9 @@ Setup, release and tests:
   JSON out, PATH from doctor's data, never through a shell); the two that
   wait on the person, a harness's login (`Login`) and the yard's connect to
   its edge (`EdgeConnect`), each a child whose words come out of a channel
-  and which ends when it is dropped; whom a new yard's operator is called
-  after a login name (`operator_name`); and the one line
-  that puts `~/.local/bin` on a terminal's PATH, which it appends to the
-  shell's startup file on the person's yes alone (`Reach`, `startup_file`:
-  plain functions, tested with no screen).
+  and which ends when it is dropped; the agents in the order the
+  first run lists them (`Doctor::here`, `missing`); and whom a new yard's
+  operator is called after a login name (`operator_name`).
 - `src/shot.rs` (debug builds only): scripted states against a fake yard for
   screenshots, named by `FOOTPLATE_SHOT`; the voice state stands a session
   against a fake `Live` as well, with no microphone or speaker opened.

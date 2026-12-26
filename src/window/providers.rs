@@ -1824,6 +1824,48 @@ where
         )
 }
 
+/// How far an agent is, as three lamps with their words: installed, signed
+/// in and in use, each green where it is `lit`, in the accent's outline
+/// where it is `next`, and hollow otherwise. The first run's rows have them
+/// too.
+pub(crate) fn step_lamps(
+    selector: &str,
+    lit: [bool; 3],
+    next: Option<usize>,
+    palette: Palette,
+) -> impl Iterator<Item = Div> + use<> {
+    let selector = selector.to_string();
+    ["installed", "signed in", "in use"]
+        .into_iter()
+        .zip(lit)
+        .enumerate()
+        .map(move |(n, (words, lit))| {
+            let shown = match (next == Some(n), lit) {
+                (true, _) => Lamp::Next,
+                (false, true) => Lamp::Ok,
+                (false, false) => Lamp::Off,
+            };
+            let selector = format!("{selector} {words}");
+            div()
+                .debug_selector(move || selector.clone())
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .child(lamp(shown, palette))
+                .child(
+                    div()
+                        .text_size(rems(TYPE_META))
+                        .text_color(match lit {
+                            true => palette.text,
+                            false => palette.faint,
+                        })
+                        .whitespace_nowrap()
+                        .child(words),
+                )
+        })
+}
+
 /// An offer's steps, where a band in use has its windows: the three lamps
 /// with their words, installed, signed in and in use, each green where it is
 /// so, the next step's in the accent's outline and the rest hollow; that
@@ -1838,38 +1880,12 @@ fn offer_steps(offer: &Offer<'_>, palette: Palette) -> Div {
         // The menu's steps are never the next one, and no lamp is theirs.
         ProviderStep::Off | ProviderStep::On | ProviderStep::Remove => None,
     });
-    let lamps = [
-        ("installed", state.installed),
-        ("signed in", state.signed_in),
-        ("in use", state.in_use),
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(n, (words, lit))| {
-        let shown = match (next_lamp == Some(n), lit) {
-            (true, _) => Lamp::Next,
-            (false, true) => Lamp::Ok,
-            (false, false) => Lamp::Off,
-        };
-        let selector = format!("providers lamp {kind} {words}");
-        div()
-            .debug_selector(move || selector.clone())
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .child(lamp(shown, palette))
-            .child(
-                div()
-                    .text_size(rems(TYPE_META))
-                    .text_color(match lit {
-                        true => palette.text,
-                        false => palette.faint,
-                    })
-                    .whitespace_nowrap()
-                    .child(words),
-            )
-    });
+    let lamps = step_lamps(
+        &format!("providers lamp {kind}"),
+        [state.installed, state.signed_in, state.in_use],
+        next_lamp,
+        palette,
+    );
     let name = kind.clone();
     div()
         .flex()

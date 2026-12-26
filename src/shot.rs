@@ -295,7 +295,6 @@ pub const STATES: &[&str] = &[
     "refusal",
     "undelivered",
     "answered",
-    "setup-terminal",
     "setup-login",
     "setup-other",
     "setup-linux",
@@ -1939,21 +1938,18 @@ fn stand_voice() -> Talking {
 }
 
 /// The run for `state`: the fake yard serves it, and the run's socket
-/// points there. For `stopped`, `refusal`, `setup-terminal`,
-/// `setup-login`, `setup-other`, `setup-linux`, `setup-copy`,
+/// points there. For `stopped`, `refusal`, `setup-login`, `setup-other`, `setup-linux`, `setup-copy`,
 /// `setup-agents`, `setup-agents-installed` and `hosted` no yard listens:
 /// the socket names a directory that holds none, so the window opens on a
 /// yard that is down, and the switch says the stopped one is stopped. The
 /// refusal shot is the first screen, with the pairing's fields open on it;
-/// the setup-terminal shot is the first run posed
-/// at the step that asks about the PATH line, the setup-login shot at a
-/// device sign-in with its code, and the setup-other shot at
-/// the step that lists what the machine has, with a claude that is not
-/// Claude Code; the setup-linux and setup-copy shots are that step on a
-/// Linux box, with herdr to install in one click and with herdr's command
-/// to copy; the setup-agents shots are the question alone of the
-/// step that asks which agent the person has, with no
-/// agent installed and with one; the hosted shot is
+/// the setup shots are the first run posed (`FirstRun::shot`), most at its
+/// agents: the setup-login shot at a device sign-in with its code, the
+/// setup-other shot with a claude that is not Claude Code, the setup-linux
+/// shot on a Linux box where one agent cannot be used, and the setup-agents
+/// shots with no agent installed and with two, one signed in to; the
+/// setup-copy shot is the step before, with herdr's command to copy; the
+/// hosted shot is
 /// the first screen with the hosted way's fields open on it. The signedout
 /// shot opens the hosted yard south through an edge that no longer knows its
 /// session, so the window opens on the away screen of a yard that is signed
@@ -1984,7 +1980,6 @@ fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
         state,
         "stopped"
             | "refusal"
-            | "setup-terminal"
             | "setup-login"
             | "setup-other"
             | "setup-linux"
@@ -2583,7 +2578,7 @@ fn switcher_plantime(yard: &Yard) {
     yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
 }
 
-/// The agent of `kind`, one of the four a setup asks about, as doctor has it
+/// The agent of `kind`, one of the four people know by a name, as doctor has it
 /// where it is not installed: the name people know it by, its program, and
 /// the file yardr pins for it, which goes under the home `home`.
 fn missing_agent(kind: &str, home: &str) -> Value {
@@ -2647,37 +2642,6 @@ pub(crate) fn agents_doctor(installed: &[&str]) -> crate::setup::Doctor {
         .expect("the setup-agents shots' doctor")
 }
 
-/// Doctor's answer for the `setup-terminal` shot: git and herdr installed,
-/// and two installed agents, with their labels and model offers, of the four
-/// a person is asked about.
-pub(crate) fn setup_doctor() -> crate::setup::Doctor {
-    serde_json::from_value(json!({
-        "yard": false,
-        "machine": [
-            {"program": "herdr", "for": "it starts every agent in a pane of its own", "found": true,
-             "path": "/usr/bin/herdr", "server": {"state": "not_running", "output": "no server"}},
-            {"program": "git", "for": "a depot is a git repository", "found": true, "path": "/usr/bin/git"},
-            {"program": "claude", "for": "a harness a yard can be created on", "found": true,
-             "path": "/usr/bin/claude", "harness": "claude", "harness_login": true,
-             "provider": "Anthropic", "label": "Claude Code", "known_as": "Claude",
-             "offers": [
-                 {"model": "opus", "label": "Opus 5.5", "recommended": "yardmaster"},
-                 {"model": "fable", "label": "Fable 5.1"},
-                 {"model": "sonnet", "label": "Sonnet 5"}]},
-            {"program": "codex", "for": "a harness a yard can be created on", "found": true,
-             "path": "/usr/bin/codex", "harness": "codex", "harness_login": true,
-             "provider": "OpenAI", "label": "Codex", "known_as": "ChatGPT",
-             "offers": [
-                 {"model": "gpt-6-luna", "label": "GPT-6 Luna", "recommended": "yardmaster"},
-                 {"model": "gpt-6-astra", "label": "GPT-6 Astra"}]},
-            missing_agent("agy", "/Users/jo"),
-            missing_agent("copilot", "/Users/jo")
-        ],
-        "faults": []
-    }))
-    .expect("the setup-terminal shot's doctor")
-}
-
 /// The page of the `setup-login` shot: a device sign-in with its code, and
 /// the sentence to read before it.
 pub(crate) fn setup_page() -> crate::setup::Page {
@@ -2695,9 +2659,8 @@ pub(crate) fn setup_page() -> crate::setup::Page {
 /// shape yardr gives it (the item itself, with what it printed and the way to
 /// fetch the real one, and again among the harnesses that can be fetched), and
 /// the other three agents, which can be fetched. The first run stands at the
-/// step that asks which one the person has, with Claude chosen, having
-/// fetched and run nothing, and reads the claude it fetched before as
-/// standing (`FirstRun::shot_needs`).
+/// agents, having fetched and run nothing, and reads the claude it fetched
+/// before as standing (`FirstRun::shot`).
 pub(crate) fn other_doctor() -> crate::setup::Doctor {
     let claude = json!({
         "program": "claude", "for": "a harness a yard can be created on", "found": false,
@@ -2731,28 +2694,19 @@ pub(crate) fn other_doctor() -> crate::setup::Doctor {
     .expect("the setup-other shot's doctor")
 }
 
-/// Doctor's answer for the `setup-linux` and `setup-copy` shots, as
-/// yardr gives it on a Linux box that has nothing but the system's own programs:
-/// herdr missing, with the command to paste and, where yardr pins a file for
-/// the machine (`pinned`), the file too; git missing, which has a page and
-/// no file; and none of the four agents, of which Copilot cannot be used,
-/// since the box has no password store. The first run stands at the step
-/// that lists them, having fetched and run nothing (`FirstRun::shot_needs`).
-pub(crate) fn linux_doctor(pinned: bool) -> crate::setup::Doctor {
-    let mut herdr = json!({
+/// Doctor's answer for the `setup-linux` and `setup-copy` shots, as yardr
+/// gives it on a Linux box: herdr there, or missing with the command to paste
+/// and no file pinned for the machine (`by_hand`); git missing; and none of
+/// the four agents, of which Copilot cannot be used, since the box has no
+/// password store.
+pub(crate) fn linux_doctor(by_hand: bool) -> crate::setup::Doctor {
+    let herdr = json!({
         "program": "herdr",
         "for": "it starts every agent in a pane of its own, the yardmaster first: without it nothing runs",
-        "found": false,
+        "found": !by_hand,
         "get": "curl -fsSL https://herdr.dev/install.sh | sh (more: https://herdr.dev)",
         "command": "curl -fsSL https://herdr.dev/install.sh | sh"
     });
-    if pinned {
-        herdr["fetch"] = json!({
-            "version": "0.9.4",
-            "url": "https://github.com/herdrdev/herdr/releases/download/v0.9.4/herdr-linux-x86_64",
-            "sha256": "00", "size": 1, "path": "/home/jo/.local/bin/herdr",
-            "verified": {"from": "https://herdr.dev/docs/install/", "on": "2026-11-05"}});
-    }
     let mut copilot = missing_agent("copilot", "/home/jo");
     copilot["fetch"].take();
     copilot["unavailable"] = json!(
@@ -8221,7 +8175,7 @@ mod tests {
     /// of the yard, so the window is for its operator, jo, and the state
     /// opens where the shot says. A state added to [`STATES`] lands in the
     /// unreachable arm until it is covered here. `stopped`, `refusal`,
-    /// `setup-terminal`, `setup-login`, `setup-other`, `setup-linux`, `setup-copy`,
+    /// `setup-login`, `setup-other`, `setup-linux`, `setup-copy`,
     /// `setup-agents`, `setup-agents-installed` and `hosted`
     /// listen nowhere: their run's socket names a yard that is down.
     #[test]
@@ -8231,7 +8185,6 @@ mod tests {
                 *state,
                 "stopped"
                     | "refusal"
-                    | "setup-terminal"
                     | "setup-login"
                     | "setup-other"
                     | "setup-linux"
@@ -8247,32 +8200,13 @@ mod tests {
                 let (env, shot) = start_for_state(env, state);
                 assert!(shot.is_none(), "{state}");
                 assert!(!env.socket.exists(), "{state}");
-                if *state == "setup-terminal" {
-                    // The canned doctor the terminal's step stands with: two
-                    // installed agents with labels and offers, one
-                    // recommended each, of the four that are asked about.
-                    let doctor = setup_doctor();
-                    assert!(doctor.ready(Some("claude")), "{state}");
-                    assert_eq!(doctor.known().len(), 4, "{state}");
-                    let kinds: Vec<_> = doctor
-                        .installed()
-                        .iter()
-                        .map(|item| item.harness.clone().unwrap())
-                        .collect();
-                    assert_eq!(kinds, ["claude", "codex"], "{state}");
-                    for item in doctor.installed() {
-                        assert!(item.label.is_some(), "{state}");
-                        assert!(item.recommended_offer().is_some(), "{state}");
-                    }
-                }
                 if *state == "setup-other" {
-                    // The canned doctor the needs step stands with: a claude
-                    // that is not Claude Code, once as itself and once among
-                    // the ones that can be fetched, which is one row; the
-                    // fetched claude standing behind it, so that the row
-                    // offers no second fetch; and the others still to fetch.
+                    // A claude that is not Claude Code, once as itself and
+                    // once among the ones that can be fetched, which is one
+                    // row; the fetched claude standing behind it, so that the
+                    // row offers no second fetch; and the others to fetch.
                     let doctor = other_doctor();
-                    assert!(doctor.asks() && doctor.lacks(Some("claude")), "{state}");
+                    assert!(doctor.here().is_empty(), "{state}");
                     let rows = doctor.rows();
                     let programs: Vec<_> = rows.iter().map(|item| item.program.as_str()).collect();
                     assert_eq!(
@@ -8285,14 +8219,10 @@ mod tests {
                     assert_eq!(doctor.shadowed(|_| true), ["claude"], "{state}");
                 }
                 if matches!(*state, "setup-linux" | "setup-copy") {
-                    // The canned doctor of a Linux box: herdr to install in
-                    // one click where yardr pins its file (setup-linux), and
-                    // where it does not, the line to install it by hand with
-                    // the command alone to copy (setup-copy); git has a
-                    // page and nothing to copy, no agent is there, and
-                    // Copilot alone cannot be.
-                    let doctor = linux_doctor(*state == "setup-linux");
-                    assert!(doctor.lacks(None), "{state}");
+                    // herdr there, or by hand with the command alone to copy;
+                    // no agent is there, and Copilot alone cannot be.
+                    let doctor = linux_doctor(*state == "setup-copy");
+                    assert!(doctor.here().is_empty(), "{state}");
                     let rows = doctor.rows();
                     let programs: Vec<_> = rows.iter().map(|item| item.program.as_str()).collect();
                     assert_eq!(
@@ -8302,7 +8232,8 @@ mod tests {
                     );
                     let held: Vec<_> = rows.iter().map(|item| item.unavailable.is_some()).collect();
                     assert_eq!(held, [false, false, false, false, false, true], "{state}");
-                    assert_eq!(rows[1].fetch.is_some(), *state == "setup-linux", "{state}");
+                    assert!(rows[1].fetch.is_none(), "{state}");
+                    assert_eq!(rows[1].found, *state == "setup-linux", "{state}");
                     assert_eq!(
                         rows[1].command.as_deref(),
                         Some("curl -fsSL https://herdr.dev/install.sh | sh"),
@@ -8314,22 +8245,15 @@ mod tests {
                     );
                 }
                 if let Some(rest) = state.strip_prefix("setup-agents") {
-                    // The canned doctors of the question: nothing missing
-                    // and nobody's agent chosen for them, with none
-                    // installed, or Claude and opencode.
                     let installed: &[&str] = match rest.is_empty() {
                         true => &[],
-                        false => &["claude", "opencode"],
+                        false => &["claude", "codex"],
                     };
                     let doctor = agents_doctor(installed);
-                    assert!(!doctor.lacks(None) && !doctor.ready(None), "{state}");
-                    let found: Vec<_> = doctor
-                        .installed()
-                        .iter()
-                        .map(|item| item.program.clone())
-                        .collect();
+                    let here = doctor.here();
+                    let found: Vec<_> = here.iter().map(|item| &item.program).collect();
                     assert_eq!(found, installed, "{state}");
-                    assert_eq!(doctor.known().len(), 4, "{state}");
+                    assert_eq!(here.len() + doctor.missing().len(), 4, "{state}");
                 }
                 continue;
             }

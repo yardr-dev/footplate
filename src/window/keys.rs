@@ -19,6 +19,10 @@ pub(crate) fn key<A: Action>(keys: &str, action: A, context: Option<&str>, cx: &
 
 pub(crate) const CONTEXT: &str = "Footplate";
 
+/// The first run, inside the window's own context: Enter is its step's
+/// filled button. The code's field and a focused control have it first.
+pub(crate) const SETUP_CONTEXT: &str = "FootplateSetup";
+
 /// F6 walks the thread from its composer or a card. Only a focused
 /// card itself takes the pick and approval keys.
 pub(crate) const THREAD_CONTEXT: &str = "FootplateThread";

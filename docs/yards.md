@@ -782,8 +782,9 @@ asks what the latest is. The first run looks when it starts, and [the switch
 in the head](#starting-and-stopping-the-yard) when the window opens a yard of
 this machine, until it has its yardr for this run of footplate.
 
-**None found.** The first run and the switch say so and offer "install yardr".
-On your word alone, footplate reads `https://yardr.dev/install.sh`, from that
+**None found.** The switch says so and offers "install yardr"; in the first
+run the press on "Set up a yard here" is that word already. On your word
+alone, footplate reads `https://yardr.dev/install.sh`, from that
 one host and over TLS, not following it anywhere else, and runs it as a maker's
 installer: from a directory of footplate's own that nobody else can write to,
 with no shell around it and nothing to read, showing what it prints, and gone
@@ -820,11 +821,9 @@ in, which every command is told (`--home`).
 
 | Step | What is shown | What is run |
 |---|---|---|
-| yardr itself | that it is found; where it is not, "install yardr", what the installer prints, and "try again" where it failed | the lookup and the installer [above](#yardr-a-dependency) |
-| What this needs | "Which of these do you have?", with Claude, ChatGPT, Gemini and Copilot side by side, and under it a row for git and for herdr: installed or not, what it is for, and how it comes. [Below](#which-agent-you-have). "check again" asks once more, while herdr or the agent is missing; once both are found it is gone, and "go on" stands alone. A herdr whose server is down is said to wait, and keeps nothing back. "go on" needs herdr and the agent you picked. A missing git keeps nothing back: only a folder that is a git repository needs it. "go on" creates the yard, with [nothing more asked](#what-the-yard-is-created-with); where yardr refuses, its words stand here and the button is "try again" | `yardr doctor --json`; then `yardr init --harness … --operator … --yardmaster yardmaster --style guide [--model …]`: it creates the yard and starts nothing |
-| Your terminal | shown on a Mac and on Linux, and only when a program is in `~/.local/bin` and a terminal does not look there: which programs, the line that makes it look, and the shell's file it goes to. "add it to ~/.zshrc" adds that one line, and "not now" writes nothing. Either creates the yard. [Below](#your-terminal) | on a Mac, `$SHELL -l -c 'printenv PATH'`; on the yes, one line appended to the shell's startup file |
-| Logging in | "log in", or "it is logged in already". Then what yardr asks for: the ways to log in as buttons, the page as a button, under the sentence to read first where yardr has one, the code the page gives in a field or, for a device sign-in, the code to type on the page, large and with "copy" beside it, and the question before the one call that proves the login, which costs a model call | `yardr harness login <kind> --json`, answered on its input |
-| Start the yard | "start the yard"; what could not be started, each with the one thing to do, in yardr's words | `yardr up` |
+| Getting this computer ready | your press on "Set up a yard here" is the yes to yardr and to herdr, so nothing more is asked: a line for each, "Putting yardr on this computer" and then "yardr is on this computer", with what the installer prints under it. What failed is said in its own words, with "try again". Where yardr names no file for herdr, its row says how it is installed by hand, and the computer is looked at again until it is there | the lookup and the installer [above](#yardr-a-dependency); `yardr doctor --json`; herdr [fetched](#how-a-missing-program-comes); on a Mac without git, `xcode-select --install`, asked once and waited for by nothing |
+| Your agents | the agents on this computer, and under them the ones that are not. You sign in to one or more, install others, and press "Go on". [Below](#your-agents) | `yardr harness login <kind> --json`, answered on its input; on "Go on", `yardr init --harness … --operator … --yardmaster yardmaster --style guide [--model …]`, which creates the yard, and then `yardr up` |
+| Start the yard | only for a home that has a yard already, which does not run: nothing is created over it, and it has no step for the agents. "start the yard"; what could not be started, each with the one thing to do, in yardr's words | `yardr up` |
 
 Then the first run is gone and the window has the yardmaster's conversation,
 with the keys in its line. A new yard's yardmaster writes first: it greets you
@@ -832,9 +831,10 @@ and asks what you want to hand over, so the first folder and the first piece
 of work are said there. A phone is paired later, from
 [Pair a phone](window.md). "leave" and Esc leave the first run where it
 stands; what was made stays, and taking the way again goes through the steps
-anew, each of which is safe to repeat. A home that has a yard already, which
-does not run, is not created over: after "What this needs" comes "Start the
-yard", and then the conversation of the yardmaster that yard has.
+anew, each of which is safe to repeat.
+
+A missing git keeps nothing back: only a folder that is a git repository
+needs it.
 
 ### What the yard is created with
 
@@ -842,37 +842,57 @@ yard", and then the conversation of the yardmaster that yard has.
 |---|---|---|
 | your name, as the yard's operator | your login name; `me` where there is none, or where yardr takes no such name (`jo@corp.example`) | not in footplate |
 | the yardmaster's name | `yardmaster` | not in footplate |
-| the yardmaster's model | the one yardr recommends for the agent you picked, or the harness's own choice where it recommends none | on its conversation |
+| the yardmaster's model | the one yardr recommends for the agent that runs the yardmaster, or that agent's own choice where it recommends none | on its conversation |
 | how agents work with you | "Guide me" | in Config, under Agents & you |
 | the line about you | empty | in Config, under Agents & you |
 
-From then on every command of the first run acts as you (`--actor <your
+From there on every command of the first run acts as you (`--actor <your
 name>`): the yard's operator is who its settings belong to.
 
-### Which agent you have
+### Your agents
 
-The names are the ones people know, from doctor's `known_as`, with the
-program under each: Claude Code, Codex, Antigravity, Copilot CLI. The four
-have the same size, one that is installed says so, and none is picked for
-you, also when it is the only one there. Pressing one picks it and, where its
-program is missing, installs it as "install" does [below](#how-a-missing-program-comes).
-Where yardr names no way to install it here, its row stands under the four
-and says how it is done by hand, and the page looks again until it is there.
+Each agent is a row: its name, whose page you sign in to it on, how far it is
+(installed, signed in, in use), and one button.
 
-- One that cannot be used on this machine stands in its place, takes no
-  press and has yardr's sentence why under the four (doctor's `unavailable`:
-  Copilot, on a computer with no password store).
-- A harness that is installed and has no such name (opencode) is offered in a
-  smaller row, "Or one that is installed already". One yardr cannot log in
-  for you is marked "needs a terminal once to log in".
-- A program that answers a harness's version flag as another (a `claude` that
-  is not Claude Code) does not count as installed. A harness whose version
-  flag failed or did not answer is installed, and keeps nothing back. The row
-  of the one you picked says either.
-- A yardr that sends no `known_as`, and a home that has a yard already, are
-  asked nothing here: the step has a row for each harness beside git and
-  herdr, and needs any one harness. With such a yardr the yard is created on
-  the first harness that is installed.
+- **On this computer** has "Sign in". It opens under its row what yardr asks
+  for: the ways to sign in as buttons, the page as a button, under the
+  sentence to read first where yardr has one, the code the page gives in a
+  field or, for a device sign-in, the code to type on the page, large and with
+  "Copy" beside it, and the question before the one call that proves the
+  sign-in, which costs a model call. One sign-in is underway at a time:
+  starting another ends it. One that failed says why at its row, and is tried
+  again there. One that is made and whose agent then did not answer counts,
+  with yardr's words under it.
+- **Already signed in** is for an agent you use here already. footplate cannot
+  know that without a call that costs you, so the row says it is your word. An
+  agent yardr cannot sign in for you (opencode) has this and no "Sign in": it
+  needs a terminal once.
+- **Not on this computer** has "Install", which [fetches it](#how-a-missing-program-comes);
+  the row then moves up. Where yardr names no file for it here, the row says
+  how it is installed by hand, and the computer is looked at again until it is
+  there.
+- One that cannot be used on this machine has yardr's sentence why in place
+  of a button (doctor's `unavailable`: Copilot, on a computer with no password
+  store).
+
+The first agent you sign in to runs the yardmaster. "Run the yardmaster on it"
+at another gives it to that one.
+
+"Go on" needs one agent signed in. It creates the yard,
+with [nothing asked](#what-the-yard-is-created-with), starts it, and opens the
+yardmaster's conversation. What yardr refuses stands above the button in its
+words, and pressing again does what is left: a yard that is created is not
+created twice, and from then on nothing more is installed and the yardmaster
+stays where it is. The other agents you signed in to are in Config, under
+Providers.
+
+The names are the ones their makers give the programs, in the order of
+doctor's agents with a `known_as`; an installed one that has none (opencode)
+comes after them. A program that answers an agent's version flag as another
+(a `claude` that is not Claude Code) does not count as installed. One whose
+version flag failed or did not answer does. The row says either. A yardr that
+sends no `known_as` has a row for each agent that is installed, and only where
+there is none, the ones it names.
 
 ### How a missing program comes
 
@@ -883,7 +903,8 @@ yardr says, per program, in doctor's JSON:
   when yardr's makers verified the way (`docs/doctor.md` of the yardr
   repository, "A program fetched"). That is herdr, and the harnesses yardr
   has a file for on this system.
-  The row has "install", which follows that page's six steps: a program
+  herdr is fetched with no click, and an agent by "Install" on its row.
+  Either follows that page's six steps: a program
   that is at its place already is not fetched; the file is read over https,
   to its named size at the most; it is kept or run only when its size and
   checksum are the named ones; of an archive the one named member is taken,
@@ -893,15 +914,16 @@ yardr says, per program, in doctor's JSON:
   removed; every other program is moved to its place, mode 0755. The place
   is under your home, `~/.local/bin` for all three, and is refused where it
   is not, as written or by a link on the way.
-- git on a Mac has "install" too: `xcode-select --install`, Apple's own
-  window, which footplate does not wait for.
+- git on a Mac without it comes from Apple: footplate asks once, with
+  `xcode-select --install`, which opens Apple's own window, and does not wait
+  for it.
 - Everywhere else, and for a program yardr names no way for: the row says
   how it is installed by hand, in yardr's words, with a button for its
   maker's page where the words name one.
   Where yardr names the command to paste (`command`: herdr's, on a machine
-  it pins no file for), "copy" stands beside the words and puts that command
+  it pins no file for), "Copy" stands beside the words and puts that command
   alone on the clipboard, and the step says "Copied." The words wrap in the
-  column, and "copy" goes under them where it has no room beside them.
+  column, and "Copy" goes under them where it has no room beside them.
 - A program on PATH under a harness's name that answers its version flag as
   another program (`docs/doctor.md`, "A program that answers as another"):
   doctor reports the harness not found, with `path` the program that
@@ -919,7 +941,7 @@ yardr says, per program, in doctor's JSON:
   wrong. A state footplate does not know is read as a harness that answers.
 
 **What this adds to what footplate reaches.** yardr's own site apart,
-"install" reads from the address yardr names and from wherever that
+a fetch reads from the address yardr names and from wherever that
 address sends it on to, five times at the most and never off https: a
 maker's release address answers with its storage's. Nothing is trusted
 for where it came from. What is trusted is the checksum, which came inside
@@ -934,13 +956,10 @@ login names.
 footplate was started with, and after it the directory of each place doctor
 names, where your login shell finds a program that the PATH lacks
 (`login_shell_path`) and where a program is fetched to. Doctor is asked
-again with it, and then finds them. footplate writes no profile unasked: the
-one line [your terminal](#your-terminal) offers goes into a shell's file on
-your yes alone. The login shells in all of this are doctor's
-own, which it runs once for a program missing from the PATH, and the two
-questions that [look for yardr itself](#yardr-a-dependency) and for the PATH
-a terminal starts with. A terminal opened later finds a fetched program only
-once its own PATH has `~/.local/bin`, which that step adds.
+again with it, and then finds them. footplate writes no file of your shell's.
+The login shells in all of this are doctor's own, which it runs once for a
+program missing from the PATH, and the one question that [looks for yardr
+itself](#yardr-a-dependency).
 
 **What footplate starts**, all of it, each with its arguments and never
 through a shell:
@@ -949,11 +968,10 @@ through a shell:
 |---|---|
 | the `yardr` on this machine, by its whole path: `doctor`, `init`, `harness login`, `up`, `edge status`, each with `--json` | the steps above |
 | the `yardr` on this machine, by its whole path: `doctor` (once per run of footplate, for the PATH above; its one login shell with it) and `status` when a yard of this machine is opened, with no click; `up`, `down`, `up --login`, `daemon uninstall` on a click; each with `--json` | [the switch in the head](#starting-and-stopping-the-yard) |
-| a maker's installer that yardr names, on a Mac (Claude Code's `install <version>`) | "install" on a harness's row |
-| yardr's installer, `https://yardr.dev/install.sh` | "install yardr" where there is none |
+| a maker's installer that yardr names, on a Mac (Claude Code's `install <version>`) | "Install" on an agent's row |
+| yardr's installer, `https://yardr.dev/install.sh` | "Set up a yard here", or the switch's "install yardr", where there is none |
 | your login shell, `$SHELL -l -c 'command -v yardr'`, under a timeout | [looking for yardr](#yardr-a-dependency), where the first three steps found none |
-| your login shell, `$SHELL -l -c 'printenv PATH'`, under a timeout | [your terminal](#your-terminal), on a Mac, once a program is in `~/.local/bin` and the shell's file does not name it; off a Mac the file alone decides and no shell is started for it |
-| `/usr/bin/xcode-select --install`, on a Mac | "install" on git's row |
+| `/usr/bin/xcode-select --install`, on a Mac | the first run, once, where git is missing |
 | `notify-send`, on Linux | a [notification](window.md#notifications) |
 
 It never runs anything as another user, types into a pane, starts herdr's
@@ -967,41 +985,15 @@ in [A hosted yard](#a-hosted-yard); it starts no process.
 
 ### Your terminal
 
-A program fetched to `~/.local/bin` is found by footplate and not by a
-terminal, which as it comes, on a Mac or a Linux desktop, does not look there.
-After "go on", a step is shown when a program of setup's (the yardr that is
-run, or one that doctor found there) is in that directory and the shell's
-file does not name it, and, on a Mac, the PATH your login shell reports
-(`$SHELL -l -c 'printenv PATH'`, under the timeout of the question that looks
-for yardr) does not either. It shows the line and the file, and writes only
-on "add it to …": one line at the end of the file, on a line of its own, and
-never twice. "not now" writes nothing, creates nothing and marks nothing, so
-the step comes again in the next run.
+footplate finds the programs in `~/.local/bin` by itself, and changes no file
+of your shell's. To have them in a terminal too, add the line for your shell
+to its startup file (zsh: `~/.zshrc`; bash: `~/.bash_profile` on a Mac,
+`~/.bashrc` on Linux; fish: `~/.config/fish/config.fish`):
 
-It is on a Mac and on Linux. Off a Mac only the startup file is read: a Linux
-desktop's terminal is no login shell, and Debian's stock `~/.profile` puts
-`~/.local/bin` on a login shell's PATH as soon as the directory exists, so a
-login shell would say the directory is there where a terminal opened now does
-not find it. Someone whose PATH has it some other way is offered the step
-once, and the line does no harm there.
-
-| Shell, by `$SHELL` | The file | The line |
-|---|---|---|
-| zsh | `$ZDOTDIR/.zshrc` where footplate was started with `ZDOTDIR` set, else `~/.zshrc` | `export PATH="$HOME/.local/bin:$PATH"` |
-| bash | on a Mac, the first of `~/.bash_profile`, `~/.bash_login` and `~/.profile` that exists, as a login bash reads that one alone, and `~/.bash_profile` where none does; off a Mac, `~/.bashrc`, which a terminal's bash reads | `export PATH="$HOME/.local/bin:$PATH"` |
-| fish | `~/.config/fish/config.fish` | `set -gx PATH $HOME/.local/bin $PATH` |
-| any other, or none named | none: the line is shown with the words that footplate does not know where that shell keeps its file, and nothing is written | `export PATH="$HOME/.local/bin:$PATH"` |
-
-A file that has a line naming both `PATH` and `.local/bin` gets no step and
-no write. A comment names nothing: oh-my-zsh's stock `.zshrc` carries
-`# export PATH=$HOME/bin:$HOME/.local/bin:…`. The file is asked before the
-shell, and has the last word: a zsh started to answer `-l -c` does not read
-`.zshrc`, so it is the file, not the shell, that knows of a line added in an
-earlier run. A file that is a link is written through, and stays one; one
-that does not end in a newline gets one first, so the line is never joined to
-the last. A file that cannot be read or written is said so on the step, in
-the system's words. The step stays: setup does not fail for it, and "not now"
-goes on.
+```sh
+export PATH="$HOME/.local/bin:$PATH"     # zsh and bash
+set -gx PATH $HOME/.local/bin $PATH      # fish
+```
 
 ### Trying the setup without touching your yard
 

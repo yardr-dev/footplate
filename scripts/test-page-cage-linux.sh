@@ -53,7 +53,7 @@ Darwin)
     cpus=${PAGE_CAGE_CPUS:-6}
     docker_opts="--security-opt seccomp=unconfined --security-opt systempaths=unconfined --security-opt apparmor=unconfined --device /dev/net/tun"
     extra_bins="bwrap xdg-dbus-proxy"
-    extra_pkgs="libwpewebkit-2.0-1 libwpewebkit-2.0-dev bubblewrap xdg-dbus-proxy"
+    extra_pkgs="libwpewebkit-2.0-1 libwpewebkit-2.0-dev libgles2 bubblewrap xdg-dbus-proxy"
     trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
     linux_provision "$name"
     docker exec "$name" sh -c "mkdir -p $target_dir && chown shot:shot $target_dir"

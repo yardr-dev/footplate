@@ -454,8 +454,8 @@ fn run(shot: Option<&Path>) -> Result<Ran, String> {
     let matched = layout_check(&root.join("tmp"))?;
     println!("layout  {matched} sizes and offsets match the installed headers");
     // The page check, as a run makes it: in a child, in this namespace.
-    if wpe::sandbox_failed() {
-        return Err("the page check failed: WebKit could not start its sandbox here".into());
+    if let Some(fault) = wpe::check_failed() {
+        return Err(format!("the page check failed: {}", fault.words()));
     }
     println!("self-check  the page check passed in a child");
 

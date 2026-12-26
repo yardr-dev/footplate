@@ -17,7 +17,7 @@
 //! view and toplevel of footplate's own, and hands each frame out as bytes.
 //! WebKit aborts the process it runs in when its sandbox cannot start, so a
 //! run starts it only after `footplate --page-check` passed in a child
-//! (`sandbox_failed`, through `run_child`, which a later proof runs the same
+//! (`check_failed`, through `run_child`, which a later proof runs the same
 //! way).
 //!
 //! The rules are plain functions, tested on any system; what calls the
@@ -1105,7 +1105,7 @@ fn keep_tail(lines: &mut std::collections::VecDeque<String>, line: String, n: us
 /// Runs `program` with `args` as a child in a process group of its own and
 /// waits for it until `deadline`, then stops the group: a check footplate
 /// runs apart from itself, since what it tries may abort the process it
-/// runs in. The page check is one (`sandbox_failed`); a proof run on this
+/// runs in. The page check is one (`check_failed`); a proof run on this
 /// machine is another. Its output is read on threads of their own, so a
 /// child that writes much never blocks, and what WebKit's own processes
 /// hold open of its pipes after it ended is not waited for.
@@ -1193,14 +1193,62 @@ pub fn run_child(program: &Path, args: &[&str], deadline: Duration) -> std::io::
     })
 }
 
-/// Whether WebKit's sandbox could not start here, by `footplate
-/// --page-check` run as a child once a run (`run_child`), on the first
-/// call: a page view starts WebKit in footplate's own process only where it
-/// passed. The log keeps a line of it.
+/// Why the page check did not pass, as far as its child's end says it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CheckFault {
+    /// WebKit aborted the child, as it does where its sandbox cannot start.
+    Sandbox,
+    /// The system has no library of this name, which WebKit opens to draw.
+    Missing(String),
+    /// It ended otherwise, or not in time.
+    Stopped,
+}
+
+impl CheckFault {
+    /// Why, in the words the Pages pane and the proof say.
+    pub fn words(&self) -> String {
+        match self {
+            CheckFault::Sandbox => "WebKit could not start its sandbox on this system".into(),
+            CheckFault::Missing(library) => {
+                format!("WebKit needs {library} to draw a page, and this system does not have it")
+            }
+            CheckFault::Stopped => "WebKit stopped when footplate tried it on this system".into(),
+        }
+    }
+}
+
+/// What the page check run as a child failed of, None where it passed. The
+/// loader's line for a library it cannot open is read before the signal,
+/// since it names the cause; its words are the C library's, so in another
+/// language than English it says nothing here.
+pub fn check_fault(run: &ChildRun) -> Option<CheckFault> {
+    if run.passed() {
+        return None;
+    }
+    let missing = run.tail.iter().rev().find_map(|line| {
+        let (before, _) = line.split_once(": cannot open shared object file")?;
+        let name = before.split_whitespace().last()?.rsplit('/').next()?;
+        // The name goes into a sentence of the window's: only what a
+        // library's name is made of.
+        let plain = |c: char| c.is_ascii_alphanumeric() || "._+-".contains(c);
+        (!name.is_empty() && name.chars().all(plain)).then(|| name.to_string())
+    });
+    Some(match (missing, run.signal) {
+        (Some(library), _) => CheckFault::Missing(library),
+        // SIGABRT, by its number: libc is no dependency on Windows.
+        (None, Some(6)) => CheckFault::Sandbox,
+        (None, _) => CheckFault::Stopped,
+    })
+}
+
+/// Why WebKit cannot draw here, by `footplate --page-check` run as a child
+/// once a run (`run_child`), on the first call: a page view starts WebKit in
+/// footplate's own process only where it passed, which is None. The log
+/// keeps a line of it.
 #[cfg(target_os = "linux")]
-pub fn sandbox_failed() -> bool {
-    static FAILED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *FAILED.get_or_init(|| {
+pub fn check_failed() -> Option<&'static CheckFault> {
+    static FAILED: std::sync::OnceLock<Option<CheckFault>> = std::sync::OnceLock::new();
+    let fault = FAILED.get_or_init(|| {
         let run =
             std::env::current_exe().and_then(|exe| run_child(&exe, &[PAGE_CHECK], CHECK_DEADLINE));
         let line = match &run {
@@ -1215,8 +1263,12 @@ pub fn sandbox_failed() -> bool {
         );
         #[cfg(test)]
         let _ = line;
-        !run.is_ok_and(|run| run.passed())
-    })
+        match run {
+            Ok(run) => check_fault(&run),
+            Err(_) => Some(CheckFault::Stopped),
+        }
+    });
+    fault.as_ref()
 }
 
 /// The flag that runs the Linux page cage's proof in place of the window
@@ -3644,7 +3696,7 @@ pub mod page {
             return 2;
         };
         println!("{}", super::found_line(super::here()));
-        if super::sandbox_failed() {
+        if super::check_failed().is_some() {
             println!("the page check failed: no page is drawn, and footplate goes on");
             return 1;
         }
@@ -4327,6 +4379,80 @@ mod tests {
             proof_ended(&run(Some(1), None, false, &["why    "])),
             failed("the check ended with exit status 1")
         );
+    }
+
+    #[test]
+    fn a_failed_page_check_is_read_from_what_became_of_it() {
+        let sandbox = Some(CheckFault::Sandbox);
+        let stopped = Some(CheckFault::Stopped);
+        let missing = |library: &str| Some(CheckFault::Missing(library.into()));
+        const GONE: &str = "footplate: the page check: WebKit's web process stopped";
+        // What debian:sid's WPE 2.54.6 says with no libgles2, and under
+        // docker's default profile, where bubblewrap gets no namespace.
+        const NO_GLES: &str = "Couldn't open libGLESv2.so.2: libGLESv2.so.2: cannot open shared object file: No such file or directory";
+        let no_namespace = [
+            "bwrap: No permissions to create a new namespace, likely because the kernel does not allow non-privileged user namespaces. See <https://deb.li/bubblewrap> or <file:///usr/share/doc/bubblewrap/README.Debian.gz>.",
+            "",
+            "** (process:5856): ERROR **: 06:54:58.876: Connection: failed to receive credentials: Expecting to read a single byte for receiving credentials but read zero bytes",
+        ];
+        // (exit status, signal, past its deadline, its last lines, the fault).
+        type Row<'a> = (
+            Option<i32>,
+            Option<i32>,
+            bool,
+            &'a [&'a str],
+            Option<CheckFault>,
+        );
+        let rows: Vec<Row> = vec![
+            (Some(0), None, false, &[], None),
+            // A library it did without is no fault.
+            (Some(0), None, false, &[NO_GLES], None),
+            (
+                Some(1),
+                None,
+                false,
+                &[NO_GLES, GONE],
+                missing("libGLESv2.so.2"),
+            ),
+            (None, Some(6), false, &no_namespace, sandbox),
+            // The library is named also where WebKit then aborted.
+            (
+                None,
+                Some(6),
+                false,
+                &[
+                    "/usr/lib/a b/libstdc++.so.6: cannot open shared object file: No such file or directory",
+                ],
+                missing("libstdc++.so.6"),
+            ),
+            (Some(1), None, false, &[GONE], stopped.clone()),
+            (None, Some(9), true, &[], stopped.clone()),
+            (None, Some(11), false, &[], stopped.clone()),
+            // No name a library has, or none at all.
+            (
+                Some(1),
+                None,
+                false,
+                &["lib<b>.so.2: cannot open shared object file: No such file or directory"],
+                stopped.clone(),
+            ),
+            (
+                Some(1),
+                None,
+                false,
+                &["/usr/lib/: cannot open shared object file: No such file or directory"],
+                stopped,
+            ),
+        ];
+        for (status, signal, timed_out, tail, want) in rows {
+            let run = ChildRun {
+                status,
+                signal,
+                timed_out,
+                tail: tail.iter().map(|line| line.to_string()).collect(),
+            };
+            assert_eq!(check_fault(&run), want, "{run:?}");
+        }
     }
 
     #[test]

@@ -1088,9 +1088,11 @@ it paints an empty document under the page cage and exits 0 at its first
 frame, 2 where this system has nothing to draw with (no WPE, no
 WPEPlatform, `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS` set, or WebKit's
 remote inspector turned on), and
-otherwise 1 or WebKit's abort (134). A failed check is the Pages pane's
-"WebKit could not start its sandbox on this system" sentence. It can be run
-by hand the same way, and says why it failed on stderr:
+otherwise 1 or WebKit's abort (134). The Pages pane says what a failed check
+failed of (`check_fault`): a library the system does not have, by its name,
+where the output says so; the sandbox, where WebKit aborted; and otherwise
+only that WebKit stopped. It can be run by hand the same way, and says why it
+failed on stderr:
 
     footplate --page-check; echo $?
 

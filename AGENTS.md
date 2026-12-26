@@ -1520,8 +1520,10 @@ Platform surface:
   sandbox cannot start, so `footplate --page-check` (`PAGE_CHECK`,
   `page::check`, answered first in `src/main.rs`) paints an empty document
   under the cage and exits 0 at its first frame, and a run starts it as a
-  child once (`sandbox_failed`, which `pages.rs`'s `engine_here` asks only
-  where a page would otherwise draw) through `run_child`: a program, its
+  child once (`check_failed`, which `pages.rs`'s `engine_here` asks only
+  where a page would otherwise draw, and which `check_fault` reads: a
+  `CheckFault`, the sandbox, a missing library by its name, or stopped)
+  through `run_child`: a program, its
   flags and a deadline, in a process group of its own, answered as a
   `ChildRun` (exit status, signal, whether it timed out, its last lines),
   which the proof run on this machine takes as well. A debug build's

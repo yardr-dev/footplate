@@ -194,9 +194,9 @@ pub enum Held {
     /// hashed.
     #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
     Wpe(String),
-    /// Linux where WebKit could not start its sandbox.
+    /// Linux where footplate's first try of WebKit failed, and of what.
     #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
-    SandboxFailed,
+    CheckStopped(crate::wpe::CheckFault),
     /// Linux where `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS` is set.
     #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
     SandboxOff,
@@ -235,7 +235,7 @@ impl Held {
             Held::Wpe(version) => format!(
                 "This system's WebKit build (WPE {version}) has not yet been checked to keep a page off the network"
             ),
-            Held::SandboxFailed => "WebKit could not start its sandbox on this system".into(),
+            Held::CheckStopped(fault) => fault.words(),
             Held::SandboxOff => "WebKit's sandbox is turned off where footplate runs".into(),
             Held::InspectorOn => {
                 "WebKit's remote inspector is turned on where footplate runs".into()
@@ -392,16 +392,16 @@ pub fn windows_engine(
 }
 
 /// What keeps Linux's page out of the pane, from what `wpe` read of the
-/// system (`found`, None where there is no WPE), whether WebKit's sandbox
-/// check failed, the builds `proved` on the compiled list, and those
-/// `kept` by this machine's own proof under the proof that runs now
-/// (`proof`): None where nothing does. In the order a person can act on:
-/// what is missing, then the sandbox, then the proof. A plain function, so
-/// that a test gives each.
+/// system (`found`, None where there is no WPE), what the page check failed
+/// of (`fault`, None where it passed), the builds `proved` on the compiled
+/// list, and those `kept` by this machine's own proof under the proof that
+/// runs now (`proof`): None where nothing does. In the order a person can
+/// act on: what is missing, then the page check, then the proof. A plain
+/// function, so that a test gives each.
 #[cfg_attr(all(not(target_os = "linux"), not(test)), allow(dead_code))]
 pub fn linux_held(
     found: Option<&crate::wpe::Found>,
-    sandbox_failed: bool,
+    fault: Option<&crate::wpe::CheckFault>,
     proved: &[crate::wpe::ProvedWpe],
     kept: &[crate::wpe::Kept],
     proof: &str,
@@ -418,8 +418,8 @@ pub fn linux_held(
     if found.inspector {
         return Some(Held::InspectorOn);
     }
-    if sandbox_failed {
-        return Some(Held::SandboxFailed);
+    if let Some(fault) = fault {
+        return Some(Held::CheckStopped(fault.clone()));
     }
     match crate::wpe::wpe_allowed(proved, kept, proof, found.hash.as_deref()) {
         true => None,
@@ -480,8 +480,8 @@ pub fn engine_here() -> Engine {
         }
         engine
     }
-    // The sandbox check runs in a child once a run, and only where a page
-    // would otherwise draw (wpe::sandbox_failed): WebKit aborts the process
+    // The page check runs in a child once a run, and only where a page
+    // would otherwise draw (wpe::check_failed): WebKit aborts the process
     // where its sandbox cannot start, so nothing draws before it passed.
     //
     // A build neither on PROVED_WPE nor kept is proved here, once a run, in
@@ -499,8 +499,8 @@ pub fn engine_here() -> Engine {
                 .unwrap_or_default()
         };
         let held = |kept: &[wpe::Kept]| {
-            linux_held(found, false, wpe::PROVED_WPE, kept, &proof)
-                .or_else(|| linux_held(found, wpe::sandbox_failed(), wpe::PROVED_WPE, kept, &proof))
+            linux_held(found, None, wpe::PROVED_WPE, kept, &proof)
+                .or_else(|| linux_held(found, wpe::check_failed(), wpe::PROVED_WPE, kept, &proof))
         };
         let mut stands = held(&kept());
         if let (Some(Held::Wpe(version)), Some(found)) = (&stands, found)
@@ -2892,7 +2892,7 @@ mod tests {
 
     #[test]
     fn linux_says_in_one_sentence_why_the_page_opens_in_the_browser() {
-        use crate::wpe::{Found, ProvedWpe};
+        use crate::wpe::{CheckFault, Found, ProvedWpe};
         let proved = [ProvedWpe {
             build: "ab12",
             label: "arch wpewebkit 2.54.5-2",
@@ -2937,20 +2937,26 @@ mod tests {
         let not_yet = "has not yet been checked to keep a page off the network";
         let operator_only =
             "and only the yard's operator can open a page in a browser, so it cannot be shown here";
-        // (found, the sandbox check failed, held, the operator's sentence,
+        // (found, what the page check failed of, held, the operator's sentence,
         // another window's).
-        type Row<'a> = (Option<&'a Found>, bool, Option<Held>, String, String);
+        type Row<'a> = (
+            Option<&'a Found>,
+            Option<CheckFault>,
+            Option<Held>,
+            String,
+            String,
+        );
         let rows: Vec<Row> = vec![
             (
                 None,
-                false,
+                None,
                 Some(Held::NoWpe),
                 "This system has no WPE WebKit, so the page opens in your browser.".into(),
                 format!("This system has no WPE WebKit, {operator_only}."),
             ),
             (
                 Some(&debian),
-                false,
+                None,
                 Some(Held::WpeTooOld("2.48.3".into())),
                 "This system's WPE WebKit (2.48.3) is too old to draw a page here, so the page opens in your browser.".into(),
                 format!("This system's WPE WebKit (2.48.3) is too old to draw a page here, {operator_only}."),
@@ -2958,42 +2964,56 @@ mod tests {
             // What is missing is said before the sandbox.
             (
                 Some(&old_unsandboxed),
-                true,
+                Some(CheckFault::Sandbox),
                 Some(Held::WpeTooOld("2.54.5".into())),
                 "This system's WPE WebKit (2.54.5) is too old to draw a page here, so the page opens in your browser.".into(),
                 format!("This system's WPE WebKit (2.54.5) is too old to draw a page here, {operator_only}."),
             ),
             (
                 Some(&rebuilt),
-                false,
+                None,
                 Some(Held::Wpe("2.54.6".into())),
                 format!("This system's WebKit build (WPE 2.54.6) {not_yet}, so the page opens in your browser. A footplate update may add it."),
                 format!("This system's WebKit build (WPE 2.54.6) {not_yet}, {operator_only} until a footplate update adds it."),
             ),
             (
                 Some(&unhashed),
-                false,
+                None,
                 Some(Held::Wpe("2.54.6".into())),
                 format!("This system's WebKit build (WPE 2.54.6) {not_yet}, so the page opens in your browser. A footplate update may add it."),
                 format!("This system's WebKit build (WPE 2.54.6) {not_yet}, {operator_only} until a footplate update adds it."),
             ),
             (
                 Some(&arch),
-                true,
-                Some(Held::SandboxFailed),
+                Some(CheckFault::Sandbox),
+                Some(Held::CheckStopped(CheckFault::Sandbox)),
                 "WebKit could not start its sandbox on this system, so the page opens in your browser.".into(),
                 format!("WebKit could not start its sandbox on this system, {operator_only}."),
             ),
             (
+                Some(&arch),
+                Some(CheckFault::Missing("libGLESv2.so.2".into())),
+                Some(Held::CheckStopped(CheckFault::Missing("libGLESv2.so.2".into()))),
+                "WebKit needs libGLESv2.so.2 to draw a page, and this system does not have it, so the page opens in your browser.".into(),
+                format!("WebKit needs libGLESv2.so.2 to draw a page, and this system does not have it, {operator_only}."),
+            ),
+            (
+                Some(&arch),
+                Some(CheckFault::Stopped),
+                Some(Held::CheckStopped(CheckFault::Stopped)),
+                "WebKit stopped when footplate tried it on this system, so the page opens in your browser.".into(),
+                format!("WebKit stopped when footplate tried it on this system, {operator_only}."),
+            ),
+            (
                 Some(&unsandboxed),
-                false,
+                None,
                 Some(Held::SandboxOff),
                 "WebKit's sandbox is turned off where footplate runs, so the page opens in your browser.".into(),
                 format!("WebKit's sandbox is turned off where footplate runs, {operator_only}."),
             ),
             (
                 Some(&inspected),
-                false,
+                None,
                 Some(Held::InspectorOn),
                 "WebKit's remote inspector is turned on where footplate runs, so the page opens in your browser.".into(),
                 format!("WebKit's remote inspector is turned on where footplate runs, {operator_only}."),
@@ -3001,25 +3021,25 @@ mod tests {
             // The variable is said before a check, which it would pass.
             (
                 Some(&unsandboxed),
-                true,
+                Some(CheckFault::Sandbox),
                 Some(Held::SandboxOff),
                 "WebKit's sandbox is turned off where footplate runs, so the page opens in your browser.".into(),
                 format!("WebKit's sandbox is turned off where footplate runs, {operator_only}."),
             ),
         ];
         let proof = "e".repeat(64);
-        for (found, failed, held, operator, other) in rows {
-            let got = linux_held(found, failed, &proved, &[], &proof);
-            assert_eq!(got, held, "{found:?} {failed}");
+        for (found, fault, held, operator, other) in rows {
+            let got = linux_held(found, fault.as_ref(), &proved, &[], &proof);
+            assert_eq!(got, held, "{found:?} {fault:?}");
             let held = got.unwrap();
             assert_eq!(held_back(&held), operator);
             assert_eq!(no_fallback(&held), other);
         }
         // A proved build is held by nothing; the list footplate carries
         // proves none.
-        assert_eq!(linux_held(Some(&arch), false, &proved, &[], &proof), None);
+        assert_eq!(linux_held(Some(&arch), None, &proved, &[], &proof), None);
         assert_eq!(
-            linux_held(Some(&arch), false, crate::wpe::PROVED_WPE, &[], &proof),
+            linux_held(Some(&arch), None, crate::wpe::PROVED_WPE, &[], &proof),
             Some(Held::Wpe("2.54.5".into()))
         );
         // A pass this machine kept lets its build draw, under the proof that
@@ -3033,19 +3053,25 @@ mod tests {
             label: "arch x86_64: wpewebkit 2.54.6-1".into(),
         }];
         assert_eq!(
-            linux_held(Some(&rebuilt), false, &proved, &kept, &proof),
+            linux_held(Some(&rebuilt), None, &proved, &kept, &proof),
             None
         );
         assert_eq!(
-            linux_held(Some(&rebuilt), false, &proved, &kept, &"f".repeat(64)),
+            linux_held(Some(&rebuilt), None, &proved, &kept, &"f".repeat(64)),
             Some(Held::Wpe("2.54.6".into()))
         );
         assert_eq!(
-            linux_held(Some(&rebuilt), true, &proved, &kept, &proof),
-            Some(Held::SandboxFailed)
+            linux_held(
+                Some(&rebuilt),
+                Some(&CheckFault::Sandbox),
+                &proved,
+                &kept,
+                &proof
+            ),
+            Some(Held::CheckStopped(CheckFault::Sandbox))
         );
         assert_eq!(
-            linux_held(Some(&unhashed), false, &proved, &kept, &proof),
+            linux_held(Some(&unhashed), None, &proved, &kept, &proof),
             Some(Held::Wpe("2.54.6".into()))
         );
     }

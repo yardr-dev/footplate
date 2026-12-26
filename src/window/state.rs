@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use gpui::{Pixels, Task};
+use gpui::{FocusHandle, Pixels, Task};
 
 use super::count_words;
 use super::feedback::Feedback;
@@ -296,6 +296,13 @@ pub(crate) enum OperatorBusy {
 #[derive(Debug)]
 pub(crate) struct About {
     pub(crate) seen: Option<Seen>,
+    /// What the card tracks, so that it can have the keys itself. The kit
+    /// focuses a dialog once, as it opens, so a card drawn in the Feedback
+    /// form's dialog would leave them with a field that is no longer drawn.
+    pub(crate) focus: FocusHandle,
+    /// What had the keys where the card opened over the form, given back if
+    /// the form's dialog stands on when the card shuts.
+    pub(crate) back: Option<FocusHandle>,
 }
 
 /// What a dialog that was shut had in it, for the kit to draw while it fades.

@@ -63,7 +63,7 @@ use super::rail::{
     PROBE_AGAIN, Picture, Probe, SavedCopy, Unsent, ViewUp, reaches, run_address_of,
 };
 use super::screen::screen_control;
-use super::search::close_dialog;
+use super::search::{close_dialog, dialog_stands};
 #[cfg(debug_assertions)]
 use super::state::ApprovalPairing;
 use super::state::{
@@ -876,7 +876,7 @@ impl Footplate {
                     // Feedback form under the card has the same dialog, which
                     // that frame opens again.
                     if this.about.is_some() {
-                        this.shut_about(cx);
+                        this.shut_about(window, cx);
                         close_dialog(window, cx);
                     }
                     this.shut_picture_menu(cx);
@@ -5420,7 +5420,7 @@ impl Footplate {
             return;
         }
         if self.about.is_some() {
-            return self.shut_about(cx);
+            return self.shut_about(window, cx);
         }
         if self.settings_open && self.plugins.removing.is_some() {
             return self.cancel_remove(cx);
@@ -6118,14 +6118,27 @@ impl Footplate {
     /// Shows the About card: the version of this footplate, and what the
     /// yardr on this machine gives to `--version`, which is asked now, off the
     /// window's thread; the card stands meanwhile, saying so. One that
-    /// stands already is left as it is. The window keeps the focus it had,
-    /// as under the cheatsheet, and esc shuts it.
+    /// stands already is left as it is, and esc shuts it. Alone, it has a
+    /// dialog of its own, which the kit focuses as it opens and gives back as
+    /// it closes. Over the Feedback form it is drawn in the form's dialog,
+    /// which the kit does not focus again, so the card takes the keys itself
+    /// and keeps what had them, to give back.
     pub(crate) fn show_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.about.is_some() {
             return;
         }
         self.shut_search(window, cx);
-        self.about = Some(About { seen: None });
+        let focus = cx.focus_handle();
+        let mut back = None;
+        if self.feedback.is_some() {
+            back = window.focused(cx);
+            window.focus(&focus, cx);
+        }
+        self.about = Some(About {
+            seen: None,
+            focus,
+            back,
+        });
         cx.notify();
         let machine = self.means.machine.clone();
         cx.spawn(async move |this, cx| {
@@ -6145,9 +6158,26 @@ impl Footplate {
         .detach();
     }
 
-    /// Shuts the About card.
-    pub(crate) fn shut_about(&mut self, cx: &mut Context<Self>) {
+    /// Shuts the About card. Where the Feedback form's dialog stands on
+    /// with it gone, as when the card's button shuts it, the form has the keys
+    /// again: the thanks, where it was sent meanwhile, else what had them
+    /// before the card.
+    pub(crate) fn shut_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(about) = self.about.take() {
+            // Esc and a press outside close the dialog before they say so,
+            // and the focus is back on what the dialog took over. The next
+            // frame opens the form anew, which gives that back when it closes:
+            // a field of the form put there now would be given back instead,
+            // once the form is gone.
+            if dialog_stands(window, cx)
+                && let Some(form) = &self.feedback
+                && let Some(focus) = form
+                    .sent
+                    .then_some(&form.thanks_focus)
+                    .or(about.back.as_ref())
+            {
+                window.focus(focus, cx);
+            }
             self.leave_dialog(super::state::Left::About(about));
         }
         cx.notify();
@@ -7781,6 +7811,7 @@ impl Footplate {
         };
         let icon = self.icon.clone();
         let seen = about.seen.clone();
+        let focus = about.focus.clone();
         let close_weak = weak.clone();
         let button_weak = weak;
         dialog
@@ -7789,13 +7820,14 @@ impl Footplate {
             .overlay_closable(true)
             .keyboard(true)
             .on_ok(|_, _, _| false)
-            .on_close(move |_, _, cx| {
-                let _ = close_weak.update(cx, |this, cx| this.shut_about(cx));
+            .on_close(move |_, window, cx| {
+                let _ = close_weak.update(cx, |this, cx| this.shut_about(window, cx));
             })
             .content(move |content, _, _| {
                 content.child(
                     div()
                         .debug_selector(|| "about card".to_string())
+                        .track_focus(&focus)
                         .flex()
                         .flex_row()
                         .items_center()
@@ -7846,8 +7878,8 @@ impl Footplate {
                         .outline()
                         .label("close (esc)")
                         .debug_selector(|| "about close".to_string())
-                        .on_click(move |_, _, cx| {
-                            let _ = button_weak.update(cx, |this, cx| this.shut_about(cx));
+                        .on_click(move |_, window, cx| {
+                            let _ = button_weak.update(cx, |this, cx| this.shut_about(window, cx));
                         }),
                 ),
             )

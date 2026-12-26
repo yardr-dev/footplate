@@ -181,10 +181,15 @@ impl Footplate {
                         // The fields held the focus and are not drawn
                         // any more: keep focus inside the dialog so esc
                         // shuts it and the window behind keeps no keys.
-                        let (focus, handle) = (form.thanks_focus.clone(), this.handle);
-                        cx.defer(move |cx| {
-                            let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
-                        });
+                        // Under the About card the thanks are not drawn
+                        // either: the card has the keys until it is shut,
+                        // which hands them to the form.
+                        if this.about.is_none() {
+                            let (focus, handle) = (form.thanks_focus.clone(), this.handle);
+                            cx.defer(move |cx| {
+                                let _ = handle.update(cx, |_, window, cx| window.focus(&focus, cx));
+                            });
+                        }
                     }
                     Err(why) => form.said = Some(feedback::not_sent(&why)),
                 }

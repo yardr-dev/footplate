@@ -4654,7 +4654,7 @@ mod tests {
         view.update_in(cx, |v, window, cx| v.show_about(window, cx));
         assert!(drawn(cx, "about card"));
         assert!(!reacting(&view, cx));
-        view.update(cx, |v, cx| v.shut_about(cx));
+        view.update_in(cx, |v, window, cx| v.shut_about(window, cx));
         assert!(reacting(&view, cx));
 
         view.update_in(cx, |v, window, cx| v.toggle_switcher(window, cx));
@@ -28516,7 +28516,8 @@ yardr.dev
     /// an email, and Enter sends the one request, with exactly what is
     /// typed. It says thanks in place of its fields, and nothing of it is
     /// kept: esc shuts it, and the next one stands empty, and sends under an
-    /// id of its own.
+    /// id of its own. Where the About card stands over it as the answer
+    /// comes, the card keeps the keys until it is shut.
     #[gpui::test]
     fn the_feedback_form_sends_what_is_typed_and_says_thanks(cx: &mut TestAppContext) {
         let posthog = Posthog::start();
@@ -28673,6 +28674,36 @@ yardr.dev
         wait(cx, "the third one", |_| posthog.sent().len() == 3);
         wait(cx, "the third thanks", |cx| drawn(cx, "feedback thanks"));
         assert_eq!(posthog.sent().len(), 3);
+        cx.simulate_keystrokes("escape");
+
+        // The About card opened before the answer comes keeps the keys till
+        // it shuts, however it shuts: then the thanks have them, and esc
+        // shuts the form, and the window has them back.
+        for shut in ["escape", "its button"] {
+            view.update_in(cx, |v, window, cx| {
+                window.focus(&v.line.focus_handle(cx), cx);
+                v.show_feedback(window, cx);
+            });
+            cx.run_until_parked();
+            cx.simulate_input("Under the card.");
+            view.update_in(cx, |v, window, cx| {
+                v.send_feedback(cx);
+                v.show_about(window, cx);
+            });
+            wait(cx, "the answer under the card", |cx| {
+                view.read_with(cx, |v, _| v.feedback.as_ref().is_some_and(|form| form.sent))
+            });
+            assert!(drawn(cx, "about card"), "{shut}");
+            match shut {
+                "its button" => click_on(cx, "about close"),
+                keys => cx.simulate_keystrokes(keys),
+            }
+            assert!(view.read_with(cx, |v, _| v.about.is_none()), "{shut}");
+            assert!(drawn(cx, "feedback thanks"), "{shut}");
+            cx.simulate_keystrokes("escape");
+            assert_eq!(form_of(&view, cx), None, "{shut}");
+            assert!(line_focused(&view, cx), "{shut}: the window has the keys");
+        }
     }
 
     /// A message PostHog does not take stays in the form, with the email,
@@ -29907,7 +29938,7 @@ yardr.dev
     /// Whichever way the About card or the Feedback form is shut, it fades
     /// where it stands with what it held, and what was typed goes with the
     /// last frame. Nothing pressed meanwhile sends the form, and a card shut
-    /// over the form leaves the dialog to the form.
+    /// over the form leaves it the dialog and the keys.
     #[gpui::test]
     fn the_about_card_and_the_feedback_form_keep_their_size_and_place_as_they_fade(
         cx: &mut TestAppContext,
@@ -29993,15 +30024,21 @@ yardr.dev
         assert!(posthog.sent().is_empty());
 
         // The card over the form: the form is there in every frame, with its
-        // words, and the card in none. The press outside is the kit's way
-        // out, as Esc is, which does not reach the card here
-        // (footplate-qj4d).
-        for shut in ["outside", "its button"] {
+        // words, and the card in none, and the form has the keys again. Esc
+        // and the press outside are the kit's way out, which closes the
+        // dialog for the form's to open anew; the card's own button leaves the
+        // dialog to the form. Once the form is shut too the window has the
+        // keys back, on the line.
+        for shut in ["escape", "outside", "its button"] {
+            view.update_in(cx, |v, window, cx| {
+                window.focus(&v.line.focus_handle(cx), cx)
+            });
             open(cx, "feedback card");
             open(cx, "about card");
             match shut {
                 "outside" => press_outside(cx),
-                _ => click_on(cx, "about close"),
+                "its button" => click_on(cx, "about close"),
+                keys => cx.simulate_keystrokes(keys),
             }
             for ms in [0, 20, 20, 400, 20] {
                 assert!(dialog_frame(cx, "feedback card", ms).is_some(), "{shut}");
@@ -30010,15 +30047,20 @@ yardr.dev
                 assert_eq!(form_of(&view, cx).unwrap().0, words, "{shut}, {ms} ms");
             }
             assert_eq!(form_of(&view, cx).unwrap().0, words, "{shut}");
+            assert_eq!(form_focus(&view, cx), "message", "{shut}");
+            cx.simulate_input(" six");
+            let typed = format!("{words} six");
+            assert_eq!(form_of(&view, cx).unwrap().0, typed, "{shut}");
             press_outside(cx);
             dialog_frame(cx, "feedback card", 0);
             dialog_frame(cx, "feedback card", 400);
+            assert!(line_focused(&view, cx), "{shut}: the window has the keys");
         }
 
         // The form opened before a frame closed the card's dialog.
         open(cx, "about card");
         view.update_in(cx, |v, window, cx| {
-            v.shut_about(cx);
+            v.shut_about(window, cx);
             v.show_feedback(window, cx);
         });
         assert!(drawn(cx, "feedback card"));
@@ -41442,7 +41484,7 @@ yardr.dev
         cx.simulate_mouse_up(at(780., 40.), MouseButton::Left, none);
         assert_eq!(asked.borrow().len(), 2);
 
-        view.update(cx, |v, cx| v.shut_about(cx));
+        view.update_in(cx, |v, window, cx| v.shut_about(window, cx));
         cx.run_until_parked();
         cx.update(|window, _| window.refresh());
         cx.simulate_mouse_down(empty, MouseButton::Left, none);

@@ -23,6 +23,10 @@ pub(crate) const CONTEXT: &str = "Footplate";
 /// filled button. The code's field and a focused control have it first.
 pub(crate) const SETUP_CONTEXT: &str = "FootplateSetup";
 
+/// Where the yard runs (`welcome.rs`), which has no field: Enter is its
+/// filled button, and a letter opens the details at its foot.
+pub(crate) const WELCOME_CONTEXT: &str = "FootplateWelcome";
+
 /// F6 walks the thread from its composer or a card. Only a focused
 /// card itself takes the pick and approval keys.
 pub(crate) const THREAD_CONTEXT: &str = "FootplateThread";
@@ -471,9 +475,20 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
         KeysView::Away => vec![
             (
                 "enter".into(),
-                "opens the details, where no fields stand open".into(),
+                "the filled button, or what the open fields are for".into(),
             ),
-            ("esc".into(), "leaves the way's fields".into()),
+            (
+                "tab · shift+tab".into(),
+                "the next or the previous control, before there is a yard".into(),
+            ),
+            (
+                "d".into(),
+                "opens the details, where it asks where your yard runs".into(),
+            ),
+            (
+                "esc".into(),
+                "leaves the way's fields, or goes back one screen".into(),
+            ),
         ],
     };
     // With the bead drawer open, esc shuts it: the views whose reading

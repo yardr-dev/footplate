@@ -31,7 +31,7 @@ use crate::theme::{Palette, TYPE_BODY, TYPE_CODE, TYPE_META, TYPE_QUESTION, TYPE
 /// What the pane is called.
 pub(crate) const PHONE_TITLE: &str = "Use it from your phone";
 /// Where a free account is made.
-const SIGN_UP: &str = "https://my.yardr.dev/signup";
+pub(crate) const SIGN_UP: &str = "https://my.yardr.dev/signup";
 /// What says that a part is done already, the account's and the app's.
 const HAVE_ACCOUNT: &str = "I have one";
 const HAVE_APP: &str = "I have it";
@@ -266,7 +266,15 @@ impl Footplate {
     pub(crate) fn sync_phone(&mut self) {
         if !self.phone_open() {
             self.leave_edge();
-            self.phone = PhoneSteps::default();
+            // An account that was signed in to in this run is one the
+            // person has.
+            self.phone = PhoneSteps {
+                account: match self.account {
+                    Some(_) => Account::Had,
+                    None => Account::default(),
+                },
+                ..PhoneSteps::default()
+            };
         }
     }
 

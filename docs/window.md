@@ -165,7 +165,8 @@ Pair a phone opens "Use it from your phone" instead. Its parts stand in order,
 and a finished one is one line:
 
 - An account at my.yardr.dev: Make a free account opens its sign-up page, and
-  I have one folds the part.
+  I have one folds the part, as a sign-in on the first screen in this run of
+  footplate has done already.
 - Connect this yard: the terminal's `yardr edge connect https://my.yardr.dev`
   in the window. Connect asks the edge for a code and opens my.yardr.dev,
   where you sign in, enter the code and approve the yard; it never starts by
@@ -343,8 +344,8 @@ width and the Work page have no list, and the screen has all the room. Its
 close button, at the top right, and `esc` shut it, and what stood there
 before stands again, with the keys where they were. Choosing another row or
 view shuts it too. No key goes to the pane. A crew member that waits at a prompt in its pane is named at the
-top of the list, whichever list is open and beside the first run once the
-yard answers: `yardmaster waits at a prompt in its pane`, with Screen at its
+top of the list, whichever list is open, and over the first run, which has no
+list, once the yard answers: `yardmaster waits at a prompt in its pane`, with Screen at its
 right. The row cannot be put away: it goes when the member waits no longer,
 and none stands while the yard is away.
 
@@ -825,6 +826,7 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | a file dropped on the window | is added to the draft; a zip drops to its files, a folder to the files one level deep |
 | a drag that starts in the window's top 32 pixels, a double-click there (macOS) | moves the window; the double-click zooms it, minimises it or does nothing, as the system's setting says of a title bar. On macOS the content reaches the top of the window and no title bar is drawn above it: the top 32 pixels are one band across the rail and the list's head, the traffic lights over it, with a hairline along its foot from the window's left edge, the rail's own line starting under it, and the list's status row centred on the lights and clear of the last; the settings' sheet stands under an empty band; on Linux the desktop draws the title bar, and these are its own |
 | `backspace` in an empty line | removes the last attachment |
+| `enter`, `d`, `tab`, `esc`, on the [first screens](yards.md#what-it-talks-to) | the filled button, or what the open fields are for; the details, where it asks where your yard runs; the next control; back one screen, and at the first nothing |
 | `tab`, `shift+tab` | the next, the previous row; none while Build is open, which draws no list to step. While [the yard's Config](#config) shows they move between the entries it lists, to the next and the previous, around the ends, and do not shut it |
 | a click on a row | opens it |
 | `F6`, `shift+F6` in a conversation | focus the next or previous card you can answer. On that card, `1`–`4` pick a visible option, `i` enters the words field and `t` enters the number field |
@@ -869,6 +871,9 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | `cmd+q` (`ctrl+q` on Linux) | quits. On macOS closing the window hides footplate while the menu bar item is on, and quits while it is off; under sway or i3 closing keeps the window in the scratchpad while the tray's item is on and a tray draws it, and quits else; on any other Linux desktop closing quits too ([Closing the window](#closing-the-window)) |
 
 ## The rail
+
+Before there is a yard the window has no rail: the [first
+screens](yards.md#what-it-talks-to) stand alone until a conversation opens.
 
 The strip at the window's left holds, top to bottom, the open yard's chip, a
 place for each view of the window, and the gear of footplate's own

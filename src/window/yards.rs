@@ -436,6 +436,7 @@ impl Footplate {
                     return;
                 }
                 this.switch_reading = false;
+                this.welcome.read = true;
                 // A connect that ended meanwhile knows better than a
                 // reading that began before it.
                 let mut read = read;
@@ -575,6 +576,7 @@ impl Footplate {
         self.switch_question = None;
         self.switch_edge = None;
         self.setup_yardmaster = None;
+        self.welcome.turned();
         self.leave_edge();
         if let Some(model) = self.model.as_mut() {
             model.edge_forgotten();
@@ -922,7 +924,7 @@ impl Footplate {
         self.pair_again(Some(name.to_string()), window, cx);
     }
     /// The hosted yard called `name` is to be signed in again: the
-    /// settings, with the Kratos account's email and password to type for
+    /// settings, with the account's email and password to type for
     /// that yard's address. From where the edge no longer knows the
     /// session, it is the open one. The email stands filled where the yard
     /// names its account.
@@ -1252,6 +1254,7 @@ impl Footplate {
                         // The code is used up.
                         set_input_value(this.handle, &this.code, String::new(), cx);
                         this.yard_said = Some(said);
+                        let first = this.opens_first(cx);
                         this.shut_adding(cx);
                         // Pairing took place in the captured yard, but
                         // ordinary settings (size, look, notifications)
@@ -1312,6 +1315,9 @@ impl Footplate {
                                 _ => None,
                             };
                             this.reopen_anew(again, cx);
+                            if first {
+                                this.opened_first();
+                            }
                         } else {
                             this.yard_said = Some(
                                 "The yard paired this device, but its settings entry is no longer there. Add it again or remove the device at the yard: yardr user device rm <user> <device>".to_string(),
@@ -1325,7 +1331,7 @@ impl Footplate {
         })
         .detach();
     }
-    /// Signs the Kratos account in for a hosted yard: one that is added,
+    /// Signs the account in for a hosted yard: one that is added,
     /// at the address that is typed, or one of the list whose session is
     /// signed in again. The session goes into that yard's own file and no
     /// other's, and the account stands with the yard. What keeps a yard
@@ -1394,38 +1400,78 @@ impl Footplate {
                     })
             }
         };
-        let parsed =
-            asked.and_then(|(text, file, settings)| Ok((Address::parse(&text)?, file, settings)));
-        let (address, file, settings) = match parsed {
+        let parsed = asked.and_then(|(text, file, settings)| {
+            let address = Address::parse(&text)?;
+            Ok((address, text, file, settings))
+        });
+        let (address, address_text, file, settings) = match parsed {
             Ok(asked) => asked,
             Err(why) => {
                 self.yard_said = Some(why);
                 return;
             }
         };
+        // The account that is signed in to already answers for its own edge,
+        // and for no other: nothing is asked for it, and no password sent.
+        let held = match adding {
+            Adding::Hosted => self.account_at(&address_text).cloned(),
+            _ => None,
+        };
+        if let Some(signed) = held {
+            return self.take_in(adding, address, file, settings, move || Ok(signed), cx);
+        }
+        let (email, password) = match self.typed_account(window, cx) {
+            Ok(typed) => typed,
+            Err(why) => {
+                self.yard_said = Some(why);
+                return;
+            }
+        };
+        let edge = address.clone();
+        let sign = move || api::sign_in(&edge, &email, &password).map_err(|err| err.to_string());
+        self.take_in(adding, address, file, settings, sign, cx)
+    }
+    /// The email and the password that are typed, or which is wanted. The
+    /// masked field gives up the password before the request starts,
+    /// whatever the edge takes to answer.
+    pub(crate) fn typed_account(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(String, String), String> {
         let email = self.email.read(cx).value().trim().to_string();
         if email.is_empty() {
-            self.yard_said =
-                Some("An email is wanted: the Kratos account to sign in as.".to_string());
-            return;
+            return Err("An email is wanted: the account to sign in as.".to_string());
         }
-        // The masked field gives up the password before the request starts,
-        // whatever the edge takes to answer.
         let password = self.password.read(cx).value().to_string();
         self.password
             .update(cx, |input, cx| input.set_value("", window, cx));
         if password.is_empty() {
-            self.yard_said = Some("A password is wanted: the Kratos account's.".to_string());
-            return;
+            return Err("A password is wanted: the account's.".to_string());
         }
+        Ok((email, password))
+    }
+    /// Takes in the account `signed` answers with, off the window's thread,
+    /// for the hosted yard at `address`: its session goes into `file`, that
+    /// yard's own, and the yard goes on to its pairing, or is opened again
+    /// where it was signed in to again. `settings` are the ones with the yard
+    /// in them.
+    fn take_in(
+        &mut self,
+        adding: Adding,
+        address: Address,
+        file: std::path::PathBuf,
+        settings: settings::Settings,
+        signed: impl FnOnce() -> Result<api::SignedIn, String> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
         self.signing_in = true;
         self.yard_said = None;
         cx.spawn(async move |this, cx| {
             let answer = cx
                 .background_executor()
                 .spawn(async move {
-                    let signed =
-                        api::sign_in(&address, &email, &password).map_err(|err| err.to_string())?;
+                    let signed = signed()?;
                     // The session goes from the sign-in's answer into its
                     // file with the address it was signed in at, and
                     // nowhere else. The password bought nothing that is
@@ -1477,8 +1523,12 @@ impl Footplate {
                             });
                         match next {
                             Some((settings, name)) => {
+                                let first = this.opens_first(cx);
                                 this.set(settings, cx);
                                 this.reopen(cx);
+                                // Before there is a conversation its device
+                                // is paired where it was added.
+                                this.welcome.pairs = first.then(|| name.clone());
                                 this.adding = Some(Adding::Again(name));
                                 this.yard_said = Some(format!(
                                     "Signed in as {account}: now pair this device with the full QR from the yard's own screen."
@@ -2418,75 +2468,18 @@ impl Footplate {
         Some(format!("{} · {short}", self.which_yard_short()))
     }
     /// The away screen's first words: a yard that is only stopped says
-    /// that, with where to start it; where no yard was ever made, one
-    /// plain sentence says so and what to do, with no socket, no error
-    /// and no yardr command in it; anywhere else the telling stands.
+    /// that, with where to start it; anywhere else the telling stands.
     pub(crate) fn away_lead(&self, why: &str) -> String {
         if self.yard_is_stopped() {
             return "This yard is stopped. Start it with Start, at the top of the list."
                 .to_string();
         }
-        if self.sets_up_here() {
-            return "No yard has been made here yet — set one up.".to_string();
-        }
         why.to_string()
     }
-    /// Enter for the away screen's details: where no yard was made and no
-    /// way's fields are open, they open, or shut again. Anywhere else the
-    /// key is a field's, the line's or the switcher's, and this takes
-    /// nothing: it answers beside those, and never stops the key.
-    pub(crate) fn away_details_key(&mut self, cx: &mut Context<Self>) {
-        if self.down.is_none()
-            || self.adding.is_some()
-            || self.settings_open
-            || self.feedback.is_some()
-            || self.first_run.is_some()
-            || self.switching.is_some()
-            || !self.sets_up_here()
-        {
-            return;
-        }
-        self.toggle_away_details(cx);
-    }
-    /// The away screen's details line, where no yard was ever made: shut
-    /// at first, it opens on a click or Enter.
-    pub(crate) fn away_details_line(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let open = self.away_details;
-        kit_link(
-            "away details".to_string(),
-            format!("{} details", if open { "▾" } else { "▸" }),
-        )
-        .on_click(cx.listener(|this, _, _, cx| this.toggle_away_details(cx)))
-    }
-    /// What the open details hold: the error and where it was looked for,
-    /// as they stood on the screen before.
-    pub(crate) fn away_details_body(
-        &self,
-        why: &str,
-        place: Option<String>,
-        palette: Palette,
-    ) -> impl IntoElement {
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .debug_selector(|| "away details why".to_string())
-                    .child(why.to_string()),
-            )
-            .children(place.map(|place| {
-                div()
-                    .debug_selector(|| "away details place".to_string())
-                    .text_color(palette.faint)
-                    .child(place)
-            }))
-    }
     /// No yard: which, and why in a word or two, then why in words, where
-    /// it was looked for, and whether it is tried again. Where no yard
-    /// was ever made the words are one plain sentence, and the socket,
-    /// the error and the hint at yardr status hide under details, shut at
-    /// first; "set up a yard here" is the first way, and the marked one.
+    /// it was looked for, and whether it is tried again. Where no yard was
+    /// ever made on this computer the first screens stand instead
+    /// (welcome.rs).
     /// A yard that no longer lets this device in is not: the device is
     /// paired again from here. One whose session the edge no longer lets
     /// in says to sign in again, and pairing is not offered. A yard that
@@ -2506,7 +2499,6 @@ impl Footplate {
     ) -> impl IntoElement {
         let place = self.client.as_ref().map(Client::place);
         let alone = self.env.yard.is_some();
-        let setup_here = self.sets_up_here();
         let again = match self.away {
             Away::Trying => {
                 "footplate tries again, waiting longer between tries.".to_string()
@@ -2568,19 +2560,8 @@ impl Footplate {
                                     .debug_selector(|| "away lead".to_string())
                                     .child(self.away_lead(why))
                             }))
-                            // Where no yard was ever made the socket, the error and
-                            // the hint at yardr status hide under details, shut at
-                            // first; anywhere else they stand as they did.
-                            .children(setup_here.then(|| self.away_details_line(cx)))
                             .children(
-                                (setup_here && self.away_details)
-                                    .then(|| self.away_details_body(why, place.clone(), palette)),
-                            )
-                            .children(
-                                (!setup_here)
-                                    .then(|| place.clone())
-                                    .flatten()
-                                    .map(|place| div().text_color(palette.faint).child(place)),
+                                place.map(|place| div().text_color(palette.faint).child(place)),
                             )
                             // Where the yard answers under a way's open fields,
                             // one line says so, with the key that opens it, in
@@ -2629,24 +2610,8 @@ impl Footplate {
                                     // column's width keeps the height of one line
                                     // and spills the rest over whatever stands
                                     // under it.
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .items_start()
-                                        .gap_2()
-                                        // The first way makes the yard that is
-                                        // not there: this run's, and no other. It
-                                        // stands filled, as the one to take.
-                                        .children(setup_here.then(|| {
-                                            Button::new("way here")
-                                                .primary()
-                                                .label("set up a yard here")
-                                                .debug_selector(|| "way here".to_string())
-                                                .on_click(cx.listener(|this, _, window, cx| {
-                                                    this.set_up_here(window, cx)
-                                                }))
-                                        }))
-                                        .children(ways.map(|(id, text, adding)| {
+                                    div().flex().flex_col().items_start().gap_2().children(
+                                        ways.map(|(id, text, adding)| {
                                             Button::new(id)
                                                 .outline()
                                                 .label(text.to_string())
@@ -2659,7 +2624,8 @@ impl Footplate {
                                                         this.add_yard(adding.clone(), window, cx)
                                                     },
                                                 ))
-                                        })),
+                                        }),
+                                    ),
                                 )
                                 .children(self.yard_asked(palette, cx)),
                         ),

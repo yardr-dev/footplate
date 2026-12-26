@@ -4678,11 +4678,21 @@ fn open_pairing_with(
 /// device's is, the account it signed in as, and the handle Kratos gives
 /// that account. The handle tells an own yard from another account's where
 /// a hosted yard names `Handle/Name`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct SignedIn {
     pub session: String,
     pub account: String,
     pub handle: String,
+}
+
+/// The session is a credential: it is in no log and no error.
+impl fmt::Debug for SignedIn {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SignedIn")
+            .field("account", &self.account)
+            .field("handle", &self.handle)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A yard of another account, one the account is a member of, as the edge
@@ -10943,6 +10953,9 @@ mod tests {
         assert_ne!(signed.session, SESSION);
         assert_eq!(signed.account, KRATOS_EMAIL);
         assert_eq!(signed.handle, KRATOS_HANDLE);
+        // The log has no line of it, and a debug line no session.
+        assert_eq!(take_said(), Vec::<String>::new());
+        assert!(!format!("{signed:?}").contains(&signed.session));
         let submit = edge.last_request();
         assert!(
             submit.starts_with("POST /kratos/self-service/login?flow=test-flow-id HTTP/1.1\r\n"),
@@ -10980,8 +10993,10 @@ mod tests {
             message.ends_with("Check the email and password, and sign in again."),
             "{message}"
         );
-        // The password is in no error, and the refusal reached no yard.
+        // The password is in no error and in no line of the log, and the
+        // refusal reached no yard.
         assert!(!message.contains("not-the-password"), "{message}");
+        assert_eq!(take_said(), Vec::<String>::new());
         assert_eq!(edge.proxied(), 0);
         assert_eq!(yard.requests(), 0);
     }

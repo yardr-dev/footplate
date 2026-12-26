@@ -299,9 +299,13 @@ pub const STATES: &[&str] = &[
     "setup-other",
     "setup-linux",
     "setup-copy",
+    "setup-making",
     "setup-agents",
     "setup-agents-installed",
     "setup-blocked",
+    "welcome",
+    "welcome-yard",
+    "welcome-connect",
     "hosted",
     "signedout",
     "away",
@@ -1940,18 +1944,20 @@ fn stand_voice() -> Talking {
 
 /// The run for `state`: the fake yard serves it, and the run's socket
 /// points there. For `stopped`, `refusal`, `setup-login`, `setup-other`, `setup-linux`, `setup-copy`,
-/// `setup-agents`, `setup-agents-installed` and `hosted` no yard listens:
+/// `setup-making`, `setup-agents`, `setup-agents-installed`, the `welcome` ones and `hosted` no yard listens:
 /// the socket names a directory that holds none, so the window opens on a
 /// yard that is down, and the switch says the stopped one is stopped. The
-/// refusal shot is the first screen, with the pairing's fields open on it;
+/// welcome shots are the first screens: the account, where the yard runs,
+/// and the ways to one that exists, on which the refusal shot has the
+/// pairing's fields open;
 /// the setup shots are the first run posed (`FirstRun::shot`), most at its
 /// agents: the setup-login shot at a device sign-in with its code, the
 /// setup-other shot with a claude that is not Claude Code, the setup-linux
 /// shot on a Linux box where one agent cannot be used, and the setup-agents
 /// shots with no agent installed and with two, one signed in to; the
-/// setup-copy shot is the step before, with herdr's command to copy; the
-/// hosted shot is
-/// the first screen with the hosted way's fields open on it. The signedout
+/// setup-copy and setup-making shots are the step before, with herdr's
+/// command to copy and with herdr being put here; the hosted shot is
+/// the ways to a yard with the hosted way's fields open on it. The signedout
 /// shot opens the hosted yard south through an edge that no longer knows its
 /// session, so the window opens on the away screen of a yard that is signed
 /// out; the screen-hosted shot opens that same yard through an edge that
@@ -1985,8 +1991,12 @@ fn start_for_state(env: Env, state: &str) -> (Env, Option<ShotYard>) {
             | "setup-other"
             | "setup-linux"
             | "setup-copy"
+            | "setup-making"
             | "setup-agents"
             | "setup-agents-installed"
+            | "welcome"
+            | "welcome-yard"
+            | "welcome-connect"
             | "hosted"
     ) {
         let mut env = env;
@@ -8180,7 +8190,8 @@ mod tests {
     /// opens where the shot says. A state added to [`STATES`] lands in the
     /// unreachable arm until it is covered here. `stopped`, `refusal`,
     /// `setup-login`, `setup-other`, `setup-linux`, `setup-copy`,
-    /// `setup-agents`, `setup-agents-installed` and `hosted`
+    /// `setup-making`, `setup-agents`, `setup-agents-installed`, the
+    /// `welcome` ones and `hosted`
     /// listen nowhere: their run's socket names a yard that is down.
     #[test]
     fn every_state_loads_as_the_window_reads_it() {
@@ -8193,8 +8204,12 @@ mod tests {
                     | "setup-other"
                     | "setup-linux"
                     | "setup-copy"
+                    | "setup-making"
                     | "setup-agents"
                     | "setup-agents-installed"
+                    | "welcome"
+                    | "welcome-yard"
+                    | "welcome-connect"
                     | "hosted"
             ) {
                 let env = Env {

@@ -1,12 +1,13 @@
 //! "Set up a yard here": the first run of a yard on this machine, from no
-//! yard to talking with the yardmaster, with no terminal. It stands where
-//! the window says there is no yard, as the third way to one, and each of
-//! its steps is a command of the yardr on this machine (setup.rs):
-//! what yardr answers is what is shown, in yardr's words where it refuses.
+//! yard to talking with the yardmaster, with no terminal. It begins where
+//! the window asks where the yard runs (welcome.rs), and each of its steps
+//! is a command of the yardr on this machine (setup.rs): what yardr answers
+//! is what is shown, in yardr's words where it refuses.
 //!
-//! The press on "Set up a yard here" is the yes to what a yard needs: yardr
+//! The press on "Make a yard here" is the yes to what a yard needs: yardr
 //! is found or installed (fetch.rs), and herdr is fetched where `yardr doctor
-//! --json` names a file for it. Then one screen lists the agents, those on
+//! --json` names a file for it, said in lines under that button's row. Then
+//! one screen (3 of 3) lists the agents, those on
 //! this computer first: a person signs in to one or more, led by `yardr
 //! harness login --json`, and installs others from their rows. "Go on"
 //! creates the yard (`yardr init`) on the agent that runs the yardmaster,
@@ -110,6 +111,8 @@ pub struct Means {
     /// goes: the person's home, and footplate's own directory for programs.
     pub machine: Machine,
     pub open: Opens,
+    /// The edge the account is signed in at.
+    pub edge: String,
     /// Asks for git where a machine has none: Apple's own installer, which
     /// a Mac has. None elsewhere, and in a test.
     pub git: Option<Arc<Asks>>,
@@ -167,6 +170,11 @@ impl Means {
             },
             machine,
             open: Rc::new(|url, cx| cx.open_url(url)),
+            // Tests sign in nowhere: a test that does stands in an edge.
+            #[cfg(not(test))]
+            edge: setup::EDGE.to_string(),
+            #[cfg(test)]
+            edge: String::new(),
             git: (cfg!(target_os = "macos") && !cfg!(test))
                 .then(|| Arc::new(setup::apple_tools) as Arc<Asks>),
             titlebar: (cfg!(target_os = "macos") && !cfg!(test))
@@ -408,6 +416,12 @@ impl FirstRun {
                 this.step = Step::Ready;
                 this.said = Some("Copied.".to_string());
                 linux_doctor(true)
+            }
+            "setup-making" => {
+                this.step = Step::Ready;
+                this.busy = Some(String::new());
+                this.installing = Some(("herdr".to_string(), "12.4 of 31.8 MB".to_string()));
+                return this;
             }
             "setup-linux" => linux_doctor(false),
             "setup-other" => other_doctor(),
@@ -1300,8 +1314,7 @@ impl FirstRun {
     /// What the step is called, and the line under that.
     fn head(&self) -> (&'static str, Option<String>) {
         match self.step {
-            Step::Ready => ("Getting this computer ready", None),
-            Step::Start => ("Start the yard", None),
+            Step::Ready | Step::Start => ("Start the yard", None),
             Step::Agents => {
                 let here = self.doctor.as_ref().map(Doctor::here).unwrap_or_default();
                 let names: Vec<&str> = here.iter().map(|item| item.called()).collect();
@@ -1325,9 +1338,8 @@ impl FirstRun {
     /// What the step shows.
     fn body(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         match self.step {
-            Step::Ready => self.programs(palette, cx),
             Step::Agents => self.agents(palette, cx),
-            Step::Start => vec![
+            Step::Ready | Step::Start => vec![
                 div()
                     .child("Starting the yard starts herdr's server, the yard's own, and the yardmaster.")
                     .into_any_element(),
@@ -1343,8 +1355,8 @@ impl FirstRun {
         }
     }
 
-    /// The first step: a line for yardr and one for herdr, with what an
-    /// installer prints under the one that is underway.
+    /// The first step, which is lines alone: one for yardr and one for herdr,
+    /// with what an installer prints under the one that is underway.
     fn programs(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let herdr = self.doctor.as_ref().and_then(|doctor| doctor.item("herdr"));
         let there = [
@@ -2046,10 +2058,10 @@ impl FirstRun {
 const STARTING: &str = "Starting your yard";
 
 /// The width of the first run's column, in rems, on its rows and its foot.
-const COLUMN: f32 = 36.;
+pub(crate) const COLUMN: f32 = 36.;
 
 /// A turning mark and what it waits for.
-fn waiting(words: String) -> Div {
+pub(crate) fn waiting(words: String) -> Div {
     div()
         .flex()
         .items_center()
@@ -2070,9 +2082,7 @@ fn listed(names: &[&str]) -> String {
 impl Render for FirstRun {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = Palette::now(window, cx);
-        let (title, line) = self.head();
-        let agents = self.step == Step::Agents;
-        div()
+        let root = div()
             .key_context(keys::SETUP_CONTEXT)
             .track_focus(&self.focus)
             // A control the keys were moved to answers Enter itself.
@@ -2082,11 +2092,23 @@ impl Render for FirstRun {
                     false => cx.propagate(),
                 },
             ))
-            .flex_1()
+            .flex()
+            .flex_col();
+        // Getting ready is lines alone, in the row of the screen that asked
+        // where the yard runs.
+        if self.step == Step::Ready {
+            return root
+                .debug_selector(|| "setup column".to_string())
+                .w_full()
+                .gap_2()
+                .children(self.programs(palette, cx))
+                .children(self.said_line());
+        }
+        let (title, line) = self.head();
+        let agents = self.step == Step::Agents;
+        root.flex_1()
             .min_w_0()
             .h_full()
-            .flex()
-            .flex_col()
             .child(
                 div()
                     .id("first run")
@@ -2124,17 +2146,19 @@ impl Render for FirstRun {
                                         .items_center()
                                         .justify_between()
                                         .gap_2()
-                                        .child(meta_line("Set up a yard here".to_string(), palette))
                                         .child(
-                                            Button::new("setup leave")
-                                                .outline()
-                                                .small()
-                                                .label("leave (esc)")
-                                                .debug_selector(|| "setup leave".to_string())
-                                                .on_click(
-                                                    cx.listener(|this, _, _, cx| this.leave(cx)),
-                                                ),
-                                        ),
+                                            kit_link(
+                                                "setup leave".to_string(),
+                                                "← Where your yard runs",
+                                            )
+                                            .on_click(cx.listener(|this, _, _, cx| this.leave(cx))),
+                                        )
+                                        .children(agents.then(|| {
+                                            div()
+                                                .text_size(rems(TYPE_META))
+                                                .text_color(palette.faint)
+                                                .child(text_measured("setup number", "3 of 3"))
+                                        })),
                                 )
                                 .child(
                                     div()

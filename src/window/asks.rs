@@ -2868,18 +2868,33 @@ impl Footplate {
                     yard_field("name", &self.yard_name).into_any_element(),
                     yard_field("address", &self.address).into_any_element(),
                     yard_field("yard", &self.edge_yard).into_any_element(),
-                    yard_field("email", &self.email).into_any_element(),
-                    yard_field("password", &self.password).into_any_element(),
-                    yard_submit(sign, "yard sign in", busy, palette, cx).into_any_element(),
                 ]);
-                help = Some(
-                    yard_help(
-                        "The edge's one origin, as the ready page shows it, which of the account's yards there, and the Kratos account's email and password. Empty is the account's own yard. Signing in keeps the session in a file of this yard's own beside the settings, for you alone, and never with the settings; pairing the device comes next with the full QR from the yard's own screen."
-                            .to_string(),
-                        palette,
-                    )
-                    .into_any_element(),
-                );
+                const KEPT: &str = "The session is kept in a file of this yard's own beside the settings, for you alone, and never with the settings; pairing the device comes next with the full QR from the yard's own screen.";
+                // The account that is signed in to already is asked for no
+                // second time, at its own edge.
+                let explained = match self.account_at(self.address.read(cx).value().trim()) {
+                    Some(signed) => {
+                        asked.push(
+                            yard_submit("go on (enter)", "yard sign in", busy, palette, cx)
+                                .into_any_element(),
+                        );
+                        format!(
+                            "Signed in as {}. Which of the account's yards it is: empty is the account's own yard. {KEPT}",
+                            signed.account
+                        )
+                    }
+                    None => {
+                        asked.extend([
+                            yard_field("email", &self.email).into_any_element(),
+                            yard_field("password", &self.password).into_any_element(),
+                            yard_submit(sign, "yard sign in", busy, palette, cx).into_any_element(),
+                        ]);
+                        format!(
+                            "The edge's one origin, as the ready page shows it, which of the account's yards there, and the account's email and password. Empty is the account's own yard. {KEPT}"
+                        )
+                    }
+                };
+                help = Some(yard_help(explained, palette).into_any_element());
             }
             Some(Adding::SignInAgain(name)) => {
                 let listed = self.settings.yard(name);
@@ -2906,7 +2921,7 @@ impl Footplate {
                 ]);
                 help = Some(
                     yard_help(
-                        format!("The Kratos account's email and password. {session}"),
+                        format!("The account's email and password. {session}"),
                         palette,
                     )
                     .into_any_element(),

@@ -654,10 +654,12 @@ carry whole, to a yard from before the parts: the attachment pale in the
 warning's frame, the reason in plain words under it and in the notice over
 the composer, and the line holding what was typed; `SHOT_SIZE=624x800`
 shoots it where the sentence wraps),
-`refusal` (the first screen's way to a yard at an address, with a
+`welcome` (the first screen, with no yard made here: the account),
+`welcome-yard` (the next: where the yard runs), `welcome-connect` (the ways to a
+yard that exists), `refusal` (the way there to a yard at an address, with a
 pairing's http address refused under its fields), `undelivered` (the conversation with one of
 a linked yard whose mail was refused over the hour), `answered` (the
-first screen with a way's fields open after the yard answered, with the
+ways to a yard with one's fields open after the yard answered, with the
 line that esc opens it), `setup-login` (the first run's agents, with a device sign-in open under
 its row: a note, the page's button and the code to type there, with "Copy"),
 `setup-other` (the agents with a claude on PATH that is not Claude Code, what
@@ -668,8 +670,9 @@ it printed, and the claude fetched to `~/.local/bin` standing behind it),
 yardmaster waits at a prompt in its pane), `setup-linux` (the agents on a
 Linux box with no password store: Copilot that cannot be used), `setup-copy`
 (the step before, where yardr pins no file for herdr: its line of how to
-install it by hand, with "Copy" beside it, pressed), `hosted` (the first screen with
-the hosted way's fields open and filled), `signedout` (the away
+install it by hand, with "Copy" beside it, pressed), `setup-making` (that step as
+herdr is put here, in its row of where the yard runs), `hosted` (the ways to a
+yard with the hosted way's fields open and filled), `signedout` (the away
 screen of a hosted yard that is signed out), `away` (the away
 screen of a yard at an address that no longer lets the device in,
 with a way's fields open), `arrivals` (the
@@ -1356,7 +1359,8 @@ options have no icon, so the program sees to it when it starts
 | `src/draft.rs` | what is not sent yet, as plain functions: for each yard each conversation's attachments and text, what is refused and why |
 | `src/save.rs` | where a picture is saved and under what name, as plain functions: the Downloads folder, the file's name held to the yard's rule for names (and, on Windows, to what Windows keeps a file under: no device's name, colon or `< > " \| ? *`), and the write, which never overwrites a file or follows a link and numbers a name that is taken |
 | `src/window.rs` | the window: draws the model and the draft, and makes the calls they ask for |
-| `src/window/firstrun.rs` | "set up a yard here": the steps of the first run, drawn where the yard will be |
+| `src/window/welcome.rs` | what a computer with no yard opens on, a question a screen: the account, where the yard runs, and the ways to a yard that exists |
+| `src/window/firstrun.rs` | "Make a yard here": the steps of the first run, from getting the computer ready to the yard's start |
 | `src/window/edge.rs` | "Use it from your phone", which Pair a phone opens on a yard with no edge: connecting the yard to its edge, the phone's app and the pairing |
 | `src/window/feedback.rs` | the Feedback form over the window: its entry at the rail's foot, its fields, and the send, off the window's thread |
 | `src/window/search.rs` | the search box over the window: when the yard is asked, what stands in the box, and where each thing found opens |

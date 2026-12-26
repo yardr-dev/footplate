@@ -90,8 +90,10 @@
 # first screen's way to a yard at an address, with a pairing's http
 # address refused under its fields), `undelivered` (the conversation
 # with one of a linked yard whose mail was refused over the hour),
-# `answered` (the first screen with a way's fields open after the yard
-# answered, with the line that esc opens it),
+# `answered` (the first screens' ways to a yard, with one's fields open after
+# the yard answered, with the line that esc opens it), `welcome` (the first
+# screen: the account), `welcome-yard` (where the yard runs), `welcome-connect`
+# (the ways to a yard that exists),
 # `setup-login` (the first run's agents, with a device sign-in open under
 # its row: a note, the page's button and the code to type there, with "Copy"),
 # `setup-other` (the agents with a claude on PATH that is not Claude Code, what
@@ -102,7 +104,8 @@
 # yardmaster waits at a prompt in its pane), `setup-linux` (the agents on a
 # Linux box with no password store: Copilot that cannot be used), `setup-copy`
 # (the step before, where yardr pins no file for herdr: its line of how to
-# install it by hand, with "Copy" beside it, pressed),
+# install it by hand, with "Copy" beside it, pressed), `setup-making` (that
+# step as herdr is put here, in its row of where the yard runs),
 # `hosted` (the first screen with the hosted way's fields open and
 # filled), `signedout` (the away screen of a hosted yard that is
 # signed out), `away` (the away screen of a yard at an address that
@@ -570,13 +573,15 @@ JSON
     # yard runs, and none but yard-start-at-login-on starts at login.
     bin="$scratch/home/.local/bin"
     mkdir -p "$bin"
-    printf "%s\n" "#!/bin/sh" "# yardr for a shot alone: doctor, status, edge and settings answer canned JSON, and --version the version of a release." "# Anything else is refused: a shot takes no click." "D=\$(dirname \"\$0\")" "case \"\$1\" in" "doctor) cat \"\$D/doctor.json\" ;;" "status) cat \"\$D/status.json\" ;;" "edge) echo \"{\\\"connected\\\": false}\" ;;" "--version) echo \"v0.14.0 (cbceebd22919)\" ;;" "settings) case \"\$2\" in get) cat \"\$D/settings-get.json\" ;; set) echo {} ;; *) echo \"{\\\"error\\\":\\\"a shot takes no settings \$2\\\"}\"; exit 1 ;; esac ;;" "*) echo \"{\\\"error\\\":\\\"a shot takes no \$1\\\"}\"; exit 1 ;;" "esac" > "$bin/yardr"
+    printf "%s\n" "#!/bin/sh" "# yardr for a shot alone: doctor, status, edge and settings answer canned JSON, and --version the version of a release." "# Anything else is refused: a shot takes no click." "D=\$(dirname \"\$0\")" "case \"\$1\" in" "doctor) cat \"\$D/doctor.json\" ;;" "status) [ -f \"\$D/status.json\" ] || { echo \"{\\\"error\\\":\\\"no yard here yet\\\"}\"; exit 2; }; cat \"\$D/status.json\" ;;" "edge) echo \"{\\\"connected\\\": false}\" ;;" "--version) echo \"v0.14.0 (cbceebd22919)\" ;;" "settings) case \"\$2\" in get) cat \"\$D/settings-get.json\" ;; set) echo {} ;; *) echo \"{\\\"error\\\":\\\"a shot takes no settings \$2\\\"}\"; exit 1 ;; esac ;;" "*) echo \"{\\\"error\\\":\\\"a shot takes no \$1\\\"}\"; exit 1 ;;" "esac" > "$bin/yardr"
     chmod +x "$bin/yardr"
     printf "%s\n" "{\"yard\": false, \"machine\": []}" > "$bin/doctor.json"
     printf "%s\n" "[{\"key\": \"operator_style\", \"value\": \"show\", \"from\": \"set\"}, {\"key\": \"operator_note\", \"value\": \"I review every merge myself\", \"from\": \"set\"}]" > "$bin/settings-get.json"
     case "'"$state"'" in stopped|setup) up=false ;; *) up=true ;; esac
     case "'"$state"'" in yard-start-at-login-on) login=true ;; *) login=false ;; esac
-    printf "%s\n" "{\"home\": \"/tmp/shot-yard\", \"name\": \"shot\", \"operator\": \"Jo\", \"server\": {\"running\": $up, \"cli_build\": \"shot\"}, \"daemon\": {\"running\": $up, \"pid\": 0, \"service\": {\"supported\": true, \"manager\": \"systemd\", \"name\": \"dev.yardr.shot\", \"file\": \"/tmp/shot.service\", \"installed\": $login, \"loaded\": false}}, \"herdr_login_service\": {\"supported\": true, \"manager\": \"systemd\", \"name\": \"dev.herdr.shot\", \"file\": \"/tmp/shot-herdr.service\", \"installed\": $login, \"loaded\": false}, \"web\": {\"views\": [], \"service\": {\"supported\": true, \"manager\": \"systemd\", \"name\": \"dev.yardr.shot-web\", \"file\": \"/tmp/shot-web.service\", \"installed\": false, \"loaded\": false}}}" > "$bin/status.json"
+    # The first screens stand where no yard was made: status finds none there.
+    case "'"$state"'" in welcome*|refusal|hosted|setup-copy|setup-making) status=no-yard.json ;; *) status=status.json ;; esac
+    printf "%s\n" "{\"home\": \"/tmp/shot-yard\", \"name\": \"shot\", \"operator\": \"Jo\", \"server\": {\"running\": $up, \"cli_build\": \"shot\"}, \"daemon\": {\"running\": $up, \"pid\": 0, \"service\": {\"supported\": true, \"manager\": \"systemd\", \"name\": \"dev.yardr.shot\", \"file\": \"/tmp/shot.service\", \"installed\": $login, \"loaded\": false}}, \"herdr_login_service\": {\"supported\": true, \"manager\": \"systemd\", \"name\": \"dev.herdr.shot\", \"file\": \"/tmp/shot-herdr.service\", \"installed\": $login, \"loaded\": false}, \"web\": {\"views\": [], \"service\": {\"supported\": true, \"manager\": \"systemd\", \"name\": \"dev.yardr.shot-web\", \"file\": \"/tmp/shot-web.service\", \"installed\": false, \"loaded\": false}}}" > "$bin/$status"
     # A yard at an address opens from the settings: one far yard, open.
     # The rename shot opens that same far yard, with its form open in
     # its card. A look or a text size for the shot rides in the same

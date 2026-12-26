@@ -77,6 +77,7 @@ use super::ui::{
 };
 use super::updates::gear_tip;
 use super::views::View;
+use super::welcome::At;
 use super::words::{footplate_words, unread_words, yardr_place, yardr_words};
 use super::yard::setting_head;
 use super::{Copy, Dismiss, JumpNewest, JumpOldest, Leave};
@@ -373,6 +374,17 @@ impl Footplate {
                 "Land it once the last bead is green.".to_string(),
             );
         }
+        // The first screens' shots stand at their question: the account
+        // needs no posing, and a way's fields are Connect's. A debug
+        // build's alone, as above.
+        #[cfg(debug_assertions)]
+        match std::env::var("FOOTPLATE_SHOT").as_deref() {
+            Ok("welcome-yard") => this.welcome.at = At::Yard,
+            Ok("welcome-connect" | "refusal" | "answered" | "hosted") => {
+                this.welcome.at = At::Connect;
+            }
+            _ => {}
+        }
         // The refusal shot pairs with a yard at an http address off this
         // machine: the way's fields stand open and filled, and pair was
         // pressed, so the refusal is the line under them. A debug build's
@@ -448,8 +460,9 @@ impl Footplate {
         // here and one signed in to (setup-agents-installed), a sign-in open
         // under its row (setup-login), a claude on PATH that is not Claude
         // Code (setup-other), and a Linux box where one cannot be used
-        // (setup-linux); and the first step, waiting for a herdr that comes
-        // by hand (setup-copy). A debug build's alone, as above, and one
+        // (setup-linux); and the first step in its row, waiting for a herdr
+        // that comes by hand (setup-copy) or as herdr is put here
+        // (setup-making). A debug build's alone, as above, and one
         // with a socket: the shots are taken against a fake yard at one.
         #[cfg(all(debug_assertions, unix))]
         if let Ok(state) = std::env::var("FOOTPLATE_SHOT")
@@ -5313,6 +5326,9 @@ impl Footplate {
         if self.agents_shown() {
             return self.step_agents(by, cx);
         }
+        if !self.sheet_open() && self.step_question(by, window, cx) {
+            return;
+        }
         if self.panel.plugin.is_some() && !self.sheet_open() {
             return self.step_panel(by, window, cx);
         }
@@ -5405,6 +5421,26 @@ impl Footplate {
     /// button in the row's head. Elsewhere it does nothing.
     pub(crate) fn dismiss_all(&mut self, cx: &mut Context<Self>) {
         self.change(cx, |m| m.dismiss_all());
+    }
+
+    /// Leaves the fields of a way to a yard, where there is none. Where the
+    /// yard answers under them, it opens, and the line has the keys, as when
+    /// a yard is switched to.
+    pub(crate) fn leave_adding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.yard_said = None;
+        self.adding = None;
+        self.welcome.pairs = None;
+        let answers = self.answers_under_adding();
+        self.answered_while_adding = false;
+        if answers {
+            self.down = None;
+            self.refresh_switch(cx);
+            window.focus(&self.line.focus_handle(cx), cx);
+        } else {
+            window.focus(&self.focus.clone(), cx);
+            self.welcome.hold_again();
+        }
+        cx.notify();
     }
 
     /// Esc leaves what it can: the cheatsheet, the About card, the Feedback
@@ -5545,22 +5581,11 @@ impl Footplate {
         if let Some(first_run) = self.first_run.clone() {
             return first_run.update(cx, |first_run, cx| first_run.leave(cx));
         }
-        // The fields of a way to a yard, where there is none. Where
-        // the yard answers under them, it opens, and the line has the
-        // keys, as when a yard is switched to.
+        // The fields of a way to a yard, where there is none.
         if self.down.is_some() && self.adding.is_some() {
-            self.yard_said = None;
-            self.adding = None;
-            let answers = self.answers_under_adding();
-            self.answered_while_adding = false;
-            if answers {
-                self.down = None;
-                self.refresh_switch(cx);
-                window.focus(&self.line.focus_handle(cx), cx);
-            } else {
-                window.focus(&self.focus.clone(), cx);
-            }
-            cx.notify();
+            return self.leave_adding(window, cx);
+        }
+        if self.leave_question(cx) {
             return;
         }
         if self.declining.take().is_some() {
@@ -6283,8 +6308,8 @@ impl Footplate {
             && !self.answers_under_adding()
     }
 
-    /// "Set up a yard here": the first run begins, where the window said
-    /// there is no yard. The yard goes on being asked for meanwhile, and
+    /// "Make a yard here": the first run begins, where the window asks
+    /// where the yard runs. The yard goes on being asked for meanwhile, and
     /// is followed as soon as it answers, under the first run.
     pub(crate) fn set_up_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pairing || self.first_run.is_some() || !self.sets_up_here() {
@@ -6301,6 +6326,8 @@ impl Footplate {
         }
         self.adding = None;
         self.yard_said = None;
+        // Where the first run is left, the question it began at stands.
+        self.welcome.at = At::Yard;
         let (means, socket, name) = (
             self.means.clone(),
             self.env.socket.clone(),
@@ -6311,6 +6338,13 @@ impl Footplate {
             cx.new(|cx| FirstRun::new(means, &socket, &name, &selection, handle, window, cx));
         cx.subscribe(&first_run, |this, _, ended: &Ended, cx| {
             this.first_run = None;
+            // A yard that was looked for in vain is looked for again after
+            // a while that grows: the one that was just made is there now.
+            if matches!(ended, Ended::Talking { .. }) && this.down.is_some() {
+                let yard = this.yard.clone();
+                this.reopen_anew(Some(&yard), cx);
+                this.opened_first();
+            }
             // The switch stood aside while the first run owned fetching:
             // what it made is read now.
             this.refresh_switch(cx);
@@ -6537,7 +6571,7 @@ impl Footplate {
             return;
         }
         self.shut_menu();
-        let near = adding == Adding::Near;
+        let (near, hosted) = (adding == Adding::Near, adding == Adding::Hosted);
         self.adding = Some(adding);
         self.yard_said = None;
         for field in [
@@ -6555,6 +6589,12 @@ impl Footplate {
             let socket = self.env.socket.to_string_lossy().into_owned();
             self.socket
                 .update(cx, |input, cx| input.set_value(&socket, window, cx));
+        }
+        // The account that is signed in to is at the one edge.
+        if hosted && self.account.is_some() {
+            let edge = self.means.edge.clone();
+            self.address
+                .update(cx, |input, cx| input.set_value(&edge, window, cx));
         }
         window.focus(&self.yard_name.focus_handle(cx), cx);
         cx.notify();
@@ -6715,14 +6755,15 @@ impl Footplate {
 
     /// Enter in a field of a yard, and the button under them: the yard of
     /// this machine is added, the code goes to the yard at the address, or
-    /// the Kratos account is signed in at the edge's origin.
+    /// the account is signed in at the edge's origin. With no yard asked
+    /// for, Enter is the first screen's, in its account's fields.
     pub(crate) fn submit_yard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.adding.clone() {
             Some(Adding::Near) => self.add_near(cx),
             Some(Adding::Far) | Some(Adding::Again(_)) => self.pair(cx),
             Some(Adding::Hosted) | Some(Adding::SignInAgain(_)) => self.sign_in(window, cx),
             Some(Adding::Rename(_)) => self.rename_yard(cx),
-            None => {}
+            None => self.submit_account(window, cx),
         }
     }
 
@@ -6739,9 +6780,13 @@ impl Footplate {
         match self.settings.clone().with_yard(None, yard, None) {
             Ok(settings) => {
                 self.yard_said = None;
+                let first = self.opens_first(cx);
                 self.shut_adding(cx);
                 self.set(settings.opening(&name), cx);
                 self.reopen(cx);
+                if first {
+                    self.opened_first();
+                }
             }
             Err(why) => self.yard_said = Some(why),
         }
@@ -8473,7 +8518,7 @@ impl Footplate {
     /// is seen in whatever list is open and beside the first run, and nothing
     /// but the member's status takes it away. None while the yard is away:
     /// what it last said may be over.
-    fn blocked_rows(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<Div> {
+    pub(crate) fn blocked_rows(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<Div> {
         let Some(model) = self.model.as_ref().filter(|_| self.down.is_none()) else {
             return Vec::new();
         };

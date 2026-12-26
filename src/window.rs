@@ -67,6 +67,7 @@ mod ui;
 mod updates;
 mod views;
 mod waiting;
+mod welcome;
 mod words;
 mod yard;
 mod yards;
@@ -89,6 +90,7 @@ use state::{
     About, Adding, Anchor, ApprovalPairing, Away, CrewAct, EdgeConnecting, Held, MailSeen,
     OperatorBusy, PhoneSteps, Piece, Place, SwitchBusy, SwitchFor, Talk,
 };
+use welcome::Welcome;
 use words::count_words;
 
 /// The application's icon: the macOS frame (assets/footplate-macos.svg)
@@ -376,14 +378,11 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("=", AddYard, Some(SWITCH_CONTEXT)),
         KeyBinding::new("?", ShowKeys, Some(SWITCH_CONTEXT)),
     ]);
-    // The away screen's details open on Enter from anywhere, as on a
-    // click. The binding has no context, as the switcher's keys do, so it
-    // answers while the yard is away and the line is not drawn. It answers
-    // everywhere else too, before the fields and the line take Enter for
-    // themselves; the handler takes it only where no yard was made and no
-    // way's fields are open, and never stops it.
-    cx.bind_keys([KeyBinding::new("enter", AwayDetails, None)]);
-    cx.bind_keys([KeyBinding::new("enter", GoOn, Some(keys::SETUP_CONTEXT))]);
+    cx.bind_keys([
+        KeyBinding::new("enter", GoOn, Some(keys::SETUP_CONTEXT)),
+        KeyBinding::new("enter", GoOn, Some(keys::WELCOME_CONTEXT)),
+        KeyBinding::new("d", AwayDetails, Some(keys::WELCOME_CONTEXT)),
+    ]);
     // A painted page that holds the keys takes Tab and the copy key for
     // itself: the kit's root would move the focus on Tab, or copy for the
     // window, before the page heard either.
@@ -482,8 +481,8 @@ pub struct Footplate {
     /// Why the yard is not there, while it is not.
     down: Option<String>,
     away: Away,
-    /// The away screen's details are open: the socket, the error and the
-    /// hint at yardr status, where no yard was ever made. Closed at first.
+    /// The details are open where the window asks where the yard runs: the
+    /// error and the socket. Closed at first.
     away_details: bool,
     /// The yard answered while a way's fields stood open on the away
     /// screen: the screen and the fields stand until the person leaves
@@ -1028,6 +1027,11 @@ pub struct Footplate {
     /// "Set up a yard here", while it is underway: it stands where the
     /// yard that is not there would, and where its conversation will.
     first_run: Option<Entity<FirstRun>>,
+    /// The first screens, before there is a yard (`welcome.rs`).
+    welcome: Welcome,
+    /// The account that is signed in to there, for this run of footplate:
+    /// no file and no setting holds it.
+    account: Option<crate::api::SignedIn>,
     /// What the first run reaches outside the window with. The switch
     /// reaches out with the same, and so does the top strip.
     means: Means,
@@ -1275,6 +1279,13 @@ impl Footplate {
         let yard_name = field("plantime", window, cx);
         let socket = field("/Users/plantime/.yardr/yard.sock", window, cx);
         let address = field("https://mac.example.net", window, cx);
+        // Whether an account is asked for beside it goes by the address.
+        cx.subscribe(&address, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
         let edge_yard = field("airy", window, cx);
         let code = field("K7QM-2XPD", window, cx);
         let email = field("jo@example.net", window, cx);
@@ -1396,22 +1407,6 @@ impl Footplate {
         Self::on_app_action::<SwitchYards>(window, cx, Self::toggle_switcher);
         // So is the search box's.
         Self::on_app_action::<SearchYard>(window, cx, Self::toggle_search);
-        // Enter for the away screen's details likewise answers from
-        // wherever the focus is, but unlike those it never stops the key:
-        // the fields and the line take Enter beside it, after it.
-        {
-            let (this, handle) = (cx.weak_entity(), window.window_handle());
-            let app: &mut App = cx;
-            app.on_action(move |_: &AwayDetails, cx| {
-                cx.propagate();
-                let this = this.clone();
-                cx.defer(move |cx| {
-                    let _ = handle.update(cx, |_, _, cx| {
-                        this.update(cx, |this, cx| this.away_details_key(cx))
-                    });
-                });
-            });
-        }
         Self::on_app_action::<Yard1>(window, cx, |this, w, cx| this.switch_nth(0, w, cx));
         Self::on_app_action::<Yard2>(window, cx, |this, w, cx| this.switch_nth(1, w, cx));
         Self::on_app_action::<Yard3>(window, cx, |this, w, cx| this.switch_nth(2, w, cx));
@@ -1740,6 +1735,8 @@ impl Footplate {
             edge_connect: None,
             edge_failed: None,
             phone: PhoneSteps::default(),
+            welcome: Welcome::new(cx.focus_handle()),
+            account: None,
             setup_yardmaster: None,
             operator_style: 0,
             operator_about,
@@ -1887,6 +1884,8 @@ impl Render for Footplate {
         self.sync_dialogs(window, cx);
         // A connect to the edge ends with its pane, however that was left.
         self.sync_phone();
+        // The first screens have the keys as they come to stand.
+        self.sync_welcome(window, cx);
         // Agents & you asks yardr as it comes to show, however it came to.
         self.sync_operator(cx);
         // Telemetry's read-only sentence asks whether the web view answers.
@@ -2194,20 +2193,21 @@ impl Render for Footplate {
         // The rail stands on the window's far left whatever shows: the
         // modes answer where a yard's rows are there, and the foot's
         // switcher and settings stay alive while the yard is away.
+        // The first screens stand alone: no rail and no list, until a
+        // conversation opens.
         let height = f32::from(window.viewport_size().height);
-        let root = root.child(self.rail(palette, top, height, cx));
+        let first = self.first_screen(cx);
+        let root = root.children(first.is_none().then(|| self.rail(palette, top, height, cx)));
         // A yard that is away keeps the status row beside the screen,
         // with none of its rows: what they open is not there. Only a
         // yard of this machine has one; one at an address, the one yard
-        // the environment names, and one being set up here have none.
+        // the environment names, and the first screens have none.
         // One that is reconnecting keeps its rows with it, below.
         let beside = match (&self.down, &self.model) {
             (Some(_), _) if self.reconnecting() => None,
             // The Yard view has a column of its own, with the status row.
             (Some(_), _) if self.agents_shown() => None,
-            (Some(_), _)
-                if !matches!(self.switch_for(), SwitchFor::Far) && self.first_run.is_none() =>
-            {
+            (Some(_), _) if !matches!(self.switch_for(), SwitchFor::Far) && first.is_none() => {
                 Some(self.column(div().flex_1(), palette, top, window, cx))
             }
             _ => None,
@@ -2235,7 +2235,7 @@ impl Render for Footplate {
                     Some(self.yard_list(Some(model), palette, top, window, cx))
                 } else if self.pages_shown() {
                     Some(self.pages_column(palette, top, window, cx))
-                } else if whole || self.home_open {
+                } else if whole || self.home_open || first.is_some() {
                     None
                 } else {
                     Some(self.list(model, palette, top, window, cx))
@@ -2313,9 +2313,9 @@ impl Render for Footplate {
             (Some(_), Some(_)) if self.reconnecting() && self.settings_open => {
                 root.child(self.talk_settings(palette, top, cx))
             }
-            (Some(_), Some(model)) if self.reconnecting() && self.first_run.is_some() => root
-                .child(self.list(model, palette, top, window, cx))
-                .children(self.first_run.clone()),
+            (Some(_), _) if let Some(first) = first => {
+                root.child(self.first_pane(first, palette, top, cx))
+            }
             (Some(_), Some(_)) if self.pages_shown() => {
                 root.children(self.pages_view(palette, top, window, cx))
             }
@@ -2324,10 +2324,7 @@ impl Render for Footplate {
                 .child(self.talk(model, palette, window, cx))
                 .children(self.talk_drawer(model, palette, window, cx))
                 .children(self.context_drawer(model, palette, window, cx)),
-            (Some(why), _) => match &self.first_run {
-                Some(first_run) => root.child(first_run.clone()),
-                None => root.child(self.away(why, palette, cx)),
-            },
+            (Some(why), _) => root.child(self.away(why, palette, cx)),
             // The question before stopping stands where the conversation
             // is, and what was there is back once it is answered.
             (None, Some(model)) if self.switch_question.is_some() => root
@@ -2357,11 +2354,11 @@ impl Render for Footplate {
             (None, Some(_)) if self.pages_shown() => {
                 root.children(self.pages_view(palette, top, window, cx))
             }
-            // The yard answers before its first run is over: its rows are
-            // there, and the first run where a conversation will be.
-            (None, Some(model)) if self.first_run.is_some() => root
-                .child(self.list(model, palette, top, window, cx))
-                .children(self.first_run.clone()),
+            // The yard answers before its first run is over, which stands
+            // alone until it is.
+            (None, Some(_)) if let Some(first) = first => {
+                root.child(self.first_pane(first, palette, top, cx))
+            }
             (None, Some(model)) => root
                 .child(self.list(model, palette, top, window, cx))
                 .child(self.talk(model, palette, window, cx))
@@ -41629,6 +41626,12 @@ yardr.dev
     fn the_rail_carries_no_count_while_the_yard_is_away(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (view, cx) = no_yard(dir.path(), cx);
+        // Stopped: where none was made the first screens stand, with no rail.
+        view.update(cx, |v, cx| {
+            v.switch_status =
+                Some(serde_json::from_value(crate::setup::standin::status(false, false)).unwrap());
+            cx.notify();
+        });
         assert!(view.read_with(cx, |v, _| v.model.is_none()));
         assert!(drawn(cx, "rail chat") && drawn(cx, "rail decisions"));
         assert!(!drawn(cx, "rail badge chat") && !drawn(cx, "rail badge decisions"));
@@ -46710,6 +46713,7 @@ yardr.dev
         let token = dir.path().join("footplate/yard-south.token");
         let session = dir.path().join("footplate/yard-south.session");
         let (view, cx) = no_yard(dir.path(), cx);
+        to_connect(cx);
         click_on(cx, "way hosted");
         type_sign_in(
             &view,
@@ -47009,8 +47013,9 @@ yardr.dev
         let token = dir.path().join("footplate/yard-south.token");
         let (view, cx) = no_yard(dir.path(), cx);
 
-        // The fourth way, with the origin, which of the account's
+        // The hosted way, with the origin, which of the account's
         // yards and the account's email and password to type.
+        to_connect(cx);
         click_on(cx, "way hosted");
         assert_eq!(
             view.read_with(cx, |v, _| v.adding.clone()),
@@ -47137,6 +47142,7 @@ yardr.dev
         let edge = Router::start(&far, "kratos-dev-other");
         let file = dir.path().join("footplate/settings.json");
         let (view, cx) = no_yard(dir.path(), cx);
+        to_connect(cx);
         click_on(cx, "way hosted");
 
         far.pair("K7QM-2XPD");
@@ -47173,6 +47179,143 @@ yardr.dev
         assert!(!file.exists());
         assert!(far.pairing_open());
         assert_eq!(far.devices(), [crate::fake::TOKEN]);
+    }
+
+    /// The account is asked for first. A refused sign-in stands under its
+    /// button, in words that name no part of the edge; one that is let in
+    /// is held in memory alone, in no file and in no debug line, and where
+    /// the yard runs is asked next, naming whose it is. A hosted yard is
+    /// then added with no email and no password, at that account's edge
+    /// alone, its session goes into that yard's own file, and its device is
+    /// paired on the same screen, with no rail until it opens.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn an_account_that_is_signed_in_to_first_is_asked_for_no_second_time(cx: &mut TestAppContext) {
+        use crate::fake::{KRATOS_EMAIL, KRATOS_PASSWORD, Router};
+
+        let dir = tempfile::tempdir().unwrap();
+        let far = Yard::start_tcp();
+        a_far_yard_of_jo(&far);
+        let edge = Router::start(&far, "kratos-dev-other");
+        let kept = dir.path().join("footplate");
+        // What every file footplate keeps holds, one after the other.
+        let files = || -> String {
+            let listed = std::fs::read_dir(&kept).into_iter().flatten();
+            let paths = listed.map(|file| file.unwrap().path());
+            paths
+                .map(|path| std::fs::read_to_string(path).unwrap_or_default())
+                .collect()
+        };
+        let (view, cx) = no_yard(dir.path(), cx);
+        view.update(cx, |v, _| v.means.edge = edge.address().to_string());
+        let sign_in = |cx: &mut VisualTestContext, password: &str| {
+            view.update_in(cx, |v, window, cx| {
+                v.email
+                    .update(cx, |input, cx| input.set_value(KRATOS_EMAIL, window, cx));
+                v.password
+                    .update(cx, |input, cx| input.set_value(password, window, cx));
+            });
+            click_on(cx, "welcome sign in");
+            // It has left its field before the edge answers.
+            view.read_with(cx, |v, cx| assert_eq!(v.password.read(cx).value(), ""));
+        };
+
+        edge.delay_logins(Duration::from_millis(100));
+        sign_in(cx, "not-the-password");
+        wait(cx, "that the sign-in failed", |cx| {
+            drawn(cx, "welcome said")
+        });
+        let said = ui::measured_text("welcome said").0;
+        assert!(said.starts_with("The sign-in failed: "), "{said}");
+        assert!(
+            !said.contains("not-the-password") && !said.to_lowercase().contains("kratos"),
+            "{said}"
+        );
+        assert!(bounds_of(cx, "welcome said").top() >= bounds_of(cx, "welcome sign in").bottom());
+        assert!(drawn(cx, "welcome email") && !beside(cx));
+        view.read_with(cx, |v, _| assert!(v.account.is_none()));
+
+        sign_in(cx, KRATOS_PASSWORD);
+        wait(cx, "where the yard runs", |cx| drawn(cx, "way here"));
+        assert_eq!(
+            ui::measured_text("welcome step").0,
+            format!("2 of 3 · signed in as {KRATOS_EMAIL}")
+        );
+        let session = view.read_with(cx, |v, cx| {
+            assert_eq!(v.email.read(cx).value(), "");
+            let signed = v.account.clone().unwrap();
+            assert!(!format!("{signed:?}").contains(&signed.session));
+            signed.session
+        });
+        assert!(session.starts_with("kratos-test-session-"), "{session}");
+        assert!(!files().contains(&session));
+
+        // A hosted yard, at the account's edge: which of its yards is all
+        // that is asked. At another address its session is not for, the
+        // email and the password are.
+        click_on(cx, "welcome connect");
+        click_on(cx, "way hosted");
+        let address = |cx: &mut VisualTestContext, to: &str| {
+            view.update_in(cx, |v, window, cx| {
+                v.address
+                    .update(cx, |input, cx| input.set_value(to, window, cx));
+            });
+            frames(cx);
+        };
+        view.read_with(cx, |v, cx| {
+            assert_eq!(v.address.read(cx).value(), edge.address());
+            assert_eq!(v.hosted_label(cx), "Open")
+        });
+        assert!(drawn(cx, "yard yard") && drawn(cx, "yard sign in"));
+        assert!(!drawn(cx, "yard email") && !drawn(cx, "yard password"));
+        address(cx, "https://edge.example.net");
+        view.read_with(cx, |v, cx| assert_eq!(v.hosted_label(cx), "Sign in"));
+        assert!(drawn(cx, "yard email") && drawn(cx, "yard password"));
+        click_on(cx, "yard sign in");
+        assert!(yard_said(&view, cx).starts_with("An email is wanted:"));
+        assert!(!files().contains(&session));
+
+        address(cx, edge.address());
+        view.read_with(cx, |v, cx| assert_eq!(v.hosted_label(cx), "Open"));
+        assert!(!drawn(cx, "yard email"));
+        view.update_in(cx, |v, window, cx| {
+            v.yard_name
+                .update(cx, |input, cx| input.set_value("south", window, cx));
+        });
+        click_on(cx, "yard sign in");
+        wait(cx, "the pairing asked for", |cx| {
+            yard_said(&view, cx).starts_with(&format!("Signed in as {KRATOS_EMAIL}: now pair"))
+        });
+        // The same session, in the yard's own file and in no other.
+        assert_eq!(
+            yard::read_session(&kept.join("yard-south.session")).unwrap(),
+            session
+        );
+        let settings = std::fs::read_to_string(kept.join("settings.json")).unwrap();
+        assert!(settings.contains(KRATOS_EMAIL) && !settings.contains(&session));
+        assert!(!files().contains(KRATOS_PASSWORD));
+        frames(cx);
+        assert!(drawn(cx, "way hosted") && drawn(cx, "yard code") && !beside(cx));
+
+        far.pair("K7QM-2XPD");
+        let qr = format!("{}#K7QM-2XPD#airy#{}", edge.address(), far.channel_public());
+        view.update_in(cx, |v, window, cx| {
+            v.code
+                .update(cx, |input, cx| input.set_value(&qr, window, cx));
+        });
+        click_on(cx, "yard pair");
+        wait(cx, "the hosted yard", |cx| {
+            // Nothing of a yard stands beside a screen before it opens.
+            assert!(!drawn(cx, "welcome pane") || !drawn(cx, "rail"));
+            texts(&view, cx) == ["From afar."]
+        });
+        assert_eq!(open_yard(&view, cx), "south");
+        assert!(drawn(cx, "rail") && drawn(cx, "rows"));
+        assert!(
+            edge.last_request().contains("X-Edge-Yard: airy\r\n"),
+            "{}",
+            edge.last_request()
+        );
     }
 
     /// A hosted yard whose session the edge no longer knows is signed in
@@ -47973,8 +48116,8 @@ yardr.dev
     }
 
     /// A window with nothing at this run's socket and no settings kept:
-    /// the first screen, once it says there is no yard. On Windows there is
-    /// no socket to look at, and it says so at once.
+    /// the first screen, once there is known to be no yard. On Windows there
+    /// is no socket to look at, and it says so at once.
     fn no_yard<'a>(
         dir: &std::path::Path,
         cx: &'a mut TestAppContext,
@@ -47989,10 +48132,36 @@ yardr.dev
                 v.down.as_deref().is_some_and(|why| {
                     why.starts_with("No yard: nothing answers")
                         || why.starts_with("This system has no yard of its own")
-                })
+                }) && !v.switch_reading
             })
         });
+        frames(cx);
         (view, cx)
+    }
+
+    /// From the first screen past the account, to where the yard runs.
+    fn past_account(cx: &mut VisualTestContext) {
+        assert!(drawn(cx, "welcome email") && !drawn(cx, "way here"));
+        click_on(cx, "welcome not now");
+        assert!(drawn(cx, "way here"));
+    }
+
+    /// From the first screen to the ways to a yard that exists, which on
+    /// Windows are the first screen.
+    fn to_connect(cx: &mut VisualTestContext) {
+        if cfg!(unix) {
+            past_account(cx);
+            click_on(cx, "welcome connect");
+        }
+        assert!(drawn(cx, "way far") && drawn(cx, "way hosted"));
+    }
+
+    /// Whether anything of a yard's window is drawn: the rail with its
+    /// tiles, or a list.
+    fn beside(cx: &mut VisualTestContext) -> bool {
+        ["rail", "rail chat", "settings", "rows", "switch start"]
+            .into_iter()
+            .any(|part| drawn(cx, part))
     }
 
     /// Windows has no yard of this machine: the first screen says so, and
@@ -48061,7 +48230,9 @@ yardr.dev
         a_second_yard_of_jo(&second);
         let (view, cx) = no_yard(dir.path(), cx);
         assert_eq!(view.read_with(cx, |v, _| v.away), Away::Trying);
-        assert!(drawn(cx, "away why"));
+        assert!(!drawn(cx, "away why") && !beside(cx));
+        to_connect(cx);
+        assert!(!beside(cx));
         // The ways, and nothing asked until one is taken.
         assert!(drawn(cx, "way near") && drawn(cx, "way far") && drawn(cx, "way hosted"));
         assert!(!drawn(cx, "yard name") && !drawn(cx, "yard pair"));
@@ -48090,9 +48261,18 @@ yardr.dev
             view.read_with(cx, |v, cx| v.yard_name.read(cx).value().to_string()),
             "second home"
         );
-        // Esc leaves the fields, and the window is as it was.
+        // Esc leaves the fields, and then goes back a screen at a time, to
+        // the first and no further.
         cx.simulate_keystrokes("escape");
         assert_eq!(adding(&view, cx), None);
+        assert!(drawn(cx, "way near") && !drawn(cx, "yard name"));
+        cx.simulate_keystrokes("escape");
+        assert!(drawn(cx, "way here") && !drawn(cx, "way near"));
+        cx.simulate_keystrokes("escape");
+        assert!(drawn(cx, "welcome email") && !drawn(cx, "way here"));
+        cx.simulate_keystrokes("escape");
+        assert!(drawn(cx, "welcome email"));
+        to_connect(cx);
         assert!(!settings_open(&view, cx));
         assert!(view.read_with(cx, |v, _| v.down.is_some()));
 
@@ -48128,6 +48308,7 @@ yardr.dev
             settings::Yard::near("second home", second.socket().to_str().unwrap())
         );
         assert_eq!(kept.open, "second home");
+        assert!(drawn(cx, "rail chat") && drawn(cx, "rows"));
         // The line has the keys, as after a switch.
         cx.simulate_input("hello");
         assert_eq!(typed(&view, cx), "hello");
@@ -48239,6 +48420,7 @@ yardr.dev
             v.means = means;
             v.name = name.to_string();
         });
+        past_account(cx);
         click_on(cx, "way here");
         at_step(&view, cx, firstrun::Step::Agents);
         (view, cx, program)
@@ -48323,6 +48505,7 @@ yardr.dev
         let (view, cx) = no_yard(dir.path(), cx);
         view.update(cx, |v, _| v.means = means);
 
+        past_account(cx);
         click_on(cx, "way here");
         at_step(&view, cx, Step::Agents);
         assert_eq!(std::fs::read(bin.join("herdr")).unwrap(), file);
@@ -48380,6 +48563,7 @@ yardr.dev
         let (view, cx) = no_yard(dir.path(), cx);
         view.update(cx, |v, _| v.means = means);
 
+        past_account(cx);
         click_on(cx, "way here");
         wait(cx, "the installer's words", |cx| {
             setup_said(&view, cx).ends_with("It said: no curl")
@@ -48409,7 +48593,7 @@ yardr.dev
         // still asked for.
         cx.simulate_keystrokes("escape");
         assert!(view.read_with(cx, |v, _| v.first_run.is_none()));
-        assert!(drawn(cx, "way here") && drawn(cx, "away why"));
+        assert!(drawn(cx, "way here") && !drawn(cx, "setup column"));
         assert_eq!(view.read_with(cx, |v, _| v.away), Away::Trying);
     }
 
@@ -48433,6 +48617,7 @@ yardr.dev
         let (view, cx) = no_yard(dir.path(), cx);
         view.update(cx, |v, _| v.means = means);
 
+        past_account(cx);
         click_on(cx, "way here");
         at_step(&view, cx, Step::Ready);
         frames(cx);
@@ -48613,6 +48798,12 @@ yardr.dev
             ui::measured_text("setup count").0,
             "Sign in to one agent to go on."
         );
+
+        // Back is the question before, and Enter is its button.
+        cx.simulate_keystrokes("escape");
+        assert!(drawn(cx, "way here") && step_of(&view, cx).is_none());
+        cx.simulate_keystrokes("enter");
+        at_step(&view, cx, firstrun::Step::Agents);
     }
 
     /// Two agents signed in to, one after the other: the first runs the
@@ -48902,16 +49093,14 @@ yardr.dev
         standin::answers(&program, "doctor", 0, &doctor);
         let (view, cx) = no_yard(dir.path(), cx);
         view.update(cx, |v, _| v.means = means);
-        assert!(
-            drawn(cx, "way here")
-                && drawn(cx, "way near")
-                && drawn(cx, "way far")
-                && drawn(cx, "way hosted")
-        );
-        assert!(!drawn(cx, "setup step"));
+        assert!(!beside(cx));
+        past_account(cx);
+        assert!(!drawn(cx, "setup step") && !beside(cx));
 
         click_on(cx, "way here");
         at_step(&view, cx, Step::Agents);
+        assert_eq!(ui::measured_text("setup number").0, "3 of 3");
+        assert!(!beside(cx));
         for row in ["claude", "codex", "agy", "copilot"] {
             assert!(drawn(cx, &format!("setup row {row}")), "{row}");
         }
@@ -49041,9 +49230,12 @@ yardr.dev
             view.read_with(cx, |v, _| v.down.is_none() && v.model.is_some())
         });
         assert!(view.read_with(cx, |v, _| v.first_run.is_some()));
+        // It answers, and the first run stands alone all the same.
+        frames(cx);
+        assert!(drawn(cx, "setup go on") && !beside(cx));
 
         // The yardmaster comes up on a screen of its harness's that asks for
-        // something: the list beside the step names it, its Screen opens in
+        // something: a line over the step names it, its Screen opens in
         // the first run's place, and Esc goes back to the step.
         near.answer(
             "SessionScreen",
@@ -49051,7 +49243,7 @@ yardr.dev
         );
         assert!(!drawn(cx, "blocked yardmaster"));
         crew_status(&near, 21, "blocked");
-        wait(cx, "the yardmaster named beside the step", |cx| {
+        wait(cx, "the yardmaster named over the step", |cx| {
             drawn(cx, "blocked yardmaster") && drawn(cx, "setup go on")
         });
         click_on(cx, "blocked screen yardmaster");
@@ -49119,20 +49311,35 @@ yardr.dev
         // The line has the keys.
         cx.simulate_input("hello");
         assert_eq!(typed(&view, cx), "hello");
+        // The rail and the list came with the conversation, and stay while
+        // the yard is lost and looked for again.
+        assert!(drawn(cx, "rail chat") && drawn(cx, "rows"));
+        near.stop();
+        wait(cx, "the yard lost", |cx| {
+            view.read_with(cx, |v, _| v.reconnecting())
+        });
+        frames(cx);
+        assert!(drawn(cx, "rail chat") && drawn(cx, "rows"));
+        assert!(!drawn(cx, "welcome pane"));
     }
 
     /// A home that has a yard already, which does not run: the first run
     /// creates nothing over it and asks nothing of it again. It starts the
     /// yard and opens its yardmaster's conversation, by the name the yard
-    /// has for it.
+    /// has for it. The account was signed in to on the way, so that the
+    /// phone's steps begin after it.
     #[cfg(unix)]
     #[gpui::test]
     fn a_yard_that_is_there_and_stopped_is_started_and_not_created_again(cx: &mut TestAppContext) {
+        use crate::fake::{KRATOS_EMAIL, KRATOS_PASSWORD, Router};
         use crate::setup::standin;
         use firstrun::Step;
 
         let dir = tempfile::tempdir().unwrap();
-        let (means, program, _) = stand_in_means(dir.path());
+        let far = Yard::start_tcp();
+        let edge = Router::start(&far, "kratos-dev-other");
+        let (mut means, program, _) = stand_in_means(dir.path());
+        means.edge = edge.address().to_string();
         let mut doctor = standin::doctor_ready();
         doctor["yard"] = json!(true);
         standin::answers(&program, "doctor", 0, &doctor);
@@ -49140,7 +49347,13 @@ yardr.dev
         standin::answers(&program, "up", 0, &json!({"up": true, "parts": []}));
         let (view, cx) = no_yard(dir.path(), cx);
         view.update(cx, |v, _| v.means = means);
-        click_on(cx, "way here");
+        // The email has the keys as the window opens.
+        cx.simulate_input(KRATOS_EMAIL);
+        cx.simulate_keystrokes("tab");
+        cx.simulate_input(KRATOS_PASSWORD);
+        cx.simulate_keystrokes("enter");
+        wait(cx, "where the yard runs", |cx| drawn(cx, "way here"));
+        cx.simulate_keystrokes("enter");
         at_step(&view, cx, Step::Start);
         assert!(!drawn(cx, "setup row claude"));
         assert!(setup_said(&view, cx).starts_with("This machine has a yard already"));
@@ -49181,6 +49394,7 @@ yardr.dev
         });
         to_decisions(&view, cx);
         click_on(cx, "row pairing");
+        assert!(drawn(cx, "phone done account") && !drawn(cx, "phone account"));
         click_on(cx, "phone later");
         assert_eq!(
             open_row(&view, cx),
@@ -50089,6 +50303,9 @@ yardr.dev
         assert!(view.read_with(cx, |v, _| v.yard_is_stopped()));
         assert!(drawn(cx, "switch start"));
         assert!(view.read_with(cx, |v, _| !v.sets_up_here()));
+        // Its own screen, beside the rail, and no first one.
+        assert!(drawn(cx, "away lead") && drawn(cx, "rail"));
+        assert!(!drawn(cx, "welcome pane"));
 
         // The home holds no yard: status exits 2, and the first screen
         // offers setting one up first.
@@ -50103,7 +50320,8 @@ yardr.dev
             settled(&view, cx) && view.read_with(cx, |v, _| v.switch_noyard)
         });
         assert!(view.read_with(cx, |v, _| !v.yard_is_stopped()));
-        assert!(drawn(cx, "way here"));
+        assert!(!drawn(cx, "away lead"));
+        past_account(cx);
         view.read_with(cx, |v, _| {
             assert!(
                 v.down.as_ref().unwrap().starts_with("No yard"),
@@ -50113,51 +50331,91 @@ yardr.dev
         });
     }
 
-    /// Where no yard was ever made, the screen says so in one plain
-    /// sentence, with no socket, no error and no yardr command in it; the
-    /// socket, the error and the hint hide under details, shut at first.
-    /// "Set up a yard here" is the first way, and the screen names the
-    /// yard with its short why.
+    /// Where no yard was ever made the window asks one question a screen,
+    /// with no socket, no error and no yardr command on it: they hide under
+    /// details, shut at first, at the foot of where the yard runs, which `d`
+    /// opens too. In the smallest window every button is in view or scrolls
+    /// into it, and Tab reaches the controls.
     #[cfg(unix)]
     #[gpui::test]
-    fn no_yard_made_here_says_so_plainly_with_its_details_shut(cx: &mut TestAppContext) {
+    fn no_yard_made_here_asks_one_question_a_screen_with_its_details_shut(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (view, cx) = no_yard(dir.path(), cx);
-        assert!(view.read_with(cx, |v, _| v.sets_up_here()));
-        let lead = view.read_with(cx, |v, _| v.away_lead(v.down.as_ref().unwrap()));
-        assert_eq!(lead, "No yard has been made here yet — set one up.");
+        let opened: Rc<RefCell<Vec<String>>> = Rc::default();
+        let pages = opened.clone();
+        view.update(cx, |v, _| {
+            assert!(v.sets_up_here());
+            v.means.open = Rc::new(move |url, _| pages.borrow_mut().push(url.to_string()));
+        });
+        // Scrolls `scroll` until `part` is whole inside it.
+        let reach = |cx: &mut VisualTestContext, part: &str| {
+            let view = bounds_of(cx, "welcome scroll");
+            for by in [4000., -120., -120., -120., -120., -120., -4000.] {
+                scroll_on(cx, "welcome scroll", gpui::point(px(0.), px(by)));
+                frames(cx);
+                let at = bounds_of(cx, part);
+                if at.top() >= view.top() && at.bottom() <= view.bottom() {
+                    assert!(at.left() >= view.left() && at.right() <= view.right());
+                    return;
+                }
+            }
+            panic!("{part} does not scroll into {view:?}");
+        };
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(418.)));
+        frames(cx);
+        assert_eq!(ui::measured_text("welcome step").0, "1 of 3");
+        // The button and the way past it are in view as it opens.
+        let ends = |cx: &mut VisualTestContext| {
+            let [scroll, button, past] = ["welcome scroll", "welcome sign in", "welcome not now"]
+                .map(|part| bounds_of(cx, part));
+            assert!(
+                button.bottom() <= scroll.bottom()
+                    && past.top() >= scroll.bottom()
+                    && past.bottom() <= px(418.),
+                "{scroll:?} {button:?} {past:?}"
+            );
+        };
+        ends(cx);
+        reach(cx, "welcome make account");
+        // An account is made in the browser, and the screen stays.
+        assert!(!drawn(cx, "welcome making"));
+        click_on(cx, "welcome make account");
+        assert_eq!(*opened.borrow(), ["https://my.yardr.dev/signup"]);
+        assert!(drawn(cx, "welcome making") && drawn(cx, "welcome email"));
+
+        // Tab goes from the email to the password, whose Enter signs in.
+        view.update_in(cx, |v, window, cx| {
+            window.focus(&v.email.focus_handle(cx), cx)
+        });
+        cx.simulate_keystrokes("tab");
+        cx.simulate_input("half-typed");
+        view.read_with(cx, |v, cx| {
+            assert_eq!(v.password.read(cx).value(), "half-typed")
+        });
+        cx.simulate_keystrokes("enter");
+        assert_eq!(
+            ui::measured_text("welcome said").0,
+            "An email is wanted: the account to sign in as."
+        );
+        // Which is scrolled to, over the way past it.
+        frames(cx);
+        let [scroll, said] = ["welcome scroll", "welcome said"].map(|part| bounds_of(cx, part));
         assert!(
-            !lead.contains("yard.sock") && !lead.contains("os error") && !lead.contains("yardr"),
-            "{lead}"
+            said.top() >= scroll.top() && said.bottom() <= scroll.bottom(),
+            "{scroll:?} {said:?}"
         );
-        assert!(drawn(cx, "away lead") && drawn(cx, "away why"));
-        // Shut at first: the line, but neither the error nor the socket.
-        assert!(drawn(cx, "away details"));
-        assert!(!drawn(cx, "away details why"));
-        assert!(!drawn(cx, "away details place"));
-        // The four ways, setting one up first.
-        assert!(
-            drawn(cx, "way here")
-                && drawn(cx, "way near")
-                && drawn(cx, "way far")
-                && drawn(cx, "way hosted")
-        );
-        let (here, near, far) = (
-            bounds_of(cx, "way here"),
-            bounds_of(cx, "way near"),
-            bounds_of(cx, "way far"),
-        );
-        assert!(
-            here.top() <= near.top() + px(2.)
-                && here.top() <= far.top() + px(2.)
-                && here.left() <= near.left(),
-            "{here:?} {near:?} {far:?}"
-        );
-        // The screen names the yard with its short why.
-        assert_eq!(away_why(&view, cx), "this machine · nothing answers");
-        // A click opens the details: the error and the socket, as they
-        // stood on the screen before.
-        click_on(cx, "away details");
+        ends(cx);
+
+        // Past it, what was typed as a password is gone.
+        past_account(cx);
+        view.read_with(cx, |v, cx| assert_eq!(v.password.read(cx).value(), ""));
+        assert_eq!(ui::measured_text("welcome step").0, "2 of 3");
+        for part in ["way here", "welcome connect", "away details"] {
+            reach(cx, part);
+        }
+        // The details: the error and the socket.
+        assert!(!drawn(cx, "away details why") && !drawn(cx, "away details place"));
+        cx.simulate_keystrokes("d");
         assert!(drawn(cx, "away details why") && drawn(cx, "away details place"));
         view.read_with(cx, |v, _| {
             let why = v.down.as_ref().unwrap();
@@ -50166,31 +50424,78 @@ yardr.dev
             let place = v.client.as_ref().unwrap().place();
             assert!(place.contains("yard.sock"), "{place}");
         });
-    }
+        reach(cx, "away details");
+        click_on(cx, "away details");
+        assert!(!drawn(cx, "away details why"));
 
-    /// Enter opens the details where no yard was made, and shuts them
-    /// again: the line it is typed in is not drawn to take it.
-    #[cfg(unix)]
-    #[gpui::test]
-    fn enter_opens_the_details_where_no_yard_was_made(cx: &mut TestAppContext) {
-        let dir = tempfile::tempdir().unwrap();
-        let (view, cx) = no_yard(dir.path(), cx);
-        assert!(!view.read_with(cx, |v, _| v.away_details));
-        cx.simulate_keystrokes("enter");
-        assert!(view.read_with(cx, |v, _| v.away_details));
-        assert!(drawn(cx, "away details why"));
-        cx.simulate_keystrokes("enter");
-        assert!(!view.read_with(cx, |v, _| v.away_details));
+        reach(cx, "welcome connect");
+        click_on(cx, "welcome connect");
+        for part in ["welcome back", "way near", "way far", "way hosted"] {
+            reach(cx, part);
+        }
+        for (way, submit) in [
+            ("way near", "yard pair"),
+            ("way far", "yard pair"),
+            ("way hosted", "yard sign in"),
+        ] {
+            reach(cx, way);
+            click_on(cx, way);
+            frames(cx);
+            reach(cx, submit);
+        }
 
-        // With the Feedback form open, Enter is its message's, and opens
+        // The hosted form is taller than the 418px window. Every field
+        // and its submit control can be scrolled wholly into view; Tab
+        // walks the fields in order.
+        for part in [
+            "yard name",
+            "yard address",
+            "yard yard",
+            "yard email",
+            "yard password",
+            "yard sign in",
+        ] {
+            reach(cx, part);
+        }
+        reach(cx, "yard name");
+        view.update_in(cx, |v, window, cx| {
+            window.focus(&v.yard_name.focus_handle(cx), cx)
+        });
+        let focused = |cx: &mut VisualTestContext, part: &str| {
+            cx.update(|window, cx| {
+                let v = view.read(cx);
+                match part {
+                    "yard name" => v.yard_name.focus_handle(cx).is_focused(window),
+                    "yard address" => v.address.focus_handle(cx).is_focused(window),
+                    "yard yard" => v.edge_yard.focus_handle(cx).is_focused(window),
+                    "yard email" => v.email.focus_handle(cx).is_focused(window),
+                    "yard password" => v.password.focus_handle(cx).is_focused(window),
+                    _ => false,
+                }
+            })
+        };
+        assert!(focused(cx, "yard name"));
+        for part in ["yard address", "yard yard", "yard email", "yard password"] {
+            cx.simulate_keystrokes("tab");
+            frames(cx);
+            assert!(focused(cx, part), "Tab did not reach {part}");
+        }
+
+        // With the Feedback form open, `d` is its message's, and opens
         // nothing behind it.
+        reach(cx, "welcome back");
+        click_on(cx, "welcome back");
+        assert!(drawn(cx, "way here") && !drawn(cx, "yard name"));
         let posthog = Posthog::start();
-        view.update(cx, |v, _| v.means.feedback = feedback_to(&posthog));
-        click_on(cx, "feedback tile");
-        cx.simulate_keystrokes("enter");
+        view.update_in(cx, |v, window, cx| {
+            v.means.feedback = feedback_to(&posthog);
+            v.show_feedback(window, cx);
+        });
+        frames(cx);
+        cx.simulate_keystrokes("d");
         assert!(!view.read_with(cx, |v, _| v.away_details));
         assert!(posthog.sent().is_empty());
-        assert!(form_of(&view, cx).is_some_and(|(_, _, said)| said.is_some()));
+        assert!(!beside(cx));
     }
 
     /// A yard that is only stopped keeps its words, and offers Start
@@ -50387,6 +50692,7 @@ yardr.dev
         let far = Yard::start_tcp();
         a_far_yard_of_jo(&far);
         let (view, cx) = no_yard(dir.path(), cx);
+        to_connect(cx);
         click_on(cx, "way far");
         assert!(drawn(cx, "yard name") && drawn(cx, "yard address") && drawn(cx, "yard code"));
         assert!(!drawn(cx, "yard socket"));
@@ -50443,6 +50749,7 @@ yardr.dev
         let far = Yard::start_tcp();
         a_far_yard_of_jo(&far);
         let (view, cx) = no_yard(dir.path(), cx);
+        to_connect(cx);
         click_on(cx, "way far");
         far.pair("K7QM-2XPD");
         // The QR's text whole, with its third field empty: a yard reached
@@ -50487,6 +50794,7 @@ yardr.dev
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("footplate/settings.json");
         let (view, cx) = no_yard(dir.path(), cx);
+        to_connect(cx);
         click_on(cx, "way far");
         type_in(
             &view,
@@ -50535,6 +50843,7 @@ yardr.dev
         let address = far.address().to_string();
         far.stop();
         let (view, cx) = no_yard(dir.path(), cx);
+        to_connect(cx);
         click_on(cx, "way far");
         type_in(&view, cx, "droplet", &address, "K7QM-2XPD");
         click_on(cx, "yard pair");
@@ -50611,6 +50920,7 @@ yardr.dev
     fn no_yard_keeps_its_fields_through_a_flap(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let (view, cx) = no_yard(dir.path(), cx);
+        to_connect(cx);
         click_on(cx, "way near");
         cx.simulate_input("second home");
         let near = Yard::start_at(&dir.path().join("yard.sock"));
@@ -50661,6 +50971,7 @@ yardr.dev
         let address = far.address().to_string();
         far.stop();
         let (view, cx) = no_yard(dir.path(), cx);
+        to_connect(cx);
         click_on(cx, "way far");
         type_in(&view, cx, "droplet", &address, "");
         click_on(cx, "yard code");

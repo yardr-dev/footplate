@@ -326,49 +326,65 @@ its store, named by no note, until `yardr store prune`. A yard whose yardr
 is too old for a note with files says so, and the note waits where it was.
 
 **No yard.** Where no yard was ever made at this run's place, the window
-says so in plain words — "No yard has been made here yet — set one up."
-— and the socket, the error and the hint at `yardr status` hide under a
-"details" line, shut at first, which a click or Enter opens. "Set up a
-yard here" is the first of the ways below, and the marked one. Where the
-home holds a yard that is only stopped, it says that instead, and Start
-in the head starts it. Anywhere else it says what is wrong and names
-where it looked. While it is trying, the window tries again, waiting
-longer between tries: trying again starts nothing, and what the head
-reads starts nothing either: `status` starts no server. When the server
-comes back, the conversation that was open is open again.
+asks one question a screen until a conversation opens, with no rail, no
+tiles and no list beside it. Esc goes back a screen, and at the first does
+nothing. While it is not known yet whether there is a yard, it says
+"Looking for the yard".
 
-Under those words the window offers the ways to a yard from there, and
-goes on trying the one that is away meanwhile:
+1. **Sign in to yardr** (`1 of 3`) asks for your account at my.yardr.dev, by
+   its email and password. It reaches your yard from your phone and keeps
+   any hosted yards; a yard on this computer needs none, so "Not now" goes
+   on without it. "Make an account" opens `https://my.yardr.dev/signup` in
+   the browser, and you sign in here afterwards. The sign-in is held in
+   footplate's memory until it quits, in no file and no setting. For a yard on
+   this computer it does little yet: "Use it from your phone" starts past its
+   account, and the yard is still approved on the web page.
+2. **Where should your yard run?** (`2 of 3`) has two rows. "Make a yard
+   here" makes it on this computer: [Setting up a yard
+   here](#setting-up-a-yard-here), whose `3 of 3` is the agents. "Connect"
+   goes to a yard that exists, below. At its foot the socket, the error and
+   the hint at `yardr status` hide under "details", shut at first, which a
+   click or `d` opens.
 
-- **set up a yard here** makes the yard that is not there and starts it:
-  [Setting up a yard here](#setting-up-a-yard-here). It stands under this
-  run's own yard alone, while nothing answers at its socket and no yard is
-  there yet, first of the ways and marked as the one to take: another
-  home's yard and one at an address are not footplate's to make, and one
-  that is only stopped is started from the head instead.
-- **open a yard on this machine** asks for a name and a socket path. This
-  run's socket is filled in; leave it to try this machine's yard, or change
-  it to another home's yard socket (`<its home>/.yardr/yard.sock`). There
-  is no pairing.
-- **pair with a yard at an address** asks for a name, the address and the
-  code its operator reads you. This pairs footplate as a *device* of one
-  user of that yard, as "[A yard at an address](#a-yard-at-an-address)"
-  has it. It is not yardr's peer pairing, which links two yards to each
-  other and stays a command of the terminal.
-- **open a hosted yard** asks for the edge's one origin, which of the
-  account's yards there, and the Kratos account's email and password, in
-  the window. Signing in keeps the session as the device's token is kept,
-  and the road goes on to pairing the device with the code from the ready
-  page, as "[A hosted yard](#a-hosted-yard)" has it.
+Where other yards are listed, "Switch yards" on these screens opens their
+menu. Each of them goes on asking for the yard that is not there: trying
+again starts nothing.
 
-The last three are the settings' own entries, "add a yard of this machine",
+**Connect to a yard that exists** offers three ways, each of which opens its
+fields under its row:
+
+- **Another yard on this computer** asks for a name and a socket path. This
+  run's socket is filled in; change it to another home's yard socket (`<its
+  home>/.yardr/yard.sock`). There is no pairing.
+- **A yard at an address** asks for a name, the address and the code its
+  operator reads you. This pairs footplate as a *device* of one user of that
+  yard, as "[A yard at an address](#a-yard-at-an-address)" has it. It is not
+  yardr's peer pairing, which links two yards to each other and stays a
+  command of the terminal.
+- **A hosted yard** asks for the edge's one origin, which of the account's
+  yards there, and the account's email and password. With an account signed
+  in, the origin is filled in and the email and password are not asked for:
+  the sign-in that is held is used, at the edge it was made at and at no
+  other. The road goes on to pairing the device, on the same screen, as "[A
+  hosted yard](#a-hosted-yard)" has it.
+
+**A yard that is away.** Where the home holds a yard that is only stopped,
+the window says that, and Start in the head starts it. Anywhere else (a yard
+at an address, a device that is not let in, any yard on Windows) it says what
+is wrong and names where it looked. While it is trying, the window tries
+again, waiting longer between tries: trying again starts nothing, and what
+the head reads starts nothing either: `status` starts no server. When the
+server comes back, the conversation that was open is open again. Under those
+words stand the same three ways, as "open a yard on this machine", "pair with
+a yard at an address" and "open a hosted yard".
+
+The three ways are the settings' own entries, "add a yard of this machine",
 "add a yard at an address" and "add a hosted yard", in the same fields with
 the same rules: Enter or the
 button adds the yard to the settings' list and opens it, what keeps it out
-of the list is said under the fields, and Esc leaves them. The ways stand
-under any yard that is away, also one that no longer lets this device in,
-but not in a window of the one yard `FOOTPLATE_YARD` names, which has no
-list to add to. None of these three creates a yard or starts one. Where
+of the list is said under the fields, and Esc leaves them. They are not
+offered in a window of the one yard `FOOTPLATE_YARD` names, which has no
+list to add to. None of the three creates a yard or starts one. Where
 the yard that is away is one at an address, "pair again" stands under the
 ways on their edge, apart from them: it rights the yard that is away,
 where a way opens another. Where
@@ -577,11 +593,12 @@ the device is removed.
 ## A hosted yard
 
 A yard behind the hosted edge, at the edge's one origin, is paired as a
-yard at an address is, with a sign-in first. "open a hosted yard" on the
-[first screen](#what-it-talks-to), or "add a hosted yard" in the settings,
-asks for the origin, which of the account's yards there, and the Kratos
+yard at an address is, with a sign-in first. "A hosted yard" on the
+[first screens](#what-it-talks-to), or "add a hosted yard" in the settings,
+asks for the origin, which of the account's yards there, and the
 account's email and password, in the window: no terminal, and no token
-pasted anywhere. Empty is the account's own yard. Signing in keeps the
+pasted anywhere. An account signed in to on the first screen is not asked for
+again at its own edge. Empty is the account's own yard. Signing in keeps the
 session in a file of the yard's own beside the settings, mode 0600 as the
 device's token is, with the edge's address under it; the settings keep the
 file and the signed-in account, never the session. The road goes on to
@@ -783,7 +800,7 @@ in the head](#starting-and-stopping-the-yard) when the window opens a yard of
 this machine, until it has its yardr for this run of footplate.
 
 **None found.** The switch says so and offers "install yardr"; in the first
-run the press on "Set up a yard here" is that word already. On your word
+run the press on "Make a yard here" is that word already. On your word
 alone, footplate reads `https://yardr.dev/install.sh`, from that
 one host and over TLS, not following it anywhere else, and runs it as a maker's
 installer: from a directory of footplate's own that nobody else can write to,
@@ -811,8 +828,8 @@ own, so it finds and installs none.
 
 ## Setting up a yard here
 
-"Set up a yard here" on the [first screen](#what-it-talks-to) takes a person
-from no yard to talking with the yardmaster, and asks them to type no
+"Make a yard here", where the [first screens](#what-it-talks-to) ask where your
+yard should run, takes a person from no yard to talking with the yardmaster, and asks them to type no
 command. Each step runs the yardr on this machine, with `--json`, and shows
 what it answers; where yardr refuses, its own words are shown. The list of
 commands is yardr's: `docs/setup.md` of its repository, "For a program that
@@ -821,16 +838,16 @@ in, which every command is told (`--home`).
 
 | Step | What is shown | What is run |
 |---|---|---|
-| Getting this computer ready | your press on "Set up a yard here" is the yes to yardr and to herdr, so nothing more is asked: a line for each, "Putting yardr on this computer" and then "yardr is on this computer", with what the installer prints under it. What failed is said in its own words, with "try again". Where yardr names no file for herdr, its row says how it is installed by hand, and the computer is looked at again until it is there | the lookup and the installer [above](#yardr-a-dependency); `yardr doctor --json`; herdr [fetched](#how-a-missing-program-comes); on a Mac without git, `xcode-select --install`, asked once and waited for by nothing |
-| Your agents | the agents on this computer, and under them the ones that are not. You sign in to one or more, install others, and press "Go on". [Below](#your-agents) | `yardr harness login <kind> --json`, answered on its input; on "Go on", `yardr init --harness … --operator … --yardmaster yardmaster --style guide [--model …]`, which creates the yard, and then `yardr up` |
+| Getting this computer ready, in the row "On this computer" | your press on "Make a yard here" is the yes to yardr and to herdr, so nothing more is asked: a line for each, "Putting yardr on this computer" and then "yardr is on this computer", with what the installer prints under it. What failed is said in its own words, with "try again". Where yardr names no file for herdr, its row says how it is installed by hand, and the computer is looked at again until it is there | the lookup and the installer [above](#yardr-a-dependency); `yardr doctor --json`; herdr [fetched](#how-a-missing-program-comes); on a Mac without git, `xcode-select --install`, asked once and waited for by nothing |
+| Your agents (`3 of 3`) | the agents on this computer, and under them the ones that are not. You sign in to one or more, install others, and press "Go on". [Below](#your-agents) | `yardr harness login <kind> --json`, answered on its input; on "Go on", `yardr init --harness … --operator … --yardmaster yardmaster --style guide [--model …]`, which creates the yard, and then `yardr up` |
 | Start the yard | only for a home that has a yard already, which does not run: nothing is created over it, and it has no step for the agents. "start the yard"; what could not be started, each with the one thing to do, in yardr's words | `yardr up` |
 
 Then the first run is gone and the window has the yardmaster's conversation,
 with the keys in its line. A new yard's yardmaster writes first: it greets you
 and asks what you want to hand over, so the first folder and the first piece
 of work are said there. A phone is paired later, from
-[Pair a phone](window.md). "leave" and Esc leave the first run where it
-stands; what was made stays, and taking the way again goes through the steps
+[Pair a phone](window.md). "← Where your yard runs" and Esc go back to that
+screen; what was made stays, and taking the way again goes through the steps
 anew, each of which is safe to repeat.
 
 A missing git keeps nothing back: only a folder that is a git repository
@@ -969,7 +986,7 @@ through a shell:
 | the `yardr` on this machine, by its whole path: `doctor`, `init`, `harness login`, `up`, `edge status`, each with `--json` | the steps above |
 | the `yardr` on this machine, by its whole path: `doctor` (once per run of footplate, for the PATH above; its one login shell with it) and `status` when a yard of this machine is opened, with no click; `up`, `down`, `up --login`, `daemon uninstall` on a click; each with `--json` | [the switch in the head](#starting-and-stopping-the-yard) |
 | a maker's installer that yardr names, on a Mac (Claude Code's `install <version>`) | "Install" on an agent's row |
-| yardr's installer, `https://yardr.dev/install.sh` | "Set up a yard here", or the switch's "install yardr", where there is none |
+| yardr's installer, `https://yardr.dev/install.sh` | "Make a yard here", or the switch's "install yardr", where there is none |
 | your login shell, `$SHELL -l -c 'command -v yardr'`, under a timeout | [looking for yardr](#yardr-a-dependency), where the first three steps found none |
 | `/usr/bin/xcode-select --install`, on a Mac | the first run, once, where git is missing |
 | `notify-send`, on Linux | a [notification](window.md#notifications) |
@@ -1036,8 +1053,8 @@ Yard running. Nothing runs: Yard stopped. Between them, Yard starting
 while it is started, Yard stopping while it is stopped. Where a start could not start
 something, the head says that in yardr's words, with Start to try again.
 Start and Stop are safe to repeat, as `up` and `down` are. Where the home
-holds no yard, the head says No yard, and the first screen offers setting
-one up. Reading the switch starts nothing.
+holds no yard there is no head: the [first screens](#what-it-talks-to) offer
+making one. Reading the switch starts nothing.
 
 A yard that answered in this run and is away now is asked again every few
 seconds, and the window stays as you left it: the mode, whatever stood over

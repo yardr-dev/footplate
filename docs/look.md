@@ -404,7 +404,19 @@ a delivery and put it away, are link words in the meta role, as the run block's
 yard has pruned says `body pruned or unavailable` in the meta role and `faint`;
 a refusal is the card's warn line, in the yard's words.
 
-The first run keeps the rule too. Its head is in the question role with a
+The first run keeps the rule too. Before it stand the first screens, one
+question each and nothing beside them: the step (`1 of 3`) in the meta role and
+`faint`, the head in the question role, a `faint` line under it, in a column in
+the middle of the window. The ways on "Where should your yard run?" and
+"Connect" are rows: the name in the label role, its line in the meta role and
+`faint`, one button at the right, a hairline under each. The one fill is "Sign
+in", then "Make a yard here", which gives its place to the lines of getting
+ready while they run, then the button under a way's open fields. "Not now",
+"Make an account", the way back and `▸ details` are links. "Not now" stands
+under a hairline at the foot, outside what scrolls, so that it is in view in
+the smallest window too.
+
+The agents' screen has its head in the question role with a
 `faint` line under it. On the agents' screen the one fill is "Sign in" on the
 first agent that is here, until one is signed in to; then it is "Go on", with
 its key, and every other "Sign in" and "Install" is a kit outline button.

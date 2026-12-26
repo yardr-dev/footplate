@@ -8,8 +8,8 @@ manual; the [README](../README.md) is the front door.
 footplate runs on Windows (x86_64) against a yard at an address, and against
 no other: a yard of this machine is reached by a unix socket, which Windows
 has not, so the yard is on another machine, or in WSL2. The window offers
-no "yard of this machine", sets none up ("set up a yard here" is not
-there), fetches no yardr, and has no Start or Stop. The entry
+no "yard of this machine", makes none (the first screens and "Make a yard
+here" are not there), fetches no yardr, and has no Start or Stop. The entry
 `this machine`, which the settings always list, cannot be opened: opening it
 says so and offers the other ways, "pair with a yard at an address" and "open a
 hosted yard", which [A yard at an address](yards.md#a-yard-at-an-address) and [A

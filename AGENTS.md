@@ -528,9 +528,10 @@ The window, its state and the yard:
   - `src/window/feedback.rs`: the Feedback form as the kit's `Dialog` (synced
     with `self.feedback` and `self.about` by `sync_dialogs` in `agents.rs`);
     what it sends is `src/feedback.rs`'s.
-  - `src/window/firstrun.rs`: the first run, "Set up a yard here", where the
-    yard will be; each step is a command of the yardr on this machine, made
-    through `src/setup.rs`. `Step::Ready` puts yardr and herdr here with no
+  - `src/window/firstrun.rs`: the first run, "Make a yard here" on
+    `welcome.rs`'s screen; each step is a command of the yardr on this machine,
+    made through `src/setup.rs`. `Step::Ready` draws its lines alone, in that
+    screen's row, and puts yardr and herdr here with no
     press more (`find`, `check`, `herdr`; `put` is every install), and asks a
     Mac's installer for a missing git once (`Means::git`). `Step::Agents` is
     the agents' screen (`agents`, an `agent_row` each, `acts` its right end,
@@ -544,7 +545,8 @@ The window, its state and the yard:
     whose yard is there and stopped. Enter is the filled button
     (`keys::SETUP_CONTEXT`, `GoOn`, `enter`). It ends (`Ended::Talking`) with
     where the yard stands with its edge, which the switch shows, and
-    `chrome.rs`'s `set_up_here` wants the yardmaster's conversation.
+    `chrome.rs`'s `set_up_here` wants the yardmaster's conversation, following
+    the yard anew where it was not found yet.
   - `src/window/invite.rs`: the Teammates pane's Invite form (`n` or the
     head's Invite), floating from its button by `agents.rs`'s `kit_hang`
     (`Footplate::invite`, an `InviteDraft`, over the `invite_name` and
@@ -979,6 +981,20 @@ The window, its state and the yard:
     bead in the rows of that section (`waiting_card` answers for both, so the keys
     and the note are one), and on a yard from before the call the one
     stage-help line stands in its place (`Model::stage_help`).
+  - `src/window/welcome.rs`: what a computer with no yard opens on, a
+    question a screen (`At`: the account, where the yard runs, the ways to one
+    that exists), with no rail and no list until a conversation opens.
+    `first_screen` is the one place that says whether one stands (`First`: a
+    question, the first run from its agents on, or a yard waited for):
+    `src/window.rs`'s `render` leaves the rail and the list out by it and
+    draws `first_pane`. `Footplate::welcome` (a `Welcome`) is where they
+    stand, and `sync_welcome` gives them the keys at each frame's start.
+    `Footplate::account` is the account signed in to there, in memory alone,
+    at `Means::edge`; `account_at` gives it for that edge's address and no
+    other, and `yards.rs`'s `sign_in` then adds a hosted yard with it through
+    `take_in`, the half both ways share. Its device is paired on Connect too
+    (`Welcome::pairs`). A stopped yard, one at an address and Windows have
+    `yards.rs`'s `away` instead.
   - `src/window/words.rs`: the window's words for its rows (what its heads
     and counts say) and the colours that say what waits and for whom.
   - `src/window/yard.rs`: the Yard view's own: `YardEntry` (Providers,
@@ -1733,7 +1749,8 @@ Setup, release and tests:
   lights: the list's head is the band, and a pane that starts there (the
   settings' sheet) stands under an empty one.
 - A first-run step: the command in `src/setup.rs`, the screen in
-  `src/window/firstrun.rs`.
+  `src/window/firstrun.rs`. A question before there is a yard: an `At` in
+  `src/window/welcome.rs`, with its way back in `leave_question`.
 - A setting: `src/settings.rs`, then where it takes effect.
 - A voice rule: a plain function or a `Book` method in `src/voice.rs` with
   its test, and what the stand-in must say for it in `Live` (`src/fake.rs`).

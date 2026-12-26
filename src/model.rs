@@ -903,7 +903,7 @@ impl Mode {
     /// The mode's label, as the rail shows it under its glyph.
     pub fn label(self) -> &'static str {
         match self {
-            Mode::Chat => "Crew",
+            Mode::Chat => "Chat",
             Mode::Decisions => "Decide",
             Mode::Timetable => "Lines",
         }
@@ -15866,7 +15866,7 @@ pub fn line_group_words(group: &crate::api::LineGroup) -> String {
 pub const YARDMASTER: &str = "yardmaster";
 
 /// The line a window says of what it showed as a mail was written, which
-/// `Mail` takes as `on`: the view's name (Line, Build, Context, Crew), then
+/// `Mail` takes as `on`: the view's name (Line, Build, Context, Chat), then
 /// the depot, flow, stage and bead it stood on, each as the yard knows it,
 /// joined by ` · ` with the parts it has none of left out. The yard shows it
 /// behind the sender and decides nothing by it, so a window builds it from
@@ -27183,7 +27183,7 @@ mod tests {
             on_line(&["Line", "yardr", "", "review", "yd-a"]),
             "Line · yardr · review · yd-a"
         );
-        assert_eq!(on_line(&["Crew"]), "Crew");
+        assert_eq!(on_line(&["Chat"]), "Chat");
         assert_eq!(on_line(&["Line", "", ""]), "Line");
         assert_eq!(on_line(&[]), "");
     }
@@ -32066,7 +32066,7 @@ mod tests {
         assert_eq!(Mode::Timetable.step(-1), Mode::Decisions);
         assert_eq!(Mode::Decisions.step(-1), Mode::Chat);
         let labels: Vec<&str> = Mode::ALL.into_iter().map(Mode::label).collect();
-        assert_eq!(labels, ["Crew", "Decide", "Lines"]);
+        assert_eq!(labels, ["Chat", "Decide", "Lines"]);
     }
 
     #[test]

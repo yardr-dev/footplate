@@ -578,7 +578,7 @@ shows it) and `hook-message` (the yard row with a hook delivery's notice read
 whole, as `Read whole` shows it; these two press their control themselves, as
 the script drives no pointer), `weighty-trojan` (a weighty run ask's
 card whose weight line carries a line file's Trojan name, read as
-letters, beside a routine one's), `yard-agents-you` (the Yard view on
+letters, beside a routine one's), `yard-agents-you` (the yard's Config on
 Agents & you, of this machine's yard), `yard-agents-you-member` (that entry
 for a member on this machine), `yard-shell-cards`,
 `yard-shell-cards-confirm`, `yard-shell-cards-on` and
@@ -589,20 +589,20 @@ confirm open, on, and saying its yard is from before the switch),
 an address, the style above it read-only), `yard-switches` (that entry with
 its three switches: Shell cards off, General cards and Upgrade notices on),
 `yard-general-cards-confirm` (General cards off, its confirm open),
-`yard-connection` (the Yard view on
+`yard-connection` (the yard's Config on
 Connection, of this machine's yard), `yard-connection-edge` (that entry
 for that far yard, whose operator is another, so that the list holds
 Agents & you and Connection alone and the head says the window is not its operator, and
 whose help says how a yard behind the edge is entered), `yard-telemetry`
-(the Yard view on Telemetry, on with the install id and the next payload),
+(the yard's Config on Telemetry, on with the install id and the next payload),
 `yard-telemetry-off` (that entry off, with the consent words and Turn on),
-`yard-start-at-login` (the Yard view on Start at login, off, its yardr's
+`yard-start-at-login` (the yard's Config on Start at login, off, its yardr's
 services not installed) and `yard-start-at-login-on` (that entry on, the
 shot's yardr saying both services are installed),
 `pages` (the Pages list, newest first, and its newest page beside it: two
 versions, the current one's page with Open, its image and its file, and a
 comment under them, the view taken as acting as the window's user),
-`pages-crew` (the same window after a click on Crew, sent inside gpui
+`pages-crew` (the same window after a click on Chat, sent inside gpui
 once the page has drawn),
 `pages-held` (the same with the view taken as acting as another user, so that
 Open stands disabled with its line), `pages-edge` (the same yard reached
@@ -705,8 +705,8 @@ in on in its context, the code the yard holds drawn large under its
 question with Copy beside it, and its one option, Done),
 `code-card-address` (that card with a link's address of 85 characters in the
 code's place, which wraps beside its Copy),
-`switcher` (the switcher's
-list open over four yards, one of them away), `switcher-shut` (that
+`switcher` (the yard's
+menu open over four yards, one of them away), `switcher-shut` (that
 list, shut a second after
 it drew as a click outside it shuts it: the scripts drive no pointer, so
 the state asks the window for what the click asks), `switcher-member`
@@ -854,11 +854,11 @@ and a crew member found), `search-done` (that box with a done bead's row
 picked), `search-none` (that box with nothing found and the
 row that looks inside beads), `search-old` (that box over a yard from before
 the call), `agents` (the yardmaster's
-conversation with the rail's foot as an operator's window has it: Yard
-right above the gear, under Feedback's place, with its dot, since the yard says Claude
+conversation with the rail as an operator's window has it, the dot
+on the yard's chip, since the yard says Claude
 Code's sign-in was lost and Codex's 5h window used up; `SHOT_SIZE=624x418`
 shoots it at the window's floor), `agents-pane` (that window with the
-Yard view open in place of the list and the conversation, the open yard's
+yard's Config open in place of the list and the conversation, the open yard's
 head over its list, on its
 "Providers" entry, before the yard's status is read: a band for each provider
 that a group or crew member burns, named by its maker, with each kind's chip
@@ -1361,9 +1361,9 @@ options have no icon, so the program sees to it when it starts
 | `src/window/firstrun.rs` | "set up a yard here": the steps of the first run, drawn where the yard will be |
 | `src/window/edge.rs` | "Use it from your phone", which Pair a phone opens on a yard with no edge: connecting the yard to its edge, the phone's app and the pairing |
 | `src/window/feedback.rs` | the Feedback form over the window: its entry at the rail's foot, its fields, and the send, off the window's thread |
-| `src/window/search.rs` | the search box over the window and the magnifier that opens it: when the yard is asked, what stands in the box, and where each thing found opens |
-| `src/window/agents.rs` | the Yard tile and the operator's pages in the view (the Agents view of the code): Providers, Agent groups and Routing, their shared bands and menus, the group limit switch and route edits |
-| `src/window/yard.rs` | the Yard view's head, listing rule and entry choice, and the Connection pages moved from Settings: the open yard's web view and run base, kept in this machine's settings |
+| `src/window/search.rs` | the search box over the window: when the yard is asked, what stands in the box, and where each thing found opens |
+| `src/window/agents.rs` | the operator's pages in the yard's Config (the Agents view of the code): Providers, Agent groups and Routing, their shared bands and menus, the group limit switch and route edits |
+| `src/window/yard.rs` | the yard's Config: its head, listing rule and entry choice, and the Connection pages moved from Settings: the open yard's web view and run base, kept in this machine's settings |
 | `src/window/providers.rs` | the Providers page of the Agents view, read, with a row's steps asked of the yard: drawn from what the yard's `Providers` call says of its harness kinds, who runs each with the provider it burns, and the models its agent lists, and from what its `ProviderStatus` call says of each provider's plan and usage windows, its paused groups and its lost sign-ins, as plain functions and the bands that draw them |
 | `src/select.rs` | a message's text, drawn as its blocks, and the selection the mouse makes in it |
 | `src/markdown.rs` | the light Markdown a text is drawn with, as plain functions: fenced and inline code, lists one level deep, headings to the third, bold and italic; the rest stays as written |

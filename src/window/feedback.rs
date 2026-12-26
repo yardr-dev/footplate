@@ -197,11 +197,9 @@ impl Footplate {
 
     /// The rail's Feedback, above the settings' gear, where feedback is
     /// offered: its word alone, in the size of the labels under the other
-    /// tiles. The rail's glyphs are the railway's (the lamp, the arm, the
-    /// track), and none of them says a word to yardr's makers, so this has
-    /// none, and takes the height of its label and no more: a tile with a
-    /// glyph would not leave the foot room at the narrowest window, under a
-    /// Mac's title bar, where the foot has a few pixels to spare with this.
+    /// tiles. It opens a form and is no place of the window, so it has no
+    /// icon as those have, and takes the height of its label and no more:
+    /// the foot does not scroll, and what it takes the tiles over it lose.
     pub(crate) fn feedback_tile(
         &self,
         palette: Palette,
@@ -210,13 +208,15 @@ impl Footplate {
         div()
             .id("feedback")
             .debug_selector(|| "feedback tile".to_string())
+            .role(gpui::Role::Button)
+            .aria_label("Send feedback to yardr")
             .w(px(RAIL_TILE))
             .rounded_md()
             .flex()
             .items_center()
             .justify_center()
-            .py_1()
-            .mt_1()
+            .py(px(4.))
+            .mb(px(4.))
             .cursor_pointer()
             .hover(|style| style.bg(palette.hover))
             .when(self.feedback.is_some(), |el| el.bg(palette.open))
@@ -227,6 +227,7 @@ impl Footplate {
                     .debug_selector(|| "feedback tile label".to_string())
                     .flex_none()
                     .text_size(px(RAIL_LABEL))
+                    .line_height(px(12.))
                     .text_color(palette.faint)
                     .child("Feedback"),
             )

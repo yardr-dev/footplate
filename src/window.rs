@@ -704,9 +704,11 @@ pub struct Footplate {
     toast_timer: Option<chrome::ToastTimer>,
     /// Answer buttons and the composer laid out in this frame.
     toast_avoid: std::rc::Rc<RefCell<Vec<gpui::Bounds<Pixels>>>>,
-    /// The switcher's list is shown as a popover at the rail's head: the
-    /// row of it the keys are on.
-    switching: Option<usize>,
+    /// The yard's menu is shown as a popover at the rail's head: the row of
+    /// it the keys are on.
+    switching: Option<yards::SwitchRow>,
+    /// Where that menu's rows stand scrolled.
+    switch_scroll: gpui::ScrollHandle,
     /// The cheatsheet of the open view's keys stands over the window.
     show_keys: bool,
     /// The About card stands over the window, with what the yardr on this
@@ -719,9 +721,9 @@ pub struct Footplate {
     /// What the card, the form or the box held once it is shut, for as long
     /// as its dialog fades.
     dialog_left: std::rc::Weak<RefCell<Option<state::Left>>>,
-    /// The rail's mode icon the pointer stands on, if any: its glyph
+    /// The rail's tile the pointer stands on, if any, by its name: it
     /// brightens, as quiet text does.
-    rail_hover: Option<views::View>,
+    rail_hover: Option<gpui::SharedString>,
     panel: line_view::Panel,
     installed: Vec<Arc<crate::plugins::Plugin>>,
     plugins: plugin_settings::Manager,
@@ -834,7 +836,7 @@ pub struct Footplate {
     /// The Agents view is shown where the conversation is, with its list
     /// column beside it: one yard's, asked for when it opens, so it stands
     /// for a live yard of the operator's alone (`agents_shown`) and never
-    /// with the settings. It is the rail's Agents item, and not the
+    /// with the settings. It is the open yard's Config, and not the
     /// settings' "Agents and you" section.
     agents_open: bool,
     /// The Pages sheet: the pages published for the person, its list and
@@ -877,7 +879,7 @@ pub struct Footplate {
     /// The card whose Activity Decide shows whole, by its key: "Show all"
     /// pressed under it. Another card opened shows its latest alone.
     decide_activity_all: Option<String>,
-    /// The groups of Crew's list folded to their heads, by title: a press
+    /// The groups of Chat's list folded to their heads, by title: a press
     /// on a head turns it. Kept for the run of the window.
     groups_folded: std::collections::HashSet<&'static str>,
     /// The parked bead whose note line `i` asked for in Decide: its band
@@ -1598,6 +1600,7 @@ impl Footplate {
             toast_timer: None,
             toast_avoid: Default::default(),
             switching: None,
+            switch_scroll: gpui::ScrollHandle::new(),
             show_keys: false,
             about: None,
             feedback: None,
@@ -2094,7 +2097,7 @@ impl Render for Footplate {
             .on_action(cx.listener(|this, _: &ChoiceDown, _, cx| this.choice(1, cx)))
             .on_action(
                 cx.listener(|this, _: &Decide, window, cx| match this.switching {
-                    Some(at) => this.switch_nth(at, window, cx),
+                    Some(row) => this.open_switch_row(row, window, cx),
                     // The board's waits banner owns Enter with the focus
                     // on it: no card is open there, and the link opens
                     // the decisions mode, as a click does.
@@ -2183,9 +2186,8 @@ impl Render for Footplate {
         // The rail stands on the window's far left whatever shows: the
         // modes answer where a yard's rows are there, and the foot's
         // switcher and settings stay alive while the yard is away.
-        // Leave room for Work above the three modes and the fixed foot.
-        let compact_rail = window.viewport_size().height < gpui::px(metrics::WINDOW_MIN_H + 64.);
-        let root = root.child(self.rail(palette, top, compact_rail, cx));
+        let height = f32::from(window.viewport_size().height);
+        let root = root.child(self.rail(palette, top, height, cx));
         // A yard that is away keeps the status row beside the screen,
         // with none of its rows: what they open is not there. Only a
         // yard of this machine has one; one at an address, the one yard
@@ -2376,7 +2378,7 @@ impl Render for Footplate {
         // run with it.
         let shown = shown.children(
             self.switching
-                .map(|at| self.switcher(at, palette, window, cx)),
+                .map(|on| self.switcher(on, palette, window, cx)),
         );
         let shown = match &self.image_open {
             Some(open) => shown.child(self.image_layer(open, window, cx)),
@@ -2430,6 +2432,7 @@ mod tests {
         station_node, unread_words, waits_for_seat, with_beads_words, worker_words,
         working_group_words, working_tip, working_words, yardr_place, yardr_words, your_turn_tip,
     };
+    use super::yards::SwitchRow;
     use super::*;
     use crate::api::{Bead, Flow, FlowBead, FlowDepot, FlowStage, Reach};
     use crate::audio::{self, Consent};
@@ -2518,7 +2521,7 @@ mod tests {
         );
     }
 
-    /// The line says whom it writes to, in the pane, as the Crew view has it,
+    /// The line says whom it writes to, in the pane, as Chat has it,
     /// or says the conversation is still being read where who wrote last is
     /// not known; in Build's column it asks what to change, whoever that is.
     #[test]
@@ -3451,7 +3454,7 @@ mod tests {
         wait(cx, "the mail with the images", |_| {
             yard.asked("Mail")
                 == [
-                    json!({"to": "yardmaster", "text": "Paint the fence like this.", "actor": "jo", "on": "Crew",
+                    json!({"to": "yardmaster", "text": "Paint the fence like this.", "actor": "jo", "on": "Chat",
                         "files": [{"hash": HASH, "name": "what was pasted"}, {"hash": HASH, "name": "what was pasted"}]}),
                 ]
         });
@@ -3482,7 +3485,7 @@ mod tests {
         wait(cx, "the mail that is an image only", |_| {
             yard.asked("Mail").last()
                 == Some(
-                    &json!({"to": "yardmaster", "text": "", "actor": "jo", "on": "Crew",
+                    &json!({"to": "yardmaster", "text": "", "actor": "jo", "on": "Chat",
                     "files": [{"hash": HASH, "name": "what was pasted"}]}),
                 )
         });
@@ -3716,7 +3719,7 @@ mod tests {
         wait(cx, "the mail sent", |_| {
             yard.asked("Mail")
                 == [
-                    json!({"to": "yardmaster", "text": "Thanks. Land it.", "actor": "jo", "on": "Crew"}),
+                    json!({"to": "yardmaster", "text": "Thanks. Land it.", "actor": "jo", "on": "Chat"}),
                 ]
         });
         view.read_with(cx, |v, cx| assert_eq!(v.line.read(cx).value(), ""));
@@ -3966,7 +3969,7 @@ mod tests {
         cx.simulate_keystrokes("enter");
         wait(cx, "the note sent", |_| {
             yard.asked("Mail")
-                == [json!({"to": "jo", "text": "A note.", "actor": "jo", "on": "Crew"})]
+                == [json!({"to": "jo", "text": "A note.", "actor": "jo", "on": "Chat"})]
         });
         yard.emit(r#"{"seq": 28, "kind": "mail", "actor": "jo", "data": {"to": "jo", "to_user": true, "text": "A note."}, "at": "2026-10-08T09:40:00Z"}"#);
         wait(cx, "the note shown", |cx| {
@@ -3994,7 +3997,7 @@ mod tests {
         cx.simulate_keystrokes("enter");
         wait(cx, "the answer sent", |_| {
             yard.asked("Mail").last()
-                == Some(&json!({"to": "ada", "text": "Hello ada.", "actor": "jo", "on": "Crew"}))
+                == Some(&json!({"to": "ada", "text": "Hello ada.", "actor": "jo", "on": "Chat"}))
         });
     }
 
@@ -4085,7 +4088,7 @@ mod tests {
         cx.simulate_keystrokes("enter");
         wait(cx, "the answer to the user here", |_| {
             yard.asked("Mail")
-                == [json!({"to": "mckean", "text": "Good.", "actor": "jo", "on": "Crew"})]
+                == [json!({"to": "mckean", "text": "Good.", "actor": "jo", "on": "Chat"})]
         });
         assert_eq!(yard.asked("MailPeer").len(), 1);
 
@@ -7303,7 +7306,7 @@ mod tests {
         cx.simulate_keystrokes("enter");
         wait(cx, "the mail of four lines", |_| {
             yard.asked("Mail")
-                == [json!({"to": "yardmaster", "text": text, "actor": "jo", "on": "Crew"})]
+                == [json!({"to": "yardmaster", "text": text, "actor": "jo", "on": "Chat"})]
         });
         assert_eq!(typed(&view, cx), "");
 
@@ -7337,7 +7340,7 @@ mod tests {
         // One call with the whole text: splitting it is the yard's.
         wait(cx, "the long text sent", |_| {
             yard.asked("Mail")
-                == [json!({"to": "yardmaster", "text": long, "actor": "jo", "on": "Crew"})]
+                == [json!({"to": "yardmaster", "text": long, "actor": "jo", "on": "Chat"})]
         });
         wait(cx, "the line empty", |cx| typed(&view, cx).is_empty());
         assert_eq!(notice(&view, cx), "");
@@ -7381,7 +7384,7 @@ mod tests {
         assert_eq!(attached(&view, cx), []);
         assert_eq!(
             yard.asked("Mail").last(),
-            Some(&json!({"to": "yardmaster", "text": huge, "actor": "jo", "on": "Crew"}))
+            Some(&json!({"to": "yardmaster", "text": huge, "actor": "jo", "on": "Chat"}))
         );
         assert_eq!(yard.asked("Mail").len(), 2);
         assert_eq!(texts(&view, cx).len(), 4);
@@ -11169,7 +11172,7 @@ yardr.dev
         });
         assert!(drawn(cx, "page web"));
         assert_eq!(seen.made.borrow()[0], seen.made.borrow()[1]);
-        // A click back to Crew hides this version. Returning to Pages
+        // A click back to Chat hides this version. Returning to Pages
         // shows the same view, with no new document or process.
         click_on(cx, "rail chat");
         cx.run_until_parked();
@@ -12508,7 +12511,7 @@ yardr.dev
         wait(cx, "the mail with the file", |_| {
             yard.asked("Mail").last()
                 == Some(
-                    &json!({"to": "yardmaster", "text": "the figures", "actor": "jo", "on": "Crew",
+                    &json!({"to": "yardmaster", "text": "the figures", "actor": "jo", "on": "Chat",
                     "files": [{"hash": HASH, "name": "notes.pdf"}]}),
                 )
         });
@@ -12635,7 +12638,7 @@ yardr.dev
         wait(cx, "the mail with the files", |_| {
             yard.asked("Mail").last()
                 == Some(
-                    &json!({"to": "yardmaster", "text": "", "actor": "jo", "on": "Crew", "files": sent}),
+                    &json!({"to": "yardmaster", "text": "", "actor": "jo", "on": "Chat", "files": sent}),
                 )
         });
         assert_eq!(yard.asked("PutBlob").len(), 30);
@@ -13880,11 +13883,15 @@ yardr.dev
             "rail decisions",
             "rail chat",
             "settings",
-            "agents tile",
+            "yard chip",
             "pages tile",
         ] {
             open(cx);
             click_on(cx, tile);
+            if tile == "yard chip" {
+                // The menu alone leaves the screen; its Config opens over it.
+                click_on(cx, "switch config");
+            }
             assert_eq!(overlay_screen(&view, cx), None, "{tile}");
             assert!(!drawn(cx, "screen pane yardmaster"), "{tile}");
         }
@@ -13896,7 +13903,7 @@ yardr.dev
         click_on(cx, "screen close");
         assert!(drawn(cx, "pages rows") && drawn(cx, "pages content"));
         // The Yard view's likewise, whose rows shut it.
-        click_on(cx, "agents tile");
+        open_config(cx);
         open(cx);
         assert!(!drawn(cx, "agents content"));
         click_on(cx, "agents entry connection");
@@ -18209,7 +18216,8 @@ yardr.dev
         let (view, cx) = opened_kept_with(&yard, &file, Some(site.checks(true)), cx);
         // One look at the start, which got no answer: the kept one stands.
         assert_eq!(site.asked(), 1);
-        assert!(drawn(cx, "settings dot"));
+        // The gear's alone: the chip is dotted for the yard, not footplate.
+        assert!(drawn(cx, "settings dot") && !drawn(cx, "yard chip dot"));
         click_on(cx, "settings");
         assert!(drawn(cx, "settings section updates dot"));
         click_on(cx, "settings section updates");
@@ -19036,13 +19044,12 @@ yardr.dev
         assert!(settings_open(&view, cx));
         click_on(cx, "settings back");
         assert!(!settings_open(&view, cx));
-        // So is the Yard view, its tile live: it lists Agents & you and
+        // So is the yard's Config, its row live in the chip's menu: it lists Agents & you and
         // Connection, which need no answer from the yard, and Start at
         // login where the yard is this machine's (never on Windows), under
         // the head of the yard, and opens on the first. A letter typed in
         // Connection's field is text, not a page's key.
-        assert!(drawn(cx, "agents tile"));
-        click_on(cx, "agents tile");
+        open_config(cx);
         assert!(agents_open(&view, cx));
         assert_eq!(
             view.read_with(cx, |v, _| v.yard_entries()),
@@ -20378,7 +20385,7 @@ yardr.dev
         wait(cx, "the typed mail sent", |_| {
             yard.asked("Mail")
                 == [
-                    json!({"to": "yardmaster", "text": "What is left before voice?", "actor": "jo", "on": "Crew"}),
+                    json!({"to": "yardmaster", "text": "What is left before voice?", "actor": "jo", "on": "Chat"}),
                 ]
         });
         let live = talk_to(&view, &voicing, cx);
@@ -20556,7 +20563,7 @@ yardr.dev
         let voicing = Voicing::new();
         voicing.stand_in(&view, cx);
         let mail =
-            |text: &str| json!({"to": "yardmaster", "text": text, "actor": "jo", "on": "Crew"});
+            |text: &str| json!({"to": "yardmaster", "text": text, "actor": "jo", "on": "Chat"});
 
         // No session, an empty box: Voice. Spaces are as empty as nothing,
         // as Enter counts them.
@@ -20642,7 +20649,7 @@ yardr.dev
         wait(cx, "the note sent", |_| yard.asked("Mail").len() == 4);
         assert_eq!(
             yard.asked("Mail").last(),
-            Some(&json!({"to": "jo", "text": "A note to myself.", "actor": "jo", "on": "Crew"}))
+            Some(&json!({"to": "jo", "text": "A note to myself.", "actor": "jo", "on": "Chat"}))
         );
     }
 
@@ -21202,7 +21209,7 @@ yardr.dev
             for target in ["yard chip", "rail chat", "settings"] {
                 let at = bounds_of(cx, target);
                 let wide = match target {
-                    "yard chip" => 40.,
+                    "yard chip" | "settings" => 40.,
                     _ => 52.,
                 };
                 assert!(
@@ -27642,8 +27649,8 @@ yardr.dev
             format!("{SECONDARY}+= · {SECONDARY}+- · {SECONDARY}+0"),
             format!("{SECONDARY}+shift+l"),
         ];
-        // The Yard view's sheet is named as Yard, as its tile says.
-        assert_eq!(KeysView::Agents.name(), "Yard");
+        // The Yard view's sheet is named Config, as its row in the menu is.
+        assert_eq!(KeysView::Agents.name(), "Config");
         for view in [
             KeysView::Switcher,
             KeysView::Settings,
@@ -28419,7 +28426,7 @@ yardr.dev
         wait(cx, "the providers read", |cx| {
             providers_of(&view, cx).is_some() && status_of(&view, cx).is_some()
         });
-        click_on(cx, "agents tile");
+        open_config(cx);
         wait(cx, "the row", |cx| drawn(cx, "providers step codex"));
         assert!(drawn(cx, "providers not in use"));
         assert!(drawn(cx, "providers installs codex"));
@@ -28446,7 +28453,7 @@ yardr.dev
         assert!(!agents_open(&view, cx));
         // Back in the view, the row stands for the open card, and a press
         // opens it again with no second step asked.
-        click_on(cx, "agents tile");
+        open_config(cx);
         wait(cx, "in Decide", |cx| drawn(cx, "providers in decide codex"));
         view.update(cx, |v, cx| {
             v.change(cx, |m| {
@@ -28468,7 +28475,7 @@ yardr.dev
         let confirm =
             |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.providers_confirm.clone());
         let paused = json!([{"group": "builders", "kind": "claude"}]);
-        click_on(cx, "agents tile");
+        open_config(cx);
         wait(cx, "the switch", |cx| {
             drawn(cx, "providers switch claude on")
         });
@@ -28701,7 +28708,7 @@ yardr.dev
         wait(cx, "the reads", |cx| {
             providers_of(&view, cx).is_some() && status_of(&view, cx).is_some()
         });
-        click_on(cx, "agents tile");
+        open_config(cx);
         wait(cx, "the band", |cx| drawn(cx, "providers switch claude on"));
         // No loss is known: the band offers no step of its own.
         assert!(!drawn(cx, "providers step claude"));
@@ -28756,7 +28763,7 @@ yardr.dev
         assert!(!agents_open(&view, cx));
         // Back in the view, the item stands for the open card, and a press
         // opens it with no second step asked.
-        click_on(cx, "agents tile");
+        open_config(cx);
         wait(cx, "the band", |cx| drawn(cx, "providers switch claude on"));
         assert!(view.read_with(cx, |v, _| {
             v.model
@@ -28801,7 +28808,7 @@ yardr.dev
         wait(cx, "the reads", |cx| {
             providers_of(&view, cx).is_some() && status_of(&view, cx).is_some()
         });
-        click_on(cx, "agents tile");
+        open_config(cx);
         wait(cx, "the button", |cx| drawn(cx, "providers step claude"));
         assert!(drawn(cx, "providers cause Anthropic"));
         // The step is at the band's right end, before its ⋯ and its switch;
@@ -28942,7 +28949,7 @@ yardr.dev
         wait(cx, "the providers read", |cx| {
             providers_of(&view, cx).is_some()
         });
-        click_on(cx, "agents tile");
+        open_config(cx);
         wait(cx, "the line", |cx| drawn(cx, "providers unstaged codex"));
         assert!(!drawn(cx, "providers step codex"));
         assert!(!drawn(cx, "providers build codex"));
@@ -28974,7 +28981,7 @@ yardr.dev
         wait(cx, "the reads", |cx| {
             providers_of(&view, cx).is_some() && status_of(&view, cx).is_some()
         });
-        click_on(cx, "agents tile");
+        open_config(cx);
         wait(cx, "the band off", |cx| {
             drawn(cx, "providers switch codex off")
         });
@@ -29236,7 +29243,7 @@ yardr.dev
         cx.run_until_parked();
     }
 
-    /// The box opens by its key and the magnifier from wherever the focus is,
+    /// The box opens by its key and the rail's Search from wherever the focus is,
     /// and each of the ways to shut it gives the focus back and changes
     /// nothing. One dialog stands at a time.
     #[gpui::test]
@@ -29281,7 +29288,7 @@ yardr.dev
             assert_eq!(view.read_with(cx, |v, cx| v.line.read(cx).value()), "");
             assert_eq!(open_row(&view, cx), row);
         }
-        // The magnifier does as the key does.
+        // The rail's Search does as the key does.
         click_on(cx, "search tile");
         assert!(searching(&view, cx));
         cx.simulate_keystrokes("escape");
@@ -29290,7 +29297,7 @@ yardr.dev
         // From the settings and the Pages sheet, which stand when it shuts.
         for (keys, sheet) in [("secondary-,", "settings"), ("secondary-shift-p", "pages")] {
             cx.simulate_keystrokes(keys);
-            for by in ["key", "magnifier"] {
+            for by in ["key", "tile"] {
                 match by {
                     "key" => cx.simulate_keystrokes("secondary-k"),
                     _ => click_on(cx, "search tile"),
@@ -30001,14 +30008,14 @@ yardr.dev
         assert_eq!(yard.asked("Search").len(), 1);
     }
 
-    /// With the yard serving `Providers`, the foot of the rail holds the
-    /// Yard item directly above the gear, Pages above the Yard, and Feedback,
-    /// where it is offered, above Pages: each a label and no glyph, and all inside the narrowest window
-    /// the application opens under the traffic lights of a Mac. The least
-    /// height was raised by what the item takes, no less, so the foot is
-    /// no tighter than it was with Feedback alone.
+    /// The foot of the rail holds the gear alone, 40 a side with no label,
+    /// and Feedback's word over it where that is offered: whole in the
+    /// narrowest window the application opens, under the traffic lights of
+    /// a Mac, with every place over it whole, and in one lower the places
+    /// scroll and the last can be reached.
+    /// The menu fits that window too, and its last row can be reached.
     #[gpui::test]
-    fn the_rail_s_foot_holds_feedback_over_the_yard_right_above_the_gear_and_fits_the_narrowest_window(
+    fn the_rail_s_places_and_its_gear_fit_the_narrowest_window_and_scroll_past_that(
         cx: &mut TestAppContext,
     ) {
         let posthog = Posthog::start();
@@ -30023,128 +30030,109 @@ yardr.dev
         view.update(cx, |v, _| v.means.titlebar = Some(strip));
         cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
 
-        // With no feedback offered the foot is the Yard above the gear.
-        assert!(!drawn(cx, "feedback tile"));
-        let (timetable, providers, gear_alone) = (
-            bounds_of(cx, "rail timetable"),
-            bounds_of(cx, "agents tile"),
+        assert!(!drawn(cx, "feedback tile") && !drawn(cx, "settings label"));
+        let alone = bounds_of(cx, "settings");
+        assert!(
+            (alone.size.width - px(40.)).abs() < px(1.)
+                && (alone.size.height - px(40.)).abs() < px(1.),
+            "the gear is {alone:?}, not 40 a side"
+        );
+        assert!(
+            alone.bottom() <= px(WINDOW_MIN_H),
+            "the gear is {alone:?}: under the window's foot"
+        );
+        view.update(cx, |v, _| v.means.feedback = feedback_to(&posthog));
+        let (feedback, gear, tiles) = (
+            bounds_of(cx, "feedback tile"),
             bounds_of(cx, "settings"),
+            bounds_of(cx, "rail modes"),
         );
+        // Feedback comes in over the gear and does not move it.
+        assert_eq!(gear, alone);
         assert!(
-            (providers.size.width - px(52.)).abs() < px(1.),
-            "the item is {providers:?}, not 52 wide like the others"
-        );
-        assert!(
-            timetable.bottom() <= providers.top()
-                && providers.bottom() <= gear_alone.top() + px(1.),
-            "the foot is out of order: {timetable:?} {providers:?} {gear_alone:?}"
-        );
-        assert!(
-            gear_alone.top() - providers.bottom() < px(8.),
-            "the Yard is not right above the gear: {providers:?} {gear_alone:?}"
-        );
-        let yard_alone = providers;
-        // The magnifier has its place at the head, whole, over the modes.
-        let (chip, search, home) = (
-            bounds_of(cx, "yard chip"),
-            bounds_of(cx, "search tile"),
-            bounds_of(cx, "rail home"),
-        );
-        assert!(
-            chip.bottom() < search.top()
-                && search.bottom() < home.top()
-                && search.size.height >= px(32.),
-            "the head is out of order: {chip:?} {search:?} {home:?}"
-        );
-        assert!(
-            gear_alone.bottom() <= px(WINDOW_MIN_H),
-            "the gear is {gear_alone:?}: under the window's foot"
+            tiles.bottom() <= feedback.top() + px(1.) && feedback.bottom() <= gear.top() + px(1.),
+            "the foot is out of order: {tiles:?} {feedback:?} {gear:?}"
         );
 
-        // With it, Feedback stands over the Yard, which stays right above
-        // the gear, and the foot still fits.
-        view.update(cx, |v, _| v.means.feedback = feedback_to(&posthog));
-        let (timetable, providers, tile, label, gear, pages) = (
-            bounds_of(cx, "rail timetable"),
-            bounds_of(cx, "agents tile"),
-            bounds_of(cx, "feedback tile"),
-            bounds_of(cx, "feedback tile label"),
-            bounds_of(cx, "settings"),
-            bounds_of(cx, "pages tile"),
-        );
-        let rail = bounds_of(cx, "rail");
-        assert!(
-            (tile.size.width - px(52.)).abs() < px(1.),
-            "the tile is {tile:?}, not 52 wide like the others"
-        );
-        assert!(
-            timetable.bottom() <= tile.top()
-                && tile.bottom() <= pages.top() + px(1.)
-                && pages.bottom() <= providers.top() + px(1.)
-                && providers.bottom() <= gear.top() + px(1.),
-            "the foot is out of order: {timetable:?} {tile:?} {pages:?} {providers:?} {gear:?}"
-        );
-        // Directly above: nothing stands between the Yard and the gear but
-        // the margin that parts any two tiles, with Feedback or without.
-        let parted = gear.top() - providers.bottom();
-        assert!(
-            parted < px(8.),
-            "the Yard is not right above the gear: {providers:?} {gear:?}"
-        );
-        // Feedback comes in over the two and moves neither.
-        assert_eq!(providers, yard_alone);
-        assert!(
-            tile.left() <= label.left() && label.right() <= tile.right() + px(1.),
-            "the label leaves its tile: {label:?} {tile:?}"
-        );
-        assert!(
-            rail.left() <= tile.left() && tile.right() <= rail.right() + px(1.),
-            "the tile leaves the rail: {tile:?} {rail:?}"
-        );
-        // The gear has not moved for the tiles above it, and the whole foot
-        // is inside the window, at its least height.
-        assert_eq!(gear.bottom(), gear_alone.bottom());
-        assert!(
-            gear.bottom() <= px(WINDOW_MIN_H),
-            "the gear is {gear:?}: under the window's foot"
-        );
-        // The least height rose by what the item takes, its tile and the
-        // margin that parts it from the one above, and no less: what the
-        // foot has to spare under the gear is what it had at 360 with
-        // Feedback alone, or a little more.
-        // Pages stands between Feedback and the Yard, a word tile as they
-        // are, and raised the least height by one more.
-        for (item, over) in [(providers, pages), (pages, tile)] {
-            let word_tile = item.size.height + (item.top() - over.bottom()).max(px(0.));
+        // The six places are whole between the chip and the foot, each with
+        // its label, drawn tight.
+        for tile in ["search tile", "rail home", "rail timetable", "pages tile"] {
+            let (at, label) = (bounds_of(cx, tile), bounds_of(cx, &format!("{tile} label")));
             assert!(
-                word_tile <= px(metrics::RAIL_WORD_TILE),
-                "the item takes {word_tile:?}, more than the {} the window's height was raised by",
-                metrics::RAIL_WORD_TILE
+                tiles.top() <= at.top()
+                    && at.bottom() <= tiles.bottom()
+                    && label.bottom() <= at.bottom(),
+                "{tile} is not whole at the floor: {at:?} {label:?} {tiles:?}"
             );
         }
-        let base = 360. + 2. * metrics::RAIL_WORD_TILE;
-        assert_eq!(WINDOW_MIN_H, base);
+        // Where more is there than fits, as with a plugin's view, the tiles
+        // scroll under the chip, and the last comes whole into view; the
+        // gear stays at the foot.
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H - 60.)));
+        let (tiles, gear) = (bounds_of(cx, "rail modes"), bounds_of(cx, "settings"));
+        assert!(bounds_of(cx, "pages tile").bottom() > tiles.bottom());
+        cx.simulate_event(gpui::ScrollEvent {
+            position: tiles.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-2000.))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        let pages = bounds_of(cx, "pages tile");
         assert!(
-            (providers.size.height - tile.size.height).abs() < px(1.),
-            "the two word tiles differ: {providers:?} {tile:?}"
+            tiles.top() <= pages.top() && pages.bottom() <= tiles.bottom(),
+            "Pages cannot be scrolled to: {pages:?} {tiles:?}"
         );
+        assert_eq!(bounds_of(cx, "settings"), gear);
+        cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+
+        // The menu, with more yards than the window has room for: inside
+        // the window, and the arrows bring its last row into view.
+        view.update(cx, |v, _| {
+            for n in 0..12 {
+                let yard = settings::Yard::near(&format!("yard {n}"), "/nowhere/yard.sock");
+                v.settings.yards.push(yard);
+            }
+        });
+        click_on(cx, "yard chip");
+        let menu = bounds_of(cx, "switcher");
+        assert!(
+            menu.bottom() <= px(WINDOW_MIN_H) && menu.right() <= px(WINDOW_MIN),
+            "the menu leaves the window: {menu:?}"
+        );
+        let list = bounds_of(cx, "switch list");
+        assert!(bounds_of(cx, "switch add").top() > list.bottom());
+        for _ in 0..20 {
+            cx.simulate_keystrokes("down");
+        }
+        assert_eq!(switching(&view, cx), Some(SwitchRow::Add));
+        let add = bounds_of(cx, "switch add");
+        assert!(
+            list.top() <= add.top() && add.bottom() <= list.bottom() + px(1.),
+            "the menu's last row cannot be reached: {add:?} {list:?}"
+        );
+        assert!(bounds_of(cx, "switch hint").bottom() <= menu.bottom());
     }
 
-    /// The item's one mark is a dot at its corner where a kind in use
-    /// cannot list its models, and no dot where every kind in use can: it
-    /// is read again each time the pane opens, so it follows the yard.
+    /// The yard's chip has a dot at its upper right where a kind in use
+    /// cannot list its models, and Config's row in its menu has one, and
+    /// neither where every kind in use can: it is read again each time the
+    /// pane opens, so it follows the yard. The gear has none of it.
     #[gpui::test]
-    fn the_agents_item_carries_a_dot_where_a_kind_in_use_lists_no_models(cx: &mut TestAppContext) {
+    fn the_chip_and_config_carry_a_dot_where_a_kind_in_use_lists_no_models(
+        cx: &mut TestAppContext,
+    ) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
-        // Every kind in use lists its models: the item is there, quiet.
+        // Every kind in use lists its models: Config is there, with no dot.
         yard.answer("Providers", &providers_answer(""));
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         wait(cx, "the providers read", |cx| {
             providers_of(&view, cx).is_some()
         });
-        assert!(drawn(cx, "agents tile"));
-        assert!(!drawn(cx, "agents tile dot"));
+        click_on(cx, "yard chip");
+        assert!(drawn(cx, "switch config") && !drawn(cx, "switch config dot"));
+        cx.simulate_keystrokes("escape");
+        assert!(!drawn(cx, "yard chip dot"));
         assert_eq!(
             view.read_with(cx, |v, _| v
                 .model
@@ -30158,7 +30146,7 @@ yardr.dev
         // yard's own events or by waiting.
         assert_eq!(yard.asked("Providers"), vec![json!({})]);
         // The yard has no `ProviderStatus`: it was asked with the list and
-        // said so, and nothing of it stands: the item is as it was.
+        // said so, and nothing of it stands: there is no dot still.
         wait(cx, "the status asked", |_| {
             yard.asked("ProviderStatus") == vec![json!({})]
         });
@@ -30168,9 +30156,9 @@ yardr.dev
         }));
 
         // The next read says Codex's agent lists none. Opening the pane asks
-        // again, and the dot comes up at the tile's top right.
+        // again, and the dot comes up at the chip's upper right.
         yard.answer("Providers", &providers_answer("codex: not signed in"));
-        click_on(cx, "agents tile");
+        open_config(cx);
         wait(cx, "the pane's read", |cx| {
             view.read_with(cx, |v, _| {
                 v.model
@@ -30179,22 +30167,21 @@ yardr.dev
             })
         });
         assert_eq!(yard.asked("Providers"), vec![json!({}), json!({})]);
-        assert!(drawn(cx, "agents tile dot"));
-        let (tile, dot) = (
-            bounds_of(cx, "agents tile"),
-            bounds_of(cx, "agents tile dot"),
-        );
+        assert!(drawn(cx, "yard chip dot"));
+        let (chip, dot) = (bounds_of(cx, "yard chip"), bounds_of(cx, "yard chip dot"));
         assert!(
-            tile.left() <= dot.left()
-                && dot.right() <= tile.right()
-                && tile.top() <= dot.top()
-                && dot.bottom() <= tile.bottom(),
-            "the dot leaves its tile: {dot:?} {tile:?}"
+            dot.center().x > chip.center().x && dot.center().y < chip.center().y,
+            "the dot is not at the chip's upper right: {dot:?} {chip:?}"
         );
+        let rail = bounds_of(cx, "rail");
         assert!(
-            dot.center().x > tile.center().x && dot.center().y < tile.center().y,
-            "the dot is not at the tile's top right: {dot:?} {tile:?}"
+            dot.right() <= rail.right() && rail.top() <= dot.top(),
+            "the dot leaves the rail: {dot:?} {rail:?}"
         );
+        assert!(!drawn(cx, "settings dot"));
+        click_on(cx, "yard chip");
+        assert!(drawn(cx, "switch config dot"));
+        cx.simulate_keystrokes("escape");
         assert!(
             dot.size.width < px(10.),
             "the mark is a small dot: {dot:?}, not the modes' badge"
@@ -30241,7 +30228,7 @@ yardr.dev
         let mode = view.read_with(cx, |v, _| v.mode());
         assert_eq!(lit(cx), [mode]);
 
-        click_on(cx, "agents tile");
+        open_config(cx);
         wait(cx, "the pane's read", |_| {
             yard.asked("Providers").len() == 2
         });
@@ -30454,7 +30441,7 @@ yardr.dev
         wait(cx, "the providers read", |cx| {
             providers_of(&view, cx).is_some()
         });
-        click_on(cx, "agents tile");
+        open_config(cx);
         wait(cx, "the pane", |cx| drawn(cx, "providers block OpenAI"));
         assert!(drawn(cx, "agents entry providers"));
         assert!(drawn(cx, "providers pill on 2"));
@@ -30511,8 +30498,8 @@ yardr.dev
         // Nothing needs the person: a provider that gave no answer is not a
         // thing that does, the sign-in being the yard's to say.
         assert_eq!(needing_of(&view, cx), 0);
-        assert!(!drawn(cx, "agents tile dot"));
-        click_on(cx, "agents tile");
+        assert!(!drawn(cx, "yard chip dot"));
+        open_config(cx);
         wait(cx, "the pane", |cx| drawn(cx, "providers block Anthropic"));
         assert!(!drawn(cx, "providers cause Anthropic"));
         assert!(!drawn(cx, "providers status notice"));
@@ -30644,7 +30631,7 @@ yardr.dev
         wait(cx, "the reads", |cx| {
             providers_of(&view, cx).is_some() && status_of(&view, cx).is_some()
         });
-        click_on(cx, "agents tile");
+        open_config(cx);
         wait(cx, "the pane", |cx| drawn(cx, "providers block Anthropic"));
         assert!(drawn(cx, "providers usage opencode"));
         assert!(!drawn(cx, "providers plan Anthropic"));
@@ -30696,7 +30683,7 @@ yardr.dev
         wait(cx, "the reads", |cx| {
             providers_of(&view, cx).is_some() && status_of(&view, cx).is_some()
         });
-        click_on(cx, "agents tile");
+        open_config(cx);
         wait(cx, "the pane", |cx| drawn(cx, "providers cause OpenAI"));
         // At the usual size the name's cell is its frame's width, and at
         // the floor it takes what the line leaves.
@@ -30832,10 +30819,10 @@ yardr.dev
             });
             // The rail's dot, with the view shut.
             assert_eq!(needing_of(&view, cx), 1, "{row}");
-            assert!(drawn(cx, "agents tile dot"), "{row}");
+            assert!(drawn(cx, "yard chip dot"), "{row}");
             assert!(!drawn(cx, "agents rows"), "{row}");
             // The entry's dot, the count and the row, once it is open.
-            click_on(cx, "agents tile");
+            open_config(cx);
             wait(cx, "the pane", |cx| drawn(cx, "providers block Anthropic"));
             assert!(drawn(cx, "agents entry dot"), "{row}");
             assert!(drawn(cx, &format!("providers pill red {red}")), "{row}");
@@ -30877,8 +30864,8 @@ yardr.dev
             providers_of(&view, cx).is_some() && status_of(&view, cx).is_some()
         });
         assert_eq!(needing_of(&view, cx), 0);
-        assert!(!drawn(cx, "agents tile dot"));
-        click_on(cx, "agents tile");
+        assert!(!drawn(cx, "yard chip dot"));
+        open_config(cx);
         wait(cx, "the pane", |cx| drawn(cx, "providers block Anthropic"));
         assert!(!drawn(cx, "agents entry dot"));
         assert!(!drawn(cx, "providers cause OpenAI"));
@@ -30916,12 +30903,12 @@ yardr.dev
         wait(cx, "the reads", |cx| {
             providers_of(&view, cx).is_some() && status_of(&view, cx).is_some()
         });
-        click_on(cx, "agents tile");
+        open_config(cx);
         wait(cx, "the pane", |cx| drawn(cx, "providers block Anthropic"));
         // The 5h window is used up: both dots, and the cause in Anthropic's
         // row, over its line.
         assert_eq!(needing_of(&view, cx), 1);
-        assert!(drawn(cx, "agents tile dot"));
+        assert!(drawn(cx, "yard chip dot"));
         assert!(drawn(cx, "agents entry dot"));
         assert!(drawn(cx, "providers cause Anthropic"));
         assert!(drawn(cx, "providers window claude 0 0"));
@@ -30985,7 +30972,7 @@ yardr.dev
             yard.asked("ProviderStatus").len() > asked
         });
         wait(cx, "the answer", |cx| needing_of(&view, cx) == 1);
-        assert!(drawn(cx, "agents tile dot"));
+        assert!(drawn(cx, "yard chip dot"));
         assert!(drawn(cx, "providers cause OpenAI"));
         // Only the status was asked: the list of providers runs the yard's
         // agents, and is asked as it was, when the yard was read whole and
@@ -31036,7 +31023,7 @@ yardr.dev
                 && status_of(&view, cx).is_some()
                 && groups_of(&view, cx).is_some()
         });
-        click_on(cx, "agents tile");
+        open_config(cx);
         click_on(cx, "agents entry groups");
         wait(cx, "the bands", |cx| {
             drawn(cx, "agents group builders switch on")
@@ -31192,7 +31179,7 @@ yardr.dev
         assert_eq!(view.read_with(cx, |v, _| v.agents_failed.clone()), None);
         // Back on the page, a refusal again; esc shuts its popover and the
         // view stays.
-        click_on(cx, "agents tile");
+        open_config(cx);
         wait(cx, "the page", |cx| agents_open(&view, cx));
         if agents_entry(&view, cx) != YardEntry::Groups {
             click_on(cx, "agents entry groups");
@@ -31990,7 +31977,7 @@ yardr.dev
                         .is_some_and(|model| model.user_names().contains(&long_user))
                 })
         });
-        click_on(cx, "agents tile");
+        open_config(cx);
         click_on(cx, "agents entry groups");
         wait(cx, "the bands", |cx| {
             drawn(cx, "agents group builders switch on")
@@ -32484,7 +32471,7 @@ yardr.dev
                 && status_of(&view, cx).is_some()
                 && groups_of(&view, cx).is_some()
         });
-        click_on(cx, "agents tile");
+        open_config(cx);
         wait(cx, "the answer", |cx| {
             view.read_with(cx, |v, _| {
                 v.model
@@ -32626,7 +32613,7 @@ yardr.dev
         cx.simulate_keystrokes("escape");
         assert!(!agents_open(&view, cx));
         assert_eq!(agents_entry(&view, cx), YardEntry::Groups);
-        click_on(cx, "agents tile");
+        open_config(cx);
         assert!(agents_open(&view, cx));
         assert_eq!(agents_entry(&view, cx), YardEntry::Groups);
         assert!(drawn(cx, "agents group builders"));
@@ -32642,7 +32629,7 @@ yardr.dev
         yard.answer("Groups", r#"{"result": []}"#);
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         wait(cx, "the groups read", |cx| groups_of(&view, cx).is_some());
-        click_on(cx, "agents tile");
+        open_config(cx);
         click_on(cx, "agents entry groups");
         assert_eq!(agents_entry(&view, cx), YardEntry::Groups);
         assert!(drawn(cx, "agents groups none"));
@@ -32660,7 +32647,7 @@ yardr.dev
                 v.model.as_ref().is_some_and(|m| m.groups_unserved())
             })
         });
-        click_on(cx, "agents tile");
+        open_config(cx);
         click_on(cx, "agents entry groups");
         assert!(drawn(cx, "agents too old"));
         assert!(!drawn(cx, "agents groups none"));
@@ -32702,7 +32689,7 @@ yardr.dev
         wait(cx, "the reads", |cx| {
             groups_of(&view, cx).is_some() && routes_of(&view, cx).is_some()
         });
-        click_on(cx, "agents tile");
+        open_config(cx);
         wait(cx, "the view", |cx| drawn(cx, "agents entry routing"));
         // The stages stand under the entry only while it shows.
         assert!(!drawn(cx, "agents stage new"));
@@ -32822,7 +32809,7 @@ yardr.dev
         );
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         wait(cx, "the routes read", |cx| routes_of(&view, cx).is_some());
-        click_on(cx, "agents tile");
+        open_config(cx);
         wait(cx, "the view", |cx| drawn(cx, "agents entry routing"));
         click_on(cx, "agents entry routing");
         assert!(drawn(cx, "agents routes none"));
@@ -32927,7 +32914,7 @@ yardr.dev
         wait(cx, "the reads", |cx| {
             groups_of(&view, cx).is_some() && routes_of(&view, cx).is_some()
         });
-        click_on(cx, "agents tile");
+        open_config(cx);
         wait(cx, "the view", |cx| drawn(cx, "agents entry routing"));
         click_on(cx, "agents entry routing");
         wait(cx, "the bands", |cx| drawn(cx, "agents route r-10"));
@@ -33054,8 +33041,8 @@ yardr.dev
             &frame_routes_answer(json!([{"group": "builders", "state": "takes"}])),
         );
         click_on(cx, "agents entry routing");
-        click_on(cx, "agents tile");
-        click_on(cx, "agents tile");
+        cx.simulate_keystrokes("escape");
+        open_config(cx);
         wait(cx, "builders takes", |cx| {
             drawn(cx, "agents plain a plain task: \u{2192} builders")
         });
@@ -33093,7 +33080,7 @@ yardr.dev
         wait(cx, "the reads", |cx| {
             groups_of(&view, cx).is_some() && routes_of(&view, cx).is_some()
         });
-        click_on(cx, "agents tile");
+        open_config(cx);
         wait(cx, "the view", |cx| drawn(cx, "agents entry routing"));
         click_on(cx, "agents entry routing");
         wait(cx, "the bands", |cx| drawn(cx, "agents route r-10"));
@@ -33403,7 +33390,7 @@ yardr.dev
         wait(cx, "the reads", |cx| {
             groups_of(&view, cx).is_some() && routes_of(&view, cx).is_some()
         });
-        click_on(cx, "agents tile");
+        open_config(cx);
         wait(cx, "the view", |cx| drawn(cx, "agents entry routing"));
         click_on(cx, "agents entry routing");
         wait(cx, "the only route", |cx| drawn(cx, "agents route r-only"));
@@ -33484,7 +33471,7 @@ yardr.dev
         yard.answer("Routes", &routes.to_string());
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         wait(cx, "the reads", |cx| routes_of(&view, cx).is_some());
-        click_on(cx, "agents tile");
+        open_config(cx);
         wait(cx, "the view", |cx| drawn(cx, "agents entry routing"));
         click_on(cx, "agents entry routing");
         wait(cx, "the bands", |cx| drawn(cx, "agents route r-10"));
@@ -33558,7 +33545,7 @@ yardr.dev
         yard.answer("Providers", &providers_answer("codex: not signed in"));
         cx.simulate_keystrokes("escape");
         assert!(!agents_open(&view, cx));
-        click_on(cx, "agents tile");
+        open_config(cx);
         wait(cx, "the read again", |_| yard.asked("Providers").len() == 3);
         wait(cx, "the notice gone", |cx| {
             view.read_with(cx, |v, _| {
@@ -33608,8 +33595,8 @@ yardr.dev
         // A window used up is one thing, and the dot; the group paused is
         // none.
         assert_eq!(needing_of(&view, cx), 1);
-        assert!(drawn(cx, "agents tile dot"));
-        click_on(cx, "agents tile");
+        assert!(drawn(cx, "yard chip dot"));
+        open_config(cx);
         wait(cx, "the pane", |cx| {
             drawn(cx, "providers need used up claude 5h")
         });
@@ -33644,7 +33631,7 @@ yardr.dev
         assert_eq!(typed(&view, cx), "ha");
         // The pane holds the keys: nothing typed goes to a line that is
         // not in view. Esc goes back, and the line has them again.
-        click_on(cx, "agents tile");
+        open_config(cx);
         assert!(agents_open(&view, cx));
         // Its list starts with the open yard's head: the dot, the name and
         // how it is reached, and no line saying the window is not the
@@ -33725,17 +33712,18 @@ yardr.dev
         cx.simulate_input("lt");
         assert_eq!(typed(&view, cx), "halt");
 
-        // The item shuts what it opened, as the gear does.
-        click_on(cx, "agents tile");
+        // Its row in the chip's menu opens it, and leaves it open where it
+        // stands: the menu shuts either way, and esc shuts the view.
+        open_config(cx);
         assert!(agents_open(&view, cx));
-        click_on(cx, "agents tile");
-        assert!(!agents_open(&view, cx));
-        click_on(cx, "agents tile");
+        open_config(cx);
+        assert!(agents_open(&view, cx));
+        assert_eq!(switching(&view, cx), None);
         cx.simulate_keystrokes("escape");
         assert!(!agents_open(&view, cx));
 
-        // Its key opens it and shuts it again, as the item does, wherever
-        // the focus is; esc shuts what the key opened.
+        // Its key opens it and shuts it again, wherever the focus is; esc
+        // shuts what the key opened.
         cx.simulate_keystrokes("secondary-shift-y");
         assert!(agents_open(&view, cx));
         cx.simulate_keystrokes("secondary-shift-y");
@@ -33747,13 +33735,20 @@ yardr.dev
         cx.simulate_input("!");
         assert_eq!(typed(&view, cx), "halt!");
 
-        // Each item at the foot goes straight to either of the others,
-        // by click or by key. Only the last one holds the window.
+        // Each sheet goes straight to either of the others, by click or by
+        // key. Only the last one holds the window.
         let foot = [
             ("pages tile", "secondary-shift-p"),
-            ("agents tile", "secondary-shift-y"),
+            ("switch config", "secondary-shift-y"),
             ("settings", "secondary-,"),
         ];
+        // Config is a row of the chip's menu.
+        let press = |cx: &mut VisualTestContext, item: &str| {
+            if item == "switch config" {
+                click_on(cx, "yard chip");
+            }
+            click_on(cx, item);
+        };
         let showing = |cx: &mut VisualTestContext, item: &str| {
             let open = view.read_with(cx, |v, _| {
                 [v.pages_shown(), v.agents_shown(), v.settings_open]
@@ -33765,9 +33760,9 @@ yardr.dev
                 if other == tile {
                     continue;
                 }
-                click_on(cx, tile);
+                press(cx, tile);
                 showing(cx, tile);
-                click_on(cx, other);
+                press(cx, other);
                 showing(cx, other);
                 cx.simulate_keystrokes("escape");
                 cx.simulate_keystrokes(key);
@@ -33783,7 +33778,7 @@ yardr.dev
                 let next = super::views::View::Mode(m.step(1));
                 assert_eq!(view.read_with(cx, |v, _| v.rail_view()), mode);
                 for target in [mode.clone(), next.clone()] {
-                    click_on(cx, tile);
+                    press(cx, tile);
                     showing(cx, tile);
                     click_on(cx, &format!("rail {}", target.name()));
                     assert!(!view.read_with(cx, |v, _| v.sheet_open()));
@@ -33798,8 +33793,8 @@ yardr.dev
                 }
             }
         }
-        // Each sheet keeps its place, and Crew its draft and focus.
-        click_on(cx, "agents tile");
+        // Each sheet keeps its place, and Chat its draft and focus.
+        open_config(cx);
         click_on(cx, "agents entry connection");
         click_on(cx, "settings");
         click_on(cx, "settings section appearance");
@@ -33808,15 +33803,15 @@ yardr.dev
         assert_eq!(typed(&view, cx), "halt!!");
         click_on(cx, "settings");
         assert!(drawn(cx, "look auto"));
-        click_on(cx, "agents tile");
+        open_config(cx);
         assert_eq!(agents_entry(&view, cx), YardEntry::Connection);
         click_on(cx, "agents entry providers");
         click_on(cx, "rail decisions");
 
         // A yard that goes away leaves it standing: the list holds what
         // needs no answer from the yard, and the view falls to the first of
-        // it where its own entry went. The tile stays live, with no dot.
-        click_on(cx, "agents tile");
+        // it where its own entry went. The chip has no dot.
+        open_config(cx);
         assert!(agents_open(&view, cx));
         assert_eq!(agents_entry(&view, cx), YardEntry::Providers);
         view.update(cx, |v, cx| {
@@ -33839,19 +33834,19 @@ yardr.dev
         assert_eq!(agents_entry(&view, cx), YardEntry::AgentsYou);
         assert!(drawn(cx, "agents entry agents-you") && !drawn(cx, "agents entry providers"));
         click_on(cx, "agents entry connection");
-        assert!(drawn(cx, "view address") && !drawn(cx, "agents tile dot"));
+        assert!(drawn(cx, "view address") && !drawn(cx, "yard chip dot"));
         // Its keys are the fields' then: a letter typed is no page's key.
         cx.simulate_input("g");
         assert_eq!(view.read_with(cx, |v, _| v.agents_band.clone()), None);
-        // The tile shuts it and opens it again, the yard still away.
-        click_on(cx, "agents tile");
+        // Its key shuts it, and the menu opens it again, the yard still away.
+        cx.simulate_keystrokes("secondary-shift-y");
         assert!(!agents_open(&view, cx));
-        click_on(cx, "agents tile");
+        open_config(cx);
         assert!(agents_open(&view, cx));
         assert!(drawn(cx, "view address"));
     }
 
-    /// The tile stands for every window, and the operator's entries for
+    /// Config stands for every window, and the operator's entries for
     /// the operator on a yard that serves the call: a window that is not
     /// the operator's asks nothing and lists Agents & you and Connection
     /// alone, and a yard from before the call, which says it has no such
@@ -33866,7 +33861,9 @@ yardr.dev
         yard.answer("Settings", r#"{"result": {"operator": "mckean"}}"#);
         yard.answer("Providers", &providers_answer("codex: not signed in"));
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
-        assert!(drawn(cx, "settings") && drawn(cx, "agents tile"));
+        click_on(cx, "yard chip");
+        assert!(drawn(cx, "settings") && drawn(cx, "switch config"));
+        cx.simulate_keystrokes("escape");
         assert!(providers_of(&view, cx).is_none());
         assert_eq!(yard.asked("Providers"), Vec::<Value>::new());
         // Its key opens the view on Agents & you, the first of the
@@ -33919,7 +33916,7 @@ yardr.dev
         assert!(drawn(cx, "view address") && drawn(cx, "run address"));
         cx.simulate_keystrokes("escape");
         assert!(!agents_open(&view, cx));
-        click_on(cx, "agents tile");
+        open_config(cx);
         assert!(agents_open(&view, cx));
         cx.simulate_keystrokes("escape");
         assert_eq!(yard.asked("Providers"), Vec::<Value>::new());
@@ -33975,7 +33972,7 @@ yardr.dev
             wait(cx, "the yard away", |cx| {
                 settled(&view, cx) && view.read_with(cx, |v, _| v.down.is_some())
             });
-            click_on(cx, "agents tile");
+            open_config(cx);
             assert!(agents_open(&view, cx));
             assert_eq!(
                 view.read_with(cx, |v, _| v.yard_entries()),
@@ -35445,12 +35442,12 @@ yardr.dev
     }
 
     /// On request the yardmaster's conversation takes the list's
-    /// place, in a column of 300 pixels beside the line: the one the Crew
+    /// place, in a column of 300 pixels beside the line: the one Chat's
     /// view draws, read as it is there, with a composer that asks what to
     /// change. What is typed in it goes to the yardmaster as mail, and what
     /// the yardmaster writes back is shown and marked read there. The line
     /// holds the yardmaster's draft while the column stands: it goes with
-    /// the column and comes back with it, and Crew has it too. List gives
+    /// the column and comes back with it, and Chat has it too. List gives
     /// the list of lines back. Where the window is too narrow for the column
     /// none is drawn and the pane has the width, which is the drawing's
     /// floor at the window's minimum.
@@ -35485,7 +35482,7 @@ yardr.dev
         let pane = bounds_of(cx, "flow build");
         assert_eq!(pane.left(), column.right());
         assert_eq!(pane.right(), px(1200.));
-        // The conversation is the yardmaster's, as the Crew view has it: its
+        // The conversation is the yardmaster's, as Chat has it: its
         // mail, read once for both, and what it is for under its head.
         wait(cx, "the yardmaster's mail", |cx| {
             texts(&view, cx) == ["Shall I land it?"]
@@ -35564,7 +35561,7 @@ yardr.dev
 
         // What is typed stays in the yardmaster's draft with the column: the
         // window narrowed past it has none and an empty line, and wide
-        // again has it back. Crew opens the same conversation with it.
+        // again has it back. Chat opens the same conversation with it.
         cx.simulate_input("Mind the hotfix flow too");
         click_on(cx, "build chat");
         assert_eq!(beside(&view, cx), (true, false, false));
@@ -35594,7 +35591,7 @@ yardr.dev
         assert_eq!(typed(&view, cx), "Mind the hotfix flow too");
         assert_eq!(placeholder(&view, cx), "Write to yardmaster");
         // The conversation is the one, and is read no more for being shown
-        // in Crew than in the column.
+        // in Chat than in the column.
         assert_eq!(yard.asked("Conversation").len(), reads);
         click_on(cx, "rail timetable");
         wait(cx, "Build again", |cx| drawn(cx, "build stage new"));
@@ -35602,7 +35599,7 @@ yardr.dev
         assert_eq!(typed(&view, cx), "Mind the hotfix flow too");
 
         // Exiting edit mode restores the line list. the yardmaster's conversation
-        // is the Crew view's alone again, and what is typed stays its draft.
+        // is Chat's alone again, and what is typed stays its draft.
         click_on(cx, "exit line edit");
         wait(cx, "the flow's list", |cx| drawn(cx, "flow strip default"));
         assert_eq!(beside(&view, cx), (false, false, false));
@@ -35889,7 +35886,7 @@ yardr.dev
             view.read_with(cx, |v, _| v.model.as_ref().unwrap().building())
         };
         assert!(building(&view, cx));
-        click_on(cx, "agents tile");
+        open_config(cx);
         assert!(agents_open(&view, cx));
         assert_eq!(view.read_with(cx, |v, _| v.keys_view()), KeysView::Agents);
         // Tab walks the Providers bands first, then goes on to the next
@@ -40680,26 +40677,25 @@ yardr.dev
             pane >= px(289.),
             "the pane is {pane:?} wide at the narrowest window, not the 290 it keeps"
         );
-        // The chip, the modes in order, the gear: each under the
-        // last, each within the rail. The chip is 40 a side; the tiles
-        // are 52 wide, with their labels under their glyphs.
+        // The chip, then the tiles in order, each under the last, each
+        // within the rail, with the gear at the foot. The chip and the gear
+        // are 40 a side; the tiles are 52 wide, with their labels under
+        // their glyphs.
         let mut tops = Vec::new();
         for target in [
             "yard chip",
             "search tile",
+            "rail home",
             "rail chat",
             "rail decisions",
             "rail timetable",
+            "pages tile",
             "settings",
         ] {
+            // The tiles scroll here; the foot does not go with them.
             let at = bounds_of(cx, target);
             match target {
-                "search tile" => assert!(
-                    (at.size.width - px(52.)).abs() < px(1.)
-                        && at.bottom() <= bounds_of(cx, "rail home").top(),
-                    "{target} is {at:?}, not over Work"
-                ),
-                "yard chip" => assert!(
+                "yard chip" | "settings" => assert!(
                     (at.size.width - px(40.)).abs() < px(1.)
                         && (at.size.height - px(40.)).abs() < px(1.),
                     "{target} is {at:?}, not 40 a side"
@@ -40711,7 +40707,7 @@ yardr.dev
                     );
                     let label = bounds_of(cx, &format!("{target} label"));
                     assert!(
-                        label.top() > at.top() + px(28.)
+                        label.top() > at.top() + px(24.)
                             && label.bottom() <= at.bottom() + px(1.)
                             && at.left() <= label.left()
                             && label.right() <= at.right() + px(1.),
@@ -40723,7 +40719,9 @@ yardr.dev
                 rail.left() <= at.left() && at.right() <= rail.right() + px(1.),
                 "{target} leaves the rail: {at:?} {rail:?}"
             );
-            tops.push(at.top());
+            if target != "settings" {
+                tops.push(at.top());
+            }
         }
         assert!(
             tops.windows(2).all(|pair| pair[0] < pair[1]),
@@ -40757,6 +40755,26 @@ yardr.dev
         assert!(settings_open(&view, cx));
         cx.simulate_keystrokes("secondary-,");
         assert!(!settings_open(&view, cx));
+    }
+
+    /// The count of the rail's `mode` stands right of its icon, whose
+    /// bounds it does not meet, at the head of its tile and inside the
+    /// rail.
+    fn badge_clears_its_icon(cx: &mut VisualTestContext, mode: &str) {
+        let (rail, tile) = (
+            bounds_of(cx, "rail"),
+            bounds_of(cx, &format!("rail {mode}")),
+        );
+        let icon = bounds_of(cx, &format!("rail {mode} glyph"));
+        let badge = bounds_of(cx, &format!("rail badge {mode}"));
+        assert!(
+            icon.right() <= badge.left() && badge.right() < rail.right(),
+            "the {mode} badge covers its icon or leaves the rail: {badge:?} {icon:?} {rail:?}"
+        );
+        assert!(
+            badge.top() < icon.center().y && (badge.top() - tile.top()).abs() < px(2.),
+            "the {mode} badge stands off its tile's head: {badge:?} {tile:?}"
+        );
     }
 
     /// A stand-in for what a Mac's window does with a gesture on its top
@@ -40839,7 +40857,14 @@ yardr.dev
             "the rail is {rail:?}, not 64 wide"
         );
         let mut last = bounds_of(cx, "yard chip").bottom();
-        for target in ["rail chat", "rail decisions", "rail timetable", "settings"] {
+        for target in [
+            "search tile",
+            "rail chat",
+            "rail decisions",
+            "rail timetable",
+            "pages tile",
+            "settings",
+        ] {
             let at = bounds_of(cx, target);
             assert!(at.top() >= last, "{target} stands over the last: {at:?}");
             assert!(
@@ -41066,16 +41091,9 @@ yardr.dev
         assert!(drawn(cx, "rail badge chat"));
         assert!(drawn(cx, "rail badge decisions"));
         assert!(!drawn(cx, "rail badge timetable"));
-        // Each badge stands at its tile's top right, on the glyph's
-        // corner.
+        // Each badge stands at its icon's upper right and covers none of it.
         for mode in ["chat", "decisions"] {
-            let tile = bounds_of(cx, &format!("rail {mode}"));
-            let badge = bounds_of(cx, &format!("rail badge {mode}"));
-            assert!(
-                (badge.top() - tile.top()).abs() < px(1.)
-                    && (tile.right() - badge.right()).abs() < px(1.),
-                "the {mode} badge stands off its glyph's corner: {badge:?} {tile:?}"
-            );
+            badge_clears_its_icon(cx, mode);
         }
         // With beads to move alone there is no badge and the dock has no
         // number, whether Decide is open or not. Keep this as another step
@@ -41188,13 +41206,7 @@ yardr.dev
         wait(cx, "the timetable's badge", |cx| {
             drawn(cx, "rail badge timetable")
         });
-        let tile = bounds_of(cx, "rail timetable");
-        let badge = bounds_of(cx, "rail badge timetable");
-        assert!(
-            (badge.top() - tile.top()).abs() < px(1.)
-                && (tile.right() - badge.right()).abs() < px(1.),
-            "the badge stands off its tile's corner: {badge:?} {tile:?}"
-        );
+        badge_clears_its_icon(cx, "timetable");
         // Opening Timetable clears it, and keeps what was seen. The
         // clearing is read from the model, as the reconnecting counts are.
         to_timetable(&view, cx);
@@ -43142,7 +43154,14 @@ yardr.dev
         view.read_with(cx, |v, _| v.waiting)
     }
 
-    fn switching(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Option<usize> {
+    /// Opens the yard's Config as the pointer does: the chip, then its row in
+    /// the menu.
+    fn open_config(cx: &mut VisualTestContext) {
+        click_on(cx, "yard chip");
+        click_on(cx, "switch config");
+    }
+
+    fn switching(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Option<SwitchRow> {
         view.read_with(cx, |v, _| v.switching)
     }
 
@@ -43856,7 +43875,7 @@ yardr.dev
         // its kind, and its state, in a popover to the right of the
         // rail's head.
         click_on(cx, "yard chip");
-        assert_eq!(switching(&view, cx), Some(0));
+        assert_eq!(switching(&view, cx), Some(SwitchRow::Yard(0)));
         assert!(drawn(cx, "switcher"));
         assert!(drawn(cx, "switch this machine") && drawn(cx, "switch far"));
         assert!(drawn(cx, "switch dot this machine") && drawn(cx, "switch dot far"));
@@ -43909,7 +43928,7 @@ yardr.dev
             open_row(&view, cx),
             Some(Selected::Conversation("yardmaster".into()))
         );
-        assert_eq!(switching(&view, cx), Some(0));
+        assert_eq!(switching(&view, cx), Some(SwitchRow::Yard(0)));
         // A click on a row opens that yard, and it is the one to open at
         // the next start.
         click_on(cx, "switch second home");
@@ -43928,9 +43947,12 @@ yardr.dev
         // The switcher's key opens the list on the open yard; the arrows
         // move and stop at its ends, esc leaves it, Enter opens.
         cx.simulate_keystrokes("secondary-y");
-        assert_eq!(switching(&view, cx), Some(1));
+        assert_eq!(switching(&view, cx), Some(SwitchRow::Yard(1)));
+        cx.simulate_keystrokes("up");
+        assert_eq!(switching(&view, cx), Some(SwitchRow::Yard(0)));
+        // Over the yards is Config, the first row.
         cx.simulate_keystrokes("up up");
-        assert_eq!(switching(&view, cx), Some(0));
+        assert_eq!(switching(&view, cx), Some(SwitchRow::Config));
         cx.simulate_keystrokes("escape");
         assert_eq!(switching(&view, cx), None);
         assert_eq!(texts(&view, cx), ["From the second home."]);
@@ -43939,7 +43961,7 @@ yardr.dev
         // them, and the release that follows is no click on anything.
         assert!(line_focused(&view, cx));
         click_on(cx, "yard chip");
-        assert_eq!(switching(&view, cx), Some(1));
+        assert_eq!(switching(&view, cx), Some(SwitchRow::Yard(1)));
         assert!(!line_focused(&view, cx));
         let popover = bounds_of(cx, "switcher");
         let outside = gpui::point(popover.right() + px(24.), popover.top() + px(100.));
@@ -43953,7 +43975,7 @@ yardr.dev
         // That press is the list's alone: the gear under it opens no
         // settings.
         click_on(cx, "yard chip");
-        assert_eq!(switching(&view, cx), Some(1));
+        assert_eq!(switching(&view, cx), Some(SwitchRow::Yard(1)));
         click_on(cx, "settings");
         assert_eq!(switching(&view, cx), None);
         assert!(!settings_open(&view, cx));
@@ -43961,7 +43983,7 @@ yardr.dev
         // So is a press on the chip, which is outside the list too: it
         // shuts the list, and its click does not open it again.
         click_on(cx, "yard chip");
-        assert_eq!(switching(&view, cx), Some(1));
+        assert_eq!(switching(&view, cx), Some(SwitchRow::Yard(1)));
         click_on(cx, "yard chip");
         assert_eq!(switching(&view, cx), None);
         assert!(line_focused(&view, cx));
@@ -43972,7 +43994,7 @@ yardr.dev
             gpui::point(popover.left() + px(2.), popover.top() + px(40.)),
             none,
         );
-        assert_eq!(switching(&view, cx), Some(1));
+        assert_eq!(switching(&view, cx), Some(SwitchRow::Yard(1)));
         cx.simulate_keystrokes("escape");
         assert_eq!(switching(&view, cx), None);
         // Where the settings stand there is no line to give the keys back
@@ -43987,7 +44009,7 @@ yardr.dev
         let by_esc = held(&view, cx);
         assert!(by_esc && !line_focused(&view, cx));
         cx.simulate_keystrokes("secondary-y");
-        assert_eq!(switching(&view, cx), Some(1));
+        assert_eq!(switching(&view, cx), Some(SwitchRow::Yard(1)));
         let popover = bounds_of(cx, "switcher");
         let outside = gpui::point(popover.right() + px(24.), popover.top() + px(100.));
         cx.simulate_mouse_down(outside, MouseButton::Left, none);
@@ -43997,8 +44019,18 @@ yardr.dev
         assert_eq!(held(&view, cx), by_esc);
         cx.simulate_keystrokes("escape");
         assert!(!settings_open(&view, cx));
+        // Enter on the rows about the yards: the last adds one, the first
+        // opens the open yard's Config.
         cx.simulate_keystrokes("secondary-y down down down");
-        assert_eq!(switching(&view, cx), Some(2));
+        assert_eq!(switching(&view, cx), Some(SwitchRow::Add));
+        cx.simulate_keystrokes("enter");
+        assert_eq!(switching(&view, cx), None);
+        assert!(settings_open(&view, cx));
+        cx.simulate_keystrokes("escape secondary-y up up up enter");
+        assert_eq!(switching(&view, cx), None);
+        assert!(agents_open(&view, cx) && !settings_open(&view, cx));
+        cx.simulate_keystrokes("escape secondary-y down");
+        assert_eq!(switching(&view, cx), Some(SwitchRow::Yard(2)));
         // No key is a card's or the line's while the list has them.
         cx.simulate_keystrokes("x 1");
         assert_eq!(typed(&view, cx), "");
@@ -44117,7 +44149,7 @@ yardr.dev
         cx.simulate_keystrokes("escape");
         assert!(!settings_open(&view, cx));
         cx.simulate_keystrokes("secondary-y");
-        assert_eq!(switching(&view, cx), Some(0));
+        assert_eq!(switching(&view, cx), Some(SwitchRow::Yard(0)));
         cx.simulate_keystrokes("+");
         assert_eq!(switching(&view, cx), None);
         assert!(settings_open(&view, cx));
@@ -45020,13 +45052,22 @@ yardr.dev
         });
         assert_eq!(near.requests(), 0);
         assert!(which_yard(&view, cx).starts_with("the yard south at http://127.0.0.1"));
-        // No switcher: the chip stands, but no click or key opens
-        // another yard.
+        // The chip's menu holds the yard's Config and names the yard, and
+        // no click or key there opens another or adds one.
         assert!(drawn(cx, "yard chip"));
         assert_eq!(switching(&view, cx), None);
         click_on(cx, "yard chip");
+        assert_eq!(switching(&view, cx), Some(SwitchRow::Config));
+        assert!(drawn(cx, "switch config") && drawn(cx, "switch named"));
+        assert!(!drawn(cx, "switch add") && !drawn(cx, "switch second home"));
+        cx.simulate_keystrokes("down down + secondary-1 secondary-2");
+        cx.run_until_parked();
+        assert!(!settings_open(&view, cx));
+        assert_eq!(switching(&view, cx), Some(SwitchRow::Config));
+        cx.simulate_keystrokes("enter");
         assert_eq!(switching(&view, cx), None);
-        cx.simulate_keystrokes("secondary-y secondary-1 secondary-2");
+        assert!(agents_open(&view, cx));
+        cx.simulate_keystrokes("escape secondary-1 secondary-2");
         cx.run_until_parked();
         assert_eq!(switching(&view, cx), None);
         assert_eq!(texts(&view, cx), ["From afar."]);
@@ -45320,7 +45361,7 @@ yardr.dev
         // The chip is the switcher there too: a click lists the yards,
         // the arrows move, and Enter opens the one away from the network.
         click_on(cx, "yard chip");
-        assert_eq!(switching(&view, cx), Some(1));
+        assert_eq!(switching(&view, cx), Some(SwitchRow::Yard(1)));
         assert!(drawn(cx, "switcher") && drawn(cx, "switch this machine"));
         cx.simulate_keystrokes("down down enter");
         wait(cx, "that nothing answers at the shop", |cx| {
@@ -45337,7 +45378,7 @@ yardr.dev
         // The switcher's key from a yard that is away, to the one that no
         // longer lets the device in: that is not asked again.
         cx.simulate_keystrokes("secondary-y");
-        assert_eq!(switching(&view, cx), Some(3));
+        assert_eq!(switching(&view, cx), Some(SwitchRow::Yard(3)));
         cx.simulate_keystrokes("up enter");
         wait(cx, "that the device is not let in", |cx| {
             view.read_with(cx, |v, _| v.away == Away::Out)
@@ -45351,7 +45392,7 @@ yardr.dev
         // it; the stopped one of this machine has no button, and none
         // signs in again. A click rights the yard instead of opening it.
         cx.simulate_keystrokes("secondary-y");
-        assert_eq!(switching(&view, cx), Some(2));
+        assert_eq!(switching(&view, cx), Some(SwitchRow::Yard(2)));
         assert!(drawn(cx, "switch why far") && drawn(cx, "switch why shop"));
         assert!(drawn(cx, "switch again far"));
         assert!(drawn(cx, "switch again shop"));
@@ -46795,7 +46836,7 @@ yardr.dev
         wait(cx, "the draft to be sent", |_| {
             yard.asked("Mail")
                 == [
-                    json!({"to": "yardmaster", "text": "Land it when green.", "actor": "jo", "on": "Crew"}),
+                    json!({"to": "yardmaster", "text": "Land it when green.", "actor": "jo", "on": "Chat"}),
                 ]
         });
         assert_eq!(typed(&view, cx), "");
@@ -47134,7 +47175,7 @@ yardr.dev
     }
 
     /// A yard lost behind the edge and found again, twice over, changes
-    /// nothing in Crew: the half-typed letter stays in the line, and the
+    /// nothing in Chat: the half-typed letter stays in the line, and the
     /// conversation stands where the person scrolled it, never emptied while
     /// it is read again.
     #[gpui::test]
@@ -47416,6 +47457,9 @@ yardr.dev
         assert!(!drawn(cx, "way near") && !drawn(cx, "way far") && !drawn(cx, "way hosted"));
         assert!(!drawn(cx, "way here"));
         cx.simulate_keystrokes("secondary-y");
+        assert_eq!(switching(&view, cx), Some(SwitchRow::Config));
+        assert!(!drawn(cx, "switch add"));
+        cx.simulate_keystrokes("escape");
         assert_eq!(switching(&view, cx), None);
         // The rail stands with the chip and the three modes, dimmed
         // and inert: a click and the brackets change nothing.
@@ -49077,6 +49121,21 @@ yardr.dev
         });
         // The narrowest window the application opens (main.rs).
         cx.simulate_resize(gpui::size(px(WINDOW_MIN), px(WINDOW_MIN_H)));
+        // Config's own list has the row, so the menu leaves it out there.
+        open_config(cx);
+        cx.simulate_keystrokes("secondary-y");
+        // The menu's own stands under Config's words, past its icon; the one
+        // drawn is the list's, at the column's edge.
+        let (config, state) = (
+            bounds_of(cx, "switch config"),
+            bounds_of(cx, "switch state"),
+        );
+        assert!(
+            state.left() < config.left() + px(30.),
+            "the menu over Config has a status row too in {}: {state:?} {config:?}",
+            mode.name()
+        );
+        cx.simulate_keystrokes("escape escape");
         click_on(cx, "yard chip");
         wait(cx, "yard controls", |cx| drawn(cx, "switch stop"));
         let holds = |cx: &mut VisualTestContext| {

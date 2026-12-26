@@ -147,30 +147,33 @@ pub(crate) const RAIL: f32 = 64.;
 pub(crate) const WINDOW_MIN: f32 = 560. + RAIL;
 
 /// The window's shortest height in pixels, which main.rs sets as its
-/// minimum beside [`WINDOW_MIN`]: the 360 the rail's foot held Feedback and
-/// the gear in under a Mac's title bar, and what the Pages and Yard tiles
-/// take between them ([`RAIL_WORD_TILE`] each). The tests of the narrowest
-/// window read this number too.
-pub(crate) const WINDOW_MIN_H: f32 = 360. + 2. * RAIL_WORD_TILE;
+/// minimum beside [`WINDOW_MIN`]: under a Mac's title bar it holds the
+/// rail's chip, six tiles drawn tight ([`rail_tight`]) and the foot, and
+/// leaves a card its question and its answer row. The tests of the
+/// narrowest window read this number too.
+pub(crate) const WINDOW_MIN_H: f32 = 418.;
+
+/// Whether the rail draws its `tiles` tight, 2 pixels apart and with less
+/// room in them and at the foot, in a window `height` high with the rail
+/// starting `top` under its edge: where the usual ones, 51 high and 4 apart
+/// between 8 of padding, do not all fit over the foot. Past what the tight
+/// ones hold, the tiles scroll.
+pub(crate) fn rail_tight(height: f32, top: f32, tiles: usize, feedback: bool) -> bool {
+    let chip = 8. + 40.;
+    let foot = 8. + 40. + 12. + if feedback { 24. } else { 0. };
+    let usual = 16. + 55. * tiles as f32 - 4.;
+    height - top - chip - foot < usual
+}
 
 /// A rail tile's width in pixels: the glyph with its label under it, in
 /// the rail with its padding on both sides, 6 + 52 + 6.
 pub(crate) const RAIL_TILE: f32 = 52.;
 
-/// What a rail tile of a word alone takes of the foot's height in pixels,
-/// as Feedback's and the Yard's are: its label's line (the 10 pixels of
-/// [`RAIL_LABEL`] at gpui's line height of 1.618, 16.2), 4 of padding
-/// above and below it, and the 4 of margin that parts it from the tile
-/// above, rounded up. The foot of the rail holds one such tile more than
-/// it did, and the window's least height is raised by this much.
-pub(crate) const RAIL_WORD_TILE: f32 = 29.;
-
 /// A rail label's size in pixels, fixed with its tile.
 pub(crate) const RAIL_LABEL: f32 = 10.;
 
-/// The dot a rail tile of a word alone carries where something needs the
-/// person, in pixels: small enough to stand in the tile's corner clear of
-/// the word's last letter, which the mode badges' 16 would cover.
+/// The dot a list or a menu row carries at its right end where something
+/// behind it needs the person, in pixels.
 pub(crate) const RAIL_DOT: f32 = 6.;
 
 /// How far in from the list's left edge a head's first item stands where
@@ -247,7 +250,7 @@ pub(crate) fn build_column(window: Pixels, rem: f32) -> f32 {
 /// beside a flow in Build: the pane keeps more than its floor. Where it does
 /// not the column is not drawn, and nothing takes the list's place, since
 /// the line needs the width: at the window's 624 the pane has all 560, and
-/// the rail's Crew opens the same conversation. `rem` is the window's rem in
+/// the rail's Chat opens the same conversation. `rem` is the window's rem in
 /// pixels.
 pub(crate) fn build_column_fits(window: Pixels, rem: f32) -> bool {
     f32::from(window) - RAIL - build_column(window, rem) > BUILD_PANE * rem / 16.
@@ -317,21 +320,14 @@ pub(crate) fn build_sheet_wide(pane: f32) -> f32 {
     (pane - 2. * build_margin(pane)).clamp(0., BUILD_SHEET_WIDE)
 }
 
-/// The switcher's list in rems, drawn once: its narrowest and its widest.
-/// They are in rems because the hint line in it is: a list in pixels cut
-/// its words at the larger text sizes. Sized for the footer's hint line
-/// `↑↓ move · ↵ open · esc close · + add a yard · ? all keys`, as DejaVu
-/// Sans draws it (the widest sans of the desktops here, and the font the
-/// Linux shots draw in), plus the footer's padding and the list's border,
-/// at the usual 16-pixel rem: the line, 340 pixels, between 12 of padding
-/// each side with a 1-pixel border. The widest, 480, holds it on one line
-/// at the usual size with every row's ctrl+N whole; the narrowest, 320,
-/// leaves room to shrink, the hint line eliding, at a larger text size or
-/// a narrow window. Where the window's width less the rail is narrower
-/// still, the list is capped at that.
+/// The narrowest and the widest the yard's menu stands, in rems: 320 and
+/// 480 at the usual text size, between which it is as wide as its longest
+/// row. The widest holds a row with its count, its key and its check whole,
+/// its name and its address giving way. Where the window's width less the
+/// rail is narrower still, the menu is capped at that.
 ///
-/// The test beside the switcher's rows holds the hint and every key
-/// inside at the usual size and the largest.
+/// The test beside the switcher's rows holds every key inside at the usual
+/// size and the largest.
 pub(crate) const SWITCHER_MIN: f32 = 20.;
 pub(crate) const SWITCHER_MAX: f32 = 30.;
 

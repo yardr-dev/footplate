@@ -53,17 +53,17 @@ The window, its state and the yard:
   picks what the window shows (the list with the open conversation, the
   settings, the first run, the away screen) and stacks the layers over it.
   The rest is in `src/window/`:
-  - `src/window/agents.rs`: the rail's Yard item and the view it opens (the
-    Agents view of the code, whose names and selectors keep the word),
-    which changes no mode of work: an agent group's switch changes its limit,
+  - `src/window/agents.rs`: the open yard's Config (the Agents view, or the
+    Yard view, of the code and of this file, whose names and selectors keep
+    the words), which changes no mode of work: an agent group's switch changes its limit,
     and Connection edits the web view and run base in this machine's settings.
-    The item is a word,
-    "Yard", at the foot of the rail directly above the gear, under Feedback
-    where that is offered, with one dot where
-    `Model::providers_needing` names anything (`agents_tile`, selector "agents
-    tile", its tooltip `tip` naming the key), standing for every window with
-    a yard open (`yard.rs`'s `yard_open`), live while the yard is away but
-    with no dot. `OpenYard` (`secondary-shift-y`, an application action
+    It opens from the first row of the menu at the yard's chip (`yards.rs`'s
+    `SwitchRow::Config`, selector "switch config"), which stands for every
+    window with a yard open (`yard.rs`'s `yard_open`), the yard away or not.
+    That row and the chip carry one dot (`rail_dot`, `ringed_dot`) where
+    `Model::providers_needing` names anything (`agents_needing`, `marked`:
+    none while the yard is away), and the words of `tip`, which names the
+    key, in their tooltips. `OpenYard` (`secondary-shift-y`, an application action
     as `OpenSettings` is) calls `toggle_agents`. The view
     stands in the settings' place, the yard away or not (`agents_open`,
     `agents_shown`,
@@ -75,8 +75,8 @@ The window, its state and the yard:
     ask), built as the modes are: a list column (`agents_list` in
     `Footplate::column_sized` at `metrics::AGENTS_LIST`, 220 where the modes'
     list is `LIST`, headed by the open yard, `yard.rs`'s `Footplate::yard_head`;
-    while it shows no mode's tile is lit, `tile_lit` in
-    `chrome.rs`; the entries the window lists on `chrome.rs`'s `row_shell`, the
+    while it shows no tile of the rail is lit, `tile_lit` in
+    `chrome.rs`, and the chip has its ring; the entries the window lists on `chrome.rs`'s `row_shell`, the
     shell of a list row, each with a count line under its name from what the
     yard answered (`providers_count`, `groups_count`, `routes_count`), standing
     in a scroll of their own and not in `list_body`, whose handle keeps where
@@ -397,7 +397,13 @@ The window, its state and the yard:
     yardmaster's column is drawn here: those are later beads'.
   - `src/window/chrome.rs`: the shell the views stand in: the rail, the list
     and the open conversation, the settings and the keys, the tray and the
-    badge. The root draws one `notice_toast` from the yard's `Model::notice`,
+    badge. The rail (`rail`) is the yard's chip (`yard_chip`), then
+    `rail_tiles`, one shell (`rail_tile`, over a `Tile`) for Search, Work, the
+    modes, Pages and the plugins' views, drawn tight where the window is
+    too low for them (`rail_tight`) and scrolling past that, and the foot, which does not: Feedback's word where it is
+    offered, over `settings_gear`. A new place of the rail is one more `Tile`
+    there with an icon of `ui.rs`'s; `rail_count` is the count of what waits
+    in one, which covers none of its icon. The root draws one `notice_toast` from the yard's `Model::notice`,
     clear of the answer rows and composer (`clear_of_toast`). A fault waits
     for Esc or Close. A success has six seconds off hover (`ToastTimer`).
     The yard log's own notices are `YardNotice`.
@@ -597,14 +603,14 @@ The window, its state and the yard:
     Build's pane is what the rail and the column leave (`build_pane`); its
     floor (`build_floor`, `BUILD_PANE`) is the pane the window's minimum
     leaves with neither the list nor the column beside it. The window's
-    floor is `WINDOW_MIN` wide and `WINDOW_MIN_H` high: the 360 the rail's
-    foot held Feedback and the gear in under a Mac's title bar, and the
-    `RAIL_WORD_TILE` of the Yard tile between them.
+    floor is `WINDOW_MIN` wide and `WINDOW_MIN_H` high, which under a Mac's
+    title bar holds the rail's chip, six tiles drawn tight (`rail_tight`) and
+    its foot.
   - `src/window/pages.rs`: the Pages sheet (`Footplate::pages`, a `Pages`;
     `pages_shown`, `toggle_pages`, `OpenPages` on `secondary-shift-p`), a
     fourth sheet beside the settings and the Yard view (in `sheet_open`,
-    `shut_sheets` and `leave`), opened from the rail's "Pages" word over
-    "Yard" (`pages_tile`): the list of `Client::pages` newest first
+    `shut_sheets` and `leave`), opened from the rail's Pages, after Lines
+    (selector "pages tile"): the list of `Client::pages` newest first
     (`newest_first`) in the list column, and the page shown beside it
     (`page_pane`), read by `Client::page` as the window's user, so that a
     page not theirs reads as missing: its versions (`versions`: notes with
@@ -739,7 +745,7 @@ The window, its state and the yard:
     and what leaves the window: the calls that post a draft or a note
     (`post`, `post_note`). `post` carries the
     `on` line of the composer it was written in (`Footplate::rail_on`, in
-    `bead.rs`: `Crew`, or Build's `build_on` where the conversation is the
+    `bead.rs`: `Chat`, or Build's `build_on` where the conversation is the
     column beside Build), and the voice's spoken request carries none.
   - `src/window/repo.rs`: a flow the yard holds that is not as the depot's
     repository has it. `repo_gap_line` is the quiet line under the flow's
@@ -807,7 +813,7 @@ The window, its state and the yard:
     measures their width.
   - `src/window/search.rs`: the search box (`Footplate::search`, a `Search`;
     `SearchYard` on `secondary-k`, an application action, and the rail's
-    `search_tile`): the kit's `Command` in its `Dialog`, drawn by
+    Search, selector "search tile"): the kit's `Command` in its `Dialog`, drawn by
     `search_dialog` through `agents.rs`'s `sync_dialogs`, its rows and lines
     told to it by `sync_search` at each frame. The yard is asked by
     `Client::search` `SEARCH_PAUSE` after the words last changed
@@ -930,7 +936,8 @@ The window, its state and the yard:
   - `src/window/state.rs`: what the window keeps beside the model: where a
     yard stood when it was left, what waits in the yards it follows, and
     what the switch and the settings are asking or doing.
-  - `src/window/ui.rs`: the small pieces the window draws with: glyphs, the
+  - `src/window/ui.rs`: the small pieces the window draws with: glyphs (the
+    rail's icons and the menu's by `line_glyph`, in one line of `RAIL_LINE`), the
     band of its top (`ui::band`), a code or key to type elsewhere
     (`ui::mono_words`), `ui::kit_link` and `ui::keys_hint` around
     gpui-kit's `Link`, the shared
@@ -1004,7 +1011,11 @@ The window, its state and the yard:
     (`start_at_login_page`: `yards.rs`'s `login_card`, its one band, the
     switch at its end, its help line `login_help` under the pointer and the
     faint `switch_note` under it; `set_login` stays `yards.rs`'s).
-  - `src/window/yards.rs`: the yards' views: the switcher with its rows, each
+  - `src/window/yards.rs`: the yards' views: the menu at the yard's chip
+    (`switcher`, whose elements `switch_items` lists and whose rows, the ones
+    the arrows stop at and Enter opens, are `SwitchRow`: Config, each yard,
+    Add; `switching` is the row the keys are on and `open_switch_row` opens
+    one; the window of the one yard the environment names has Config alone), each
     yard's card (no setting of the yard: start at login is the Yard view's,
     whose `login_card` and `set_login` stand here) and its ⋯ menu
     (`yard_card_entries`, a kit `PopupMenu` through `agents.rs`'s
@@ -1149,7 +1160,8 @@ The window, its state and the yard:
   (`window_used_up`, held against the time it is asked at), then a kind
   whose agent lists no models, which stands once, as signed out, for a kind
   that is both; a paused group is none (the person paused it, and the view
-  reads it from `ProviderStatus::paused`); the rail's dot and count, the
+  reads it from `ProviderStatus::paused`); the dots on the yard's chip and on
+  Config in its menu, the
   "Providers" entry's dot, the pane's "N need you" and its tinted rows are
   all that one list.
 - `src/api.rs`: the yard's socket API (calls, event stream, their JSON), by

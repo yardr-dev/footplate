@@ -3852,7 +3852,7 @@ fn populate(yard: &Yard, state: &str) {
             // working, brakeman idle and assembly stopped, north's clerk
             // and warden with rue, jo and ada for people, and three
             // unread notices. The unread mail is elsewhere than the open
-            // conversation, so Crew carries its badge, as Decide does for
+            // conversation, so Chat carries its badge, as Decide does for
             // the open ask and Lines for one of jo's beads added past
             // the head.
             yard.answer(
@@ -8156,7 +8156,7 @@ fn decided_history() -> serde_json::Value {
     json!(decided)
 }
 
-/// In the pages-crew shot, click the Crew glyph once the frame with
+/// In the pages-crew shot, click the Chat glyph once the frame with
 /// the page has drawn. The pointer stays inside this gpui window.
 pub(crate) fn crew_tile(tile: gpui::Div) -> gpui::Div {
     static CLICKED: AtomicBool = AtomicBool::new(false);

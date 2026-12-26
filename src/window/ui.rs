@@ -65,15 +65,36 @@ pub(super) fn counted_tab(label: &'static str, count: Option<usize>, p: Palette)
     })
 }
 
-/// A rail glyph's canvas: 28 pixels, drawn from the mock's geometry
-/// (docs/design/2026-10-16-footplate-zj5f-rail-mock.html), a 24-grid with
-/// its strokes, scaled to the canvas. Fixed pixels, not rems, as the
-/// labels under the glyphs are: the rail keeps its size whatever the
-/// text.
-pub(crate) fn glyph_canvas(
-    paint: impl Fn(gpui::Point<Pixels>, f32, &mut Window) + 'static,
+/// A rail glyph's side in pixels. Its 24-unit grid is then a pixel a unit,
+/// and every icon of the rail is drawn on it in one line ([`RAIL_LINE`]).
+/// Fixed pixels, not rems, as the labels under the glyphs are: the rail
+/// keeps its size whatever the text.
+pub(crate) const RAIL_GLYPH: f32 = 24.;
+
+/// The line of the rail's icons in pixels, and of the menu's beside them.
+const RAIL_LINE: f32 = 1.5;
+
+/// An icon of the rail or of the menu at its chip, `size` pixels a side:
+/// what `trace` draws, in the rail's line with round ends. The line keeps
+/// its pixels where the icon is drawn smaller.
+fn line_glyph(
+    size: f32,
+    color: Rgba,
+    trace: impl Fn(&mut gpui::PathBuilder, gpui::Point<Pixels>, f32) + 'static,
 ) -> impl IntoElement {
-    glyph_canvas_at(28., paint)
+    glyph_canvas_at(size, move |o, s, window| {
+        let round = gpui::StrokeOptions {
+            line_width: RAIL_LINE,
+            line_cap: gpui::LineCap::Round,
+            line_join: gpui::LineJoin::Round,
+            ..Default::default()
+        };
+        let mut path = gpui::PathBuilder::default().with_style(gpui::PathStyle::Stroke(round));
+        trace(&mut path, o, s);
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color);
+        }
+    })
 }
 
 /// A glyph's canvas at `size` pixels, its 24-grid scaled to it.
@@ -184,15 +205,10 @@ pub(crate) fn glyph_circle(
     path.arc_to(radii, px(0.), false, true, at(cx - r, cy));
 }
 
-/// The kit's track glyph: two rails with three sleepers, the
-/// timetable's. Its strokes are the track-icon asset's (two rails 10
-/// apart, three sleepers, 24 by 24).
-pub(crate) fn track_glyph(color: Rgba) -> impl IntoElement {
-    track_glyph_at(28., color)
-}
-
-/// The track glyph at `size` pixels: Build's Linked yard tile draws it at a
-/// tile glyph's size, beside the agents' and the script's.
+/// The kit's track glyph at `size` pixels: two rails with three sleepers,
+/// its strokes the track-icon asset's (two rails 10 apart, three sleepers,
+/// 24 by 24). Build's Linked yard tile draws it at a tile glyph's size,
+/// beside the agents' and the script's.
 pub(crate) fn track_glyph_at(size: f32, color: Rgba) -> impl IntoElement {
     glyph_canvas_at(size, move |o, s, window| {
         let mut rails = gpui::PathBuilder::stroke(px(2. * s));
@@ -211,50 +227,117 @@ pub(crate) fn track_glyph_at(size: f32, color: Rgba) -> impl IntoElement {
     })
 }
 
-/// A signal lamp on its post: chat's glyph, the signal that talks.
-pub(crate) fn lamp_glyph(color: Rgba) -> impl IntoElement {
-    glyph_canvas(move |o, s, window| {
-        let mut path = gpui::PathBuilder::stroke(px(2. * s));
-        glyph_line(&mut path, o, s, 12., 21., 12., 13.);
-        glyph_circle(&mut path, o, s, 12., 7., 4.);
-        if let Ok(path) = path.build() {
-            window.paint_path(path, color);
+/// The track in the rail's line, its sleepers as thin as its rails: Lines'
+/// icon.
+pub(crate) fn track_glyph(color: Rgba) -> impl IntoElement {
+    line_glyph(RAIL_GLYPH, color, |path, o, s| {
+        glyph_line(path, o, s, 7., 1.5, 7., 22.5);
+        glyph_line(path, o, s, 17., 1.5, 17., 22.5);
+        for y in [5.5, 12., 18.5] {
+            glyph_line(path, o, s, 4.5, y, 19.5, y);
         }
+    })
+}
+
+/// Two speech bubbles, the nearer one whole and the other behind its
+/// shoulder: Chat's icon.
+pub(crate) fn chat_glyph(color: Rgba) -> impl IntoElement {
+    line_glyph(RAIL_GLYPH, color, |path, o, s| {
+        // The bubble that speaks, clockwise from its top left, with its
+        // tail at its lower left.
+        glyph_poly(path, o, s, &[(5.25, 3.), (13.25, 3.)]);
+        glyph_arc(path, o, s, 2.5, 15.75, 5.5);
+        path.line_to(gpui::point(o.x + px(15.75 * s), o.y + px(10.5 * s)));
+        glyph_arc(path, o, s, 2.5, 13.25, 13.);
+        for (x, y) in [(8.5, 13.), (5., 16.25), (5., 13.)] {
+            path.line_to(gpui::point(o.x + px(x * s), o.y + px(y * s)));
+        }
+        glyph_arc(path, o, s, 2.5, 2.75, 10.5);
+        path.line_to(gpui::point(o.x + px(2.75 * s), o.y + px(5.5 * s)));
+        glyph_arc(path, o, s, 2.5, 5.25, 3.);
+        // The answer behind it, open where the first covers it, with its
+        // tail at its lower right.
+        glyph_poly(path, o, s, &[(18.75, 8.)]);
+        glyph_arc(path, o, s, 2.5, 21.25, 10.5);
+        path.line_to(gpui::point(o.x + px(21.25 * s), o.y + px(15.5 * s)));
+        glyph_arc(path, o, s, 2.5, 19., 18.);
+        for (x, y) in [(19., 21.25), (15.5, 18.), (12.25, 18.)] {
+            path.line_to(gpui::point(o.x + px(x * s), o.y + px(y * s)));
+        }
+        glyph_arc(path, o, s, 2.5, 9.75, 16.25);
     })
 }
 
 /// A semaphore arm, diagonal on its post: decisions' glyph, stop or go.
 pub(crate) fn semaphore_glyph(color: Rgba) -> impl IntoElement {
-    glyph_canvas(move |o, s, window| {
-        let mut path = gpui::PathBuilder::stroke(px(2. * s));
-        glyph_line(&mut path, o, s, 6., 21., 6., 4.);
-        glyph_line(&mut path, o, s, 6., 5., 17., 11.);
-        if let Ok(path) = path.build() {
-            window.paint_path(path, color);
-        }
-        let mut pivot = gpui::PathBuilder::fill();
-        glyph_circle(&mut pivot, o, s, 6., 4., 1.4);
-        pivot.close();
-        if let Ok(path) = pivot.build() {
-            window.paint_path(path, color);
-        }
+    line_glyph(RAIL_GLYPH, color, |path, o, s| {
+        glyph_line(path, o, s, 6., 21., 6., 4.);
+        glyph_line(path, o, s, 6., 5., 17., 11.);
+        // The pivot, a dot a little wider than the line.
+        glyph_circle(path, o, s, 6., 4., 0.55);
     })
 }
 
-/// The settings' gear: a hub with a dashed ring for teeth, in the mock's
-/// stroke.
+/// A magnifier: Search's icon.
+pub(crate) fn search_glyph(color: Rgba) -> impl IntoElement {
+    line_glyph(RAIL_GLYPH, color, |path, o, s| {
+        glyph_circle(path, o, s, 10.5, 10.5, 6.5);
+        glyph_line(path, o, s, 15.3, 15.3, 21., 21.);
+    })
+}
+
+/// A written page with its corner folded: Pages' icon.
+pub(crate) fn page_glyph(color: Rgba) -> impl IntoElement {
+    line_glyph(RAIL_GLYPH, color, |path, o, s| {
+        glyph_poly(
+            path,
+            o,
+            s,
+            &[(6., 2.5), (14.5, 2.5), (19., 7.), (19., 21.5), (6., 21.5)],
+        );
+        path.close();
+        glyph_poly(path, o, s, &[(14.5, 2.5), (14.5, 7.), (19., 7.)]);
+        glyph_line(path, o, s, 9., 12., 16., 12.);
+        glyph_line(path, o, s, 9., 15.5, 16., 15.5);
+        glyph_line(path, o, s, 9., 19., 13., 19.);
+    })
+}
+
+/// The settings' gear: eight teeth round a hub.
 pub(crate) fn gear_glyph(color: Rgba) -> impl IntoElement {
-    glyph_canvas(move |o, s, window| {
-        let mut hub = gpui::PathBuilder::stroke(px(2. * s));
-        glyph_circle(&mut hub, o, s, 12., 12., 3.2);
-        if let Ok(path) = hub.build() {
-            window.paint_path(path, color);
-        }
-        let dashes = [px(3.2 * s), px(2.6 * s)];
-        let mut teeth = gpui::PathBuilder::stroke(px(2. * s)).dash_array(&dashes);
-        glyph_circle(&mut teeth, o, s, 12., 12., 7.);
-        if let Ok(path) = teeth.build() {
-            window.paint_path(path, color);
+    line_glyph(RAIL_GLYPH, color, |path, o, s| {
+        // A tooth's four corners, from the hub's centre, turned an eighth
+        // of the way round for each of the eight.
+        const TOOTH: [(f32, f32); 4] = [(7.1, -1.7), (9.51, -1.28), (9.51, 1.28), (7.1, 1.7)];
+        let teeth: Vec<(f32, f32)> = (0..8)
+            .flat_map(|n| {
+                let (sin, cos) = (n as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                TOOTH.map(|(x, y)| (12. + x * cos - y * sin, 12. + x * sin + y * cos))
+            })
+            .collect();
+        glyph_poly(path, o, s, &teeth);
+        path.close();
+        glyph_circle(path, o, s, 12., 12., 3.);
+    })
+}
+
+/// A plus in the rail's line: the icon of the menu's Add a yard, at `size`
+/// pixels.
+pub(crate) fn add_glyph(size: f32, color: Rgba) -> impl IntoElement {
+    line_glyph(size, color, |path, o, s| {
+        glyph_line(path, o, s, 12., 5., 12., 19.);
+        glyph_line(path, o, s, 5., 12., 19., 12.);
+    })
+}
+
+/// Three sliders, each with its knob: the icon of the yard's Config, at
+/// `size` pixels.
+pub(crate) fn sliders_glyph(size: f32, color: Rgba) -> impl IntoElement {
+    line_glyph(size, color, |path, o, s| {
+        for (y, knob) in [(6.5, 9.), (12., 15.), (17.5, 7.)] {
+            glyph_line(path, o, s, 3., y, knob - 2., y);
+            glyph_line(path, o, s, knob + 2., y, 21., y);
+            glyph_circle(path, o, s, knob, y, 2.);
         }
     })
 }
@@ -1060,11 +1143,9 @@ impl Picker {
 
 /// A raised signal cabin above the track, on the rail's 24-unit grid.
 pub(crate) fn signalbox_glyph(color: Rgba) -> impl IntoElement {
-    glyph_canvas(move |o, s, window| {
-        let mut path = gpui::PathBuilder::stroke(px(1.8 * s));
+    line_glyph(RAIL_GLYPH, color, |path, o, s| {
+        glyph_poly(path, o, s, &[(2., 8.), (12., 2.), (22., 8.)]);
         for (x, y, u, v) in [
-            (2., 8., 12., 2.),
-            (12., 2., 22., 8.),
             (4., 8., 20., 8.),
             (5., 8., 5., 15.),
             (19., 8., 19., 15.),
@@ -1075,33 +1156,21 @@ pub(crate) fn signalbox_glyph(color: Rgba) -> impl IntoElement {
             (17., 15., 17., 21.),
             (3., 21., 21., 21.),
         ] {
-            glyph_line(&mut path, o, s, x, y, u, v);
-        }
-        if let Ok(path) = path.build() {
-            window.paint_path(path, color);
+            glyph_line(path, o, s, x, y, u, v);
         }
     })
 }
 
 /// A ribbed shipping container on a flat wagon.
 pub(super) fn work_glyph(color: Rgba) -> impl IntoElement {
-    glyph_canvas(move |o, s, w| {
-        let mut path = gpui::PathBuilder::stroke(px(1.85 * s));
-        glyph_poly(
-            &mut path,
-            o,
-            s,
-            &[(3., 15.), (3., 3.), (21., 3.), (21., 15.)],
-        );
+    line_glyph(RAIL_GLYPH, color, |path, o, s| {
+        glyph_poly(path, o, s, &[(3., 15.), (3., 3.), (21., 3.), (21., 15.)]);
         for x in [7.5, 12., 16.5] {
-            glyph_line(&mut path, o, s, x, 6., x, 12.);
+            glyph_line(path, o, s, x, 6., x, 12.);
         }
-        glyph_line(&mut path, o, s, 1., 15., 23., 15.);
+        glyph_line(path, o, s, 1., 15., 23., 15.);
         for x in [6.5, 17.5] {
-            glyph_circle(&mut path, o, s, x, 18., 2.25);
-        }
-        if let Ok(path) = path.build() {
-            w.paint_path(path, color);
+            glyph_circle(path, o, s, x, 18., 2.25);
         }
     })
 }

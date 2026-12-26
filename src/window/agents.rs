@@ -1,9 +1,9 @@
-//! The rail's Agents item and the view it opens: the yard's providers, its
+//! The open yard's Config, from the menu at its chip: its providers, its
 //! agent groups and its default routes, each read as full-width bands, one
 //! under another, in a list column of the entries the window can use and
 //! the chosen entry's pane beside it, as Decide's panes stand beside its
-//! list. The item is a word at the rail's foot with one mark, a dot where
-//! something needs the person. The view is configuration, not a mode of
+//! list. The chip and Config's row in the menu carry a dot where something
+//! needs the person. The view is configuration, not a mode of
 //! work: a group switch changes its limit, and Connection edits this
 //! machine's web view and run base settings for the open yard.
 //!
@@ -30,7 +30,7 @@ use std::rc::Rc;
 use chrono::{DateTime, TimeZone, Utc};
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, DismissEvent, Div, Entity,
-    FocusHandle, Focusable, FontWeight, MouseDownEvent, Pixels, SharedString, Stateful,
+    FocusHandle, Focusable, FontWeight, MouseDownEvent, Pixels, Rgba, SharedString, Stateful,
     Subscription, WeakEntity, Window, canvas, deferred, div, font, prelude::*, px, rems,
 };
 use gpui_kit::base::actions::SelectDown;
@@ -50,10 +50,7 @@ use gpui_kit::component::{
 use super::Footplate;
 use super::chrome::row_shell;
 use super::keys::SECONDARY;
-use super::metrics::{
-    RADIUS_CARD, RAIL_DOT, RAIL_LABEL, RAIL_TILE, ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT,
-    ledger_fits,
-};
+use super::metrics::{RADIUS_CARD, RAIL_DOT, ROW_LAMP, ROW_LAMP_GAP, SUB_ROW_INDENT, ledger_fits};
 use super::providers::{
     ASKING, DEFAULT_MODEL, LAMP_GAP, Lamp, LampCounts, Next, PANE_HEAD, PageActs, Use, blocks,
     counted, crew, kind_fix, label, lamp, meta_line, provider_menu_entries, providers_available,
@@ -170,11 +167,11 @@ impl Field {
     }
 }
 
-/// What the item says under the pointer: its name with its key, and how
+/// What Config's row says under the pointer: its name with its key, and how
 /// many kinds need the person where any do; where the yard is away, that
 /// in the modes' tiles' words, after its name, since it still opens.
 pub(crate) fn tip(live: bool, needing: usize) -> String {
-    let named = format!("Yard ({SECONDARY}+shift+y)");
+    let named = format!("Config ({SECONDARY}+shift+y)");
     match (live, needing) {
         (false, _) => format!("{named}: the yard is away"),
         (true, 0) => named,
@@ -183,7 +180,7 @@ pub(crate) fn tip(live: bool, needing: usize) -> String {
     }
 }
 
-/// Whether the item carries its dot: a kind needs the person and the yard
+/// Whether Config's row and the chip carry their dot: a kind needs the person and the yard
 /// can be asked. What was read of a yard that is away says nothing of it.
 /// The view's "Providers" entry carries the same dot, for the same reason.
 pub(crate) fn marked(live: bool, needing: usize) -> bool {
@@ -1510,7 +1507,7 @@ impl Footplate {
     }
 
     /// Shows the Agents view where the conversation is, or what was open
-    /// again, as a press on its item does. Opening it asks the yard, which
+    /// again, as its key does. Opening it asks the yard, which
     /// shows what it last read meanwhile; one sheet stands at a time, so the
     /// settings shut. While it shows the window holds the keys, and esc
     /// goes back.
@@ -2327,56 +2324,15 @@ impl Footplate {
         cx.notify();
     }
 
-    /// The rail's Yard, directly above the gear and under Feedback where that
-    /// is offered (Feedback opens a form and is no place, so it stands over
-    /// the two places), for every window with a yard open: its word alone, in the size of the
-    /// labels under the other tiles, as Feedback's is, and for the same
-    /// reason: a tile with a glyph would not leave the foot room at the
-    /// window's least height. Its one mark is a small dot in the accent at
-    /// the tile's top right, where a kind needs the person; else the word is
-    /// as quiet as the gear's. It stays live while the yard is away, since
-    /// the view lists what needs no answer then, but with no dot: what it
-    /// last read says nothing of a yard that cannot be asked.
-    pub(crate) fn agents_tile(
-        &self,
-        needing: usize,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let live = self.down.is_none();
-        let words = tip(live, needing);
-        div()
-            .id("agents")
-            .debug_selector(|| "agents tile".to_string())
-            .w(px(RAIL_TILE))
-            .rounded_md()
-            .relative()
-            .flex()
-            .items_center()
-            .justify_center()
-            .py_1()
-            .mt_1()
-            .when(self.agents_shown(), |el| el.bg(palette.open))
-            .cursor_pointer()
-            .hover(|style| style.bg(palette.hover))
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_agents(window, cx)))
-            .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
-            .child(
-                div()
-                    .debug_selector(|| "agents tile label".to_string())
-                    .flex_none()
-                    .text_size(px(RAIL_LABEL))
-                    .text_color(palette.faint)
-                    .child("Yard"),
-            )
-            // The mark: the mode badges' accent, with no count. It stands
-            // clear of the word's last letter, in the tile's corner.
-            .children(marked(live, needing).then(|| {
-                rail_dot("agents tile dot", palette)
-                    .absolute()
-                    .top(px(2.))
-                    .right(px(2.))
-            }))
+    /// How many things of the open yard's providers need the person, which
+    /// the rail's chip and Config's row in its menu carry a dot for
+    /// ([`marked`]): none for a window that is not the operator's.
+    pub(crate) fn agents_needing(&self) -> usize {
+        (self.model.as_ref())
+            .filter(|model| self.yard_open() && model.providers_offered())
+            .map_or(0, |model| {
+                model.providers_needing(&chrono::Utc::now()).len()
+            })
     }
 
     /// The view's list: the entries the window lists ([`Footplate::yard_entries`])
@@ -3870,6 +3826,24 @@ pub(crate) fn rail_dot(selector: &'static str, palette: Palette) -> Div {
         .bg(palette.accent)
 }
 
+/// A dot at a corner of the yard's chip or of the settings' gear, 8 pixels
+/// in a ring of the rail's ground two wide, which parts it from what it
+/// stands on. Whoever draws it places it.
+pub(crate) fn ringed_dot(selector: &'static str, color: Rgba, palette: Palette) -> Div {
+    div()
+        .absolute()
+        .p(px(2.))
+        .rounded_full()
+        .bg(palette.side)
+        .child(
+            div()
+                .debug_selector(move || selector.to_string())
+                .size(px(8.))
+                .rounded_full()
+                .bg(color),
+        )
+}
+
 /// A band's switch (look.md: a switch for two states, which acts at once):
 /// the kit's small `Switch` with its tooltip and optional pull handler. The
 /// outer div carries `<selector>` and its child `<selector> on|off`, since the
@@ -4739,19 +4713,19 @@ mod tests {
     #[test]
     fn the_item_says_how_many_kinds_need_the_person_and_marks_it_for_a_live_yard_only() {
         // Its name, and the key that opens it.
-        assert_eq!(tip(true, 0), format!("Yard ({SECONDARY}+shift+y)"));
+        assert_eq!(tip(true, 0), format!("Config ({SECONDARY}+shift+y)"));
         assert_eq!(
             tip(true, 1),
-            format!("Yard ({SECONDARY}+shift+y): 1 needs you")
+            format!("Config ({SECONDARY}+shift+y): 1 needs you")
         );
         assert_eq!(
             tip(true, 3),
-            format!("Yard ({SECONDARY}+shift+y): 3 need you")
+            format!("Config ({SECONDARY}+shift+y): 3 need you")
         );
         // A yard that is away says so, whatever it last read.
         assert_eq!(
             tip(false, 3),
-            format!("Yard ({SECONDARY}+shift+y): the yard is away")
+            format!("Config ({SECONDARY}+shift+y): the yard is away")
         );
         assert!(marked(true, 1) && !marked(true, 0) && !marked(false, 2));
     }

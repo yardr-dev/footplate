@@ -80,10 +80,18 @@ a view are gpui's spacing scale (the kit's), in rems; heights, widths
 and the frame stay in pixels.
 
 - The window opens at 960×640; its floor is 624×418 (560 and the
-  rail, and the 360 the rail's foot held Feedback and the gear in, with
-  the 29 the Pages tile and the Yard tile each take between them), and
-  the rail is 64 wide with 52-wide tiles.
-- The list is 288 wide at the usual text size, in Crew, Decide and Lines
+  rail; under a Mac's title bar 418 holds the chip, six tiles drawn tight and
+  the foot), and the rail is 64 wide with 52-wide tiles.
+- Every place of the rail is one tile (`Footplate::rail_tile`): an icon of
+  24 (`RAIL_GLYPH`) in one line of 1.5 with round ends, 4px over its
+  10-pixel label, on the `open` ground where it is open. A new place takes
+  that tile and draws its icon with `line_glyph`. A count starts at the
+  icon's right edge and covers none of it, in a 2px ring of `side`; so do
+  the dots at the chip's corners and the gear's. The gear is 40 a side with
+  no label. Where the
+  window is too low for the places they are drawn tight, 40 high and 2
+  apart, and past that they scroll; the chip and the foot do not.
+- The list is 288 wide at the usual text size, in Chat, Decide and Lines
   alike, capped so the pane beside it keeps 290: at 960 the pane is 608,
   and at the floor the list narrows to 270 to keep the pane.
 - An open ask's card stands flat on the pane, 10px between its rows;
@@ -132,7 +140,7 @@ spans the pane so its controls stay in place.
 
 | Layout | Maximum width | Used for |
 | --- | ---: | --- |
-| Reading | 880px | Crew mail and composer, Settings, bead details |
+| Reading | 880px | Chat mail and composer, Settings, bead details |
 | Wide | 1280px | Work, Decide cards and history |
 | Fluid | Available pane | Lines and other canvases |
 
@@ -455,8 +463,9 @@ depot footplate also shows a Remote row below Path. Copy (Alt+R)
 uses the full HTTPS URL and Open (Alt+B) opens the repository.
 Omit the row when no remote is supplied.
 
-A green dot on the yard switcher marks a running local yard. The switcher
-menu carries the status and Stop action, also available on the Yard page.
+A green dot on the yard's chip marks a running local yard, and one in the
+accent at its upper corner a provider that needs the person. The chip's menu
+carries the status and Stop action under Config, its first row.
 Startup, recovery and confirmation controls stay visible when needed.
 
 Lines shows plain totals for beads in transit, working, waiting on
@@ -528,12 +537,12 @@ the selection.
 When both panes fit, entering edit mode opens the first stage with a
 working bead unless a selection or edit takes precedence.
 
-**Ask Yardmaster** (Alt+Y) opens the shared Crew conversation on demand.
+**Ask Yardmaster** (Alt+Y) opens the shared Chat conversation on demand.
 The header shows the depot, line and selected stage sent with the message.
 Hiding chat keeps the draft. Mail stays unread until you open chat.
 The chat column uses 22% of the window width, clamped to 300–400
 pixels at the usual text size. Where that leaves too little room for the
-editor, the action opens Crew with the line context in the draft.
+editor, the action opens Chat with the line context in the draft.
 
 A thin rule separates the stage panel from the track. The selected
 stage uses the shared reading width of up to 880px, with 24px of padding
@@ -778,7 +787,7 @@ The copy action in source details opens a confirmation showing
 what it copies, the weight, the depot's name where no unlock is offered, and
 Cancel and Confirm copy.
 
-## Crew
+## Chat
 
 A crew member's conversation head carries a Context button beside its
 screen, on the operator's window alone: the kit's small outline `Button`

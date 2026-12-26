@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Action, AnyElement, App, ClipboardItem, Context, Div, Focusable, FontWeight, ListOffset,
-    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Rgba, ScrollHandle, SharedString,
+    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Rgba, Role, ScrollHandle, SharedString,
     Stateful, Task, WeakEntity, Window, div, img, prelude::*, px, relative, rems, rgba,
 };
 use gpui_kit::component::{
@@ -48,16 +48,16 @@ use crate::voice::{DEFAULT_VOICE, VOICES};
 use crate::yard::{self, Env};
 
 use super::Footplate;
-use super::agents::rail_dot;
+use super::agents::{self, marked, rail_dot, ringed_dot};
 use super::ask::group_head;
 use super::asks::{dir_url, yard_field, yard_help, yard_submit};
 use super::bead::{ROWS_BEFORE_MAIL, Thread};
 use super::firstrun::{Ended, FirstRun};
 use super::keys::{KeysView, SECONDARY, keys_for};
 use super::metrics::{
-    HEAD_INSET, LINE_MARK, LIST, MAIL_NEAR_TOP, NOTIFY_KIND, PAGE_GUTTER, RAIL, RAIL_LABEL,
-    RAIL_TILE, READING_WIDTH, ROW_LAMP, ROW_LAMP_GAP, VOICE_LABEL, build_column, build_column_fits,
-    build_pane, list_cap, pane_width,
+    HEAD_INSET, LINE_MARK, LIST, MAIL_NEAR_TOP, NOTIFY_KIND, PAGE_GUTTER, RADIUS_CARD,
+    RADIUS_CONTROL, RAIL, RAIL_LABEL, RAIL_TILE, READING_WIDTH, ROW_LAMP, ROW_LAMP_GAP,
+    VOICE_LABEL, build_column, build_column_fits, build_pane, list_cap, pane_width, rail_tight,
 };
 use super::rail::{
     PROBE_AGAIN, Picture, Probe, SavedCopy, Unsent, ViewUp, reaches, run_address_of,
@@ -71,15 +71,80 @@ use super::state::{
     rail_counts, waiting,
 };
 use super::ui::{
-    Choice, Picker, SEARCH_AT, band, gear_glyph, input as kit_input, keys_hint, kit_link,
-    lamp_glyph, select as kit_select, semaphore_glyph, set_input_placeholder, set_input_value,
-    track_glyph,
+    Choice, Picker, RAIL_GLYPH, SEARCH_AT, band, chat_glyph, gear_glyph, input as kit_input,
+    keys_hint, kit_link, page_glyph, search_glyph, select as kit_select, semaphore_glyph,
+    set_input_placeholder, set_input_value, signalbox_glyph, track_glyph, work_glyph,
 };
 use super::updates::gear_tip;
 use super::views::View;
 use super::words::{footplate_words, unread_words, yardr_place, yardr_words};
 use super::yard::setting_head;
 use super::{Copy, Dismiss, JumpNewest, JumpOldest, Leave};
+
+/// What a tile of the rail says and does ([`Footplate::rail_tile`]).
+struct Tile {
+    /// Its id, and what a test finds it by.
+    name: String,
+    label: SharedString,
+    /// Its tooltip, which a screen reader reads as its name.
+    tip: String,
+    /// It is the place the window shows.
+    open: bool,
+    /// It can be pressed: not where it needs a yard that is away.
+    live: bool,
+    /// The count of what waits in it ([`rail_count`]).
+    count: Option<Div>,
+    /// It is drawn with less room over and under it ([`rail_tight`]).
+    tight: bool,
+}
+
+/// Keep a place's name in its tooltip and screen-reader name when the yard
+/// is away, followed by the reason it is dimmed and inert.
+fn rail_tip(tip: String, live: bool) -> String {
+    match live {
+        true => tip,
+        false => format!("{tip}: the yard is away"),
+    }
+}
+
+/// The count of what waits in the rail's place `name`, in the accent where
+/// it calls the person. It starts at its icon's right edge, so that it
+/// covers no line of it, in a ring of the rail's ground two pixels wide.
+fn rail_count(name: &str, label: String, calls: bool, palette: Palette) -> Div {
+    let selector = format!("rail badge {name}");
+    div()
+        .absolute()
+        .top(px(-1.))
+        .left(px((RAIL_TILE + RAIL_GLYPH) / 2. - 2.))
+        .p(px(2.))
+        .rounded_full()
+        .bg(palette.side)
+        .child(
+            div()
+                .debug_selector(move || selector.clone())
+                .h(px(16.))
+                .min_w(px(16.))
+                .px(px(2.))
+                .rounded_full()
+                .when(calls, |el| {
+                    el.bg(palette.accent).text_color(palette.on_accent)
+                })
+                .when(!calls, |el| {
+                    el.bg(Rgba {
+                        a: 0.25,
+                        ..palette.faint
+                    })
+                    .text_color(palette.text)
+                })
+                .text_size(px(RAIL_LABEL))
+                .line_height(px(16.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(label),
+        )
+}
 
 /// Only time off the toast counts. Dropping the task cancels its timer.
 pub(crate) struct ToastTimer {
@@ -485,13 +550,7 @@ impl Footplate {
             std::env::var("FOOTPLATE_SHOT").as_deref(),
             Ok("switcher") | Ok("switcher-shut") | Ok("switcher-member")
         ) {
-            let open = this
-                .settings
-                .yards
-                .iter()
-                .position(|yard| yard.name == this.yard)
-                .unwrap_or(0);
-            this.switching = Some(open);
+            this.show_switcher();
         }
         // The keys shot opens with the cheatsheet standing over the
         // card, as `?` leaves it. A debug build's alone, as above.
@@ -6219,10 +6278,13 @@ impl Footplate {
         }
     }
 
-    /// From the switcher's list, by its key or its footer's button: the
-    /// list shuts, and the settings stand at their yards, where a further
-    /// yard is added.
+    /// From the yard's menu, by its key or its last row: the menu shuts, and
+    /// the settings stand at their yards, where a further yard is added. A
+    /// window of the one yard the environment names adds none.
     pub(crate) fn add_yard_from_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.env.yard.is_some() {
+            return;
+        }
         self.switching = None;
         if !self.settings_open {
             self.toggle_settings(window, cx);
@@ -7898,45 +7960,40 @@ impl Footplate {
 
     /// Whether the rail's tile of `m` is lit: it is the mode the window
     /// shows, of a yard whose rows are there. The Agents view stands where
-    /// the modes' panes do and is no mode's: while it shows, only its own
-    /// tile is lit.
+    /// the modes' panes do and is no mode's: while it shows no tile is lit,
+    /// and the yard's chip has its ring.
     pub(crate) fn tile_lit(&self, m: Mode) -> bool {
         self.model.is_some() && View::Mode(m) == self.rail_view() && !self.agents_shown()
     }
 
-    /// The rail on the window's far left: the open yard's chip on top,
-    /// the three mode icons with their labels, and at the foot Feedback,
-    /// where it is offered, the Yard, where the yard serves it, then the
-    /// settings' gear with its label. Where the content reaches up into the
-    /// title bar it starts with the band, `top` pixels of nothing for the
-    /// traffic lights to stand over, with its hairline at the foot; the
-    /// rail's own line down its right edge starts under the band, where
-    /// the last light would otherwise stand on it. The chip is the yard's
-    /// first two letters on its colour, so the yard picks and approvals
-    /// count in is unmistakable; a click opens the switcher. The open
-    /// mode's tile stands in the accent on the open ground, as the open
-    /// row does; the others stand quiet and brighten on hover, as quiet
-    /// text does. Each mode's tile carries what waits in it as a badge,
-    /// and in words in its tooltip: the unread mail, the open asks, the
-    /// person's beads added or closed since they last had Lines open.
-    /// While the yard is away the modes stand dimmed and inert, and the
-    /// chip and the foot stay alive, because leaving is their job.
+    /// The rail on the window's far left: the open yard's chip on top, then
+    /// a tile for each place of the window ([`Footplate::rail_tile`]):
+    /// Search, Work, the three modes, Pages and the views the yard's plugins
+    /// add, which scroll where the window is too low for them, and at the
+    /// foot Feedback, where it is offered, over the settings' gear, which do
+    /// not. Where the content reaches up into the title bar it starts with
+    /// the band, `top` pixels of nothing for the traffic lights to stand
+    /// over, with its hairline at the foot; the rail's own line down its
+    /// right edge starts under the band, where the last light would
+    /// otherwise stand on it. Each mode's tile carries what waits in it as a
+    /// count, and in words in its tooltip: the unread mail, the open asks,
+    /// the person's beads added or closed since they last had Lines open.
+    /// While the yard is away the tiles that need it stand dimmed and inert,
+    /// and the chip and the foot stay alive, because leaving is their job.
+    /// In a window too low for them, `height` pixels, all of it stands
+    /// tighter ([`rail_tight`]).
     pub(crate) fn rail(
         &self,
         palette: Palette,
         top: f32,
-        compact: bool,
+        height: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        // The modes answer where a yard's rows are there to show.
-        let live = self.model.is_some();
-        // What waits in the open yard, for the tiles' badges. A
-        // reconnecting yard keeps its model for its rows, but it is away
-        // and has nothing current to show.
-        let away = self.down.is_some() && !self.answers_under_adding();
-        let counts = rail_counts(self.model.as_ref(), away);
         let banded = top > 0.;
-        let mut rail = div()
+        // Search, Work and Pages, beside the views.
+        let tiles = self.plugin_rail().len() + 3;
+        let tight = rail_tight(height, top, tiles, self.means.feedback.is_some());
+        let rail = div()
             .debug_selector(|| "rail".to_string())
             .w(px(RAIL))
             .flex_none()
@@ -7944,10 +8001,6 @@ impl Footplate {
             .flex()
             .flex_col()
             .items_center()
-            // The compact rail gives one step of its foot padding to the
-            // 32px search target and still leaves a four-pixel edge.
-            .pb_2()
-            .when(compact, |rail| rail.pb_1())
             .bg(palette.side)
             .when(!banded, |rail| {
                 rail.pt_2().border_r_1().border_color(palette.line)
@@ -7971,88 +8024,144 @@ impl Footplate {
                             .bg(palette.line),
                     )
             });
-        // The open yard's chip: its first two letters on its colour.
-        // The one yard the environment names has no switcher, but it
-        // still has its chip, with its name alone for its words.
+        rail.child(self.yard_chip(palette, cx).when(banded, |chip| chip.mt_2()))
+            .child(self.rail_tiles(tight, palette, cx))
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .pt(px(if tight { 4. } else { 8. }))
+                    .pb(px(if tight { 8. } else { 12. }))
+                    .children(
+                        self.means
+                            .feedback
+                            .is_some()
+                            .then(|| self.feedback_tile(palette, cx)),
+                    )
+                    .child(self.settings_gear(palette, cx)),
+            )
+    }
+
+    /// The open yard's chip: its first two letters on its colour, so the
+    /// yard picks and approvals count in is unmistakable. A click opens the
+    /// yard's menu ([`Footplate::switcher`]), whichever way the window came
+    /// by its yard. It carries the green dot of a yard of this machine that
+    /// runs at its lower right, and one in the accent at its upper right
+    /// where a provider needs the person; and a ring while the menu or the
+    /// yard's Config stands, since no tile is lit then.
+    fn yard_chip(&self, palette: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
         let letters: String = self.yard.chars().take(2).collect();
+        let running = self.running_on_rail();
+        let needing = self.agents_needing();
+        let open = self.switching.is_some() || self.agents_shown();
         let shown = self
             .settings
             .yard(&self.yard)
             .map(|yard| yard.title())
             .unwrap_or_else(|| self.yard.clone());
-        let running = self.running_on_rail();
-        let tip = match self.env.yard.is_some() {
-            false if running => format!("{shown} · Yard running · Switch yards ({SECONDARY}+y)"),
-            true => shown,
-            false => format!("{shown} — switch yards ({SECONDARY}+y)"),
-        };
-        rail = rail.child(
-            div()
-                .id("yard chip")
-                .debug_selector(|| "yard chip".to_string())
-                .size(px(40.))
-                // The magnifier under it takes this room at the least height.
-                .when(banded && !compact, |chip| chip.mt_2())
-                .when(banded && compact, |chip| chip.mt(px(1.)))
-                .rounded_md()
-                .bg(yard_color(&self.yard, palette.dark))
-                .text_color(yard_ink(&self.yard, palette.dark))
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(self.env.yard.is_none(), |el| {
-                    el.cursor_pointer().on_click(
-                        cx.listener(|this, _, window, cx| this.toggle_switcher(window, cx)),
-                    )
-                })
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                .relative()
-                .child(letters)
-                .when(running, |chip| {
-                    chip.child(
-                        div()
-                            .debug_selector(|| "yard running".to_string())
-                            .absolute()
-                            .bottom(px(-2.))
-                            .right(px(-2.))
-                            .size(px(12.))
-                            .rounded_full()
-                            .border_2()
-                            .border_color(palette.side)
-                            .bg(palette.ok),
-                    )
-                }),
-        );
-        rail = rail.child(self.search_tile(palette, compact, cx));
-        let mut tiles = div()
-            .id("rail modes")
-            .flex_1()
-            .min_h_0()
-            .w_full()
+        let mut tip = vec![shown];
+        if running {
+            tip.push("Yard running".to_string());
+        }
+        // The one yard the environment names has no other to switch to.
+        if self.env.yard.is_none() {
+            tip.push(format!("Switch yards ({SECONDARY}+y)"));
+        }
+        if marked(self.down.is_none(), needing) {
+            tip.push(agents::tip(self.down.is_none(), needing));
+        }
+        let tip = SharedString::from(tip.join(" · "));
+        div()
+            .id("yard chip")
+            .debug_selector(|| "yard chip".to_string())
+            .role(Role::Button)
+            .aria_label(tip.clone())
+            .flex_none()
+            .size(px(40.))
+            .rounded(px(RADIUS_CONTROL))
+            .bg(yard_color(&self.yard, palette.dark))
+            .text_color(yard_ink(&self.yard, palette.dark))
+            .text_sm()
+            .font_weight(FontWeight::SEMIBOLD)
             .flex()
-            .flex_col()
             .items_center()
-            .overflow_y_scroll();
-        let active = self.home_open && !self.sheet_open();
-        tiles = tiles.child(
-            div()
-                .id("home")
-                .debug_selector(|| "rail home".to_string())
-                .flex_none()
-                .w(px(RAIL_TILE))
-                .rounded_md()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .when(!compact, |el| el.py_1().gap_1().mt_2())
-                .when(compact, |el| el.mt(px(1.)).gap(px(1.)))
-                .cursor_pointer()
-                .when(active, |e| e.bg(palette.open))
-                .hover(|s| s.bg(palette.open))
-                .on_click(cx.listener(|this, _, window, cx| {
+            .justify_center()
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_switcher(window, cx)))
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .relative()
+            .child(letters)
+            // The ring stands two pixels off the chip, and the dots over it.
+            .when(open, |chip| {
+                chip.child(
+                    div()
+                        .debug_selector(|| "yard chip open".to_string())
+                        .absolute()
+                        .inset(px(-3.5))
+                        .rounded(px(RADIUS_CONTROL + 3.5))
+                        .border(px(1.5))
+                        .border_color(palette.faint),
+                )
+            })
+            .when(running, |chip| {
+                chip.child(
+                    ringed_dot("yard running", palette.ok, palette)
+                        .bottom(px(-5.))
+                        .right(px(-5.)),
+                )
+            })
+            .when(marked(self.down.is_none(), needing), |chip| {
+                chip.child(
+                    ringed_dot("yard chip dot", palette.accent, palette)
+                        .top(px(-5.))
+                        .right(px(-5.)),
+                )
+            })
+    }
+
+    /// The rail's tiles, top to bottom, in a scroll of their own.
+    fn rail_tiles(&self, tight: bool, palette: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
+        // The modes, Search and Pages answer where a yard's rows are there.
+        let live = self.model.is_some();
+        let away = |tip: String| rail_tip(tip, live);
+        // What waits in the open yard, for the tiles' counts. A
+        // reconnecting yard keeps its model for its rows, but it is away
+        // and has nothing current to show.
+        let counts = rail_counts(
+            self.model.as_ref(),
+            self.down.is_some() && !self.answers_under_adding(),
+        );
+        let home = self.home_open && !self.sheet_open();
+        let mut tiles = vec![
+            self.rail_tile(
+                Tile {
+                    name: "search tile".to_string(),
+                    label: "Search".into(),
+                    tip: away(format!("Search ({SECONDARY}+k)")),
+                    open: false,
+                    live,
+                    count: None,
+                    tight,
+                },
+                |color| search_glyph(color).into_any_element(),
+                |this, window, cx| this.toggle_search(window, cx),
+                palette,
+                cx,
+            ),
+            self.rail_tile(
+                Tile {
+                    name: "rail home".to_string(),
+                    label: "Work".into(),
+                    tip: "Work".to_string(),
+                    open: home,
+                    live: true,
+                    count: None,
+                    tight,
+                },
+                |color| work_glyph(color).into_any_element(),
+                |this, window, cx| {
                     if this.inspector.line_return.is_some() {
                         this.return_to_line(window, cx);
                     }
@@ -8062,227 +8171,240 @@ impl Footplate {
                     this.depot_panel = None;
                     this.home_open = true;
                     cx.notify();
-                }))
-                .child(super::ui::work_glyph(if active {
-                    palette.text
-                } else {
-                    palette.faint
-                }))
-                .child(
-                    div()
-                        .text_size(px(RAIL_LABEL))
-                        .when(compact, |el| el.line_height(px(12.)))
-                        .text_color(if active { palette.text } else { palette.faint })
-                        .child("Work"),
-                ),
-        );
-        for (n, m) in self.plugin_rail().into_iter().enumerate() {
-            let hover = m.clone();
-            let click = m.clone();
-            let name = m.name().to_owned();
-            let open = !active
-                && match m {
-                    View::Mode(mode) => self.tile_lit(mode),
-                    View::Plugin(_) => live && self.rail_view() == m && !self.sheet_open(),
-                };
-            // The open tile reads in the text colour on the open
-            // ground: the accent is kept for what waits on the person
-            // reading, and the open mode is not that.
-            let color = match (open, live && self.rail_hover.as_ref() == Some(&m), live) {
-                (true, _, _) => palette.text,
-                (_, _, false) => palette.faint,
-                (_, true, _) => palette.text,
-                _ => palette.faint,
-            };
-            let glyph: AnyElement = match m {
-                View::Mode(Mode::Chat) => lamp_glyph(color).into_any_element(),
-                View::Mode(Mode::Decisions) => semaphore_glyph(color).into_any_element(),
-                View::Mode(Mode::Timetable) => track_glyph(color).into_any_element(),
-                View::Plugin(ref p) if p.icon == "cabin" => {
-                    super::ui::signalbox_glyph(color).into_any_element()
-                }
-                View::Plugin(_) => track_glyph(color).into_any_element(),
-            };
-            // The tile's badge: the count's label at its top right,
-            // and the count in words in its tooltip. A tile may have
-            // its words and no badge. The beads to move stand in
-            // Decide's tooltip and call the person with no number.
-            let said = match m {
+                },
+                palette,
+                cx,
+            ),
+        ];
+        // The modes come first of the views, and the plugins' after them:
+        // Pages stands between the two.
+        let modes = tiles.len() + Mode::ALL.len();
+        for view in self.plugin_rail() {
+            // The count's words stand in the tooltip. A tile may have its
+            // words and no count: the beads to move stand in Decide's
+            // tooltip and call the person with no number.
+            let said = match view {
                 View::Mode(mode) => counts.and_then(|counts| counts.rail(mode)),
                 View::Plugin(_) => None,
             };
-            let tip = match live {
-                true => format!("{} ({}+[ or {}+])", m.label(), SECONDARY, SECONDARY),
-                false => "the yard is away".to_string(),
+            let mut tip = away(format!("{} ({SECONDARY}+[ or {SECONDARY}+])", view.label()));
+            if let Some((_, words)) = said.as_ref() {
+                tip = format!("{tip} — {words}");
+            }
+            // Mail and decisions wait on the person reading, so theirs read
+            // in the accent, as the jump button's count does; changed beads
+            // ask nothing of them, so Lines' stays muted, as the yard row's.
+            let calls = view != View::Mode(Mode::Timetable);
+            let tile = Tile {
+                name: format!("rail {}", view.name()),
+                label: view.label().to_owned().into(),
+                tip,
+                open: !home
+                    && match view {
+                        View::Mode(mode) => self.tile_lit(mode),
+                        View::Plugin(_) => live && self.rail_view() == view && !self.sheet_open(),
+                    },
+                live,
+                count: said
+                    .and_then(|(label, _)| label)
+                    .map(|label| rail_count(view.name(), label, calls, palette)),
+                tight,
             };
-            let tip = match said.as_ref() {
-                Some((_, words)) => format!("{tip} — {words}"),
-                None => tip,
-            };
-            let badge = said.and_then(|(label, _)| label);
-            let id = format!("rail {}", m.name());
-            let label = format!("{} label", id);
-            let tile = div();
-            #[cfg(all(debug_assertions, unix))]
-            let tile = tile.when(
-                m == View::Mode(Mode::Chat)
-                    && self.pages_shown()
-                    && matches!(self.pages.page, Some((_, super::pages::Read::Here(_)))),
-                crate::shot::crew_tile,
-            );
-            tiles = tiles.child(
-                tile.flex_none()
-                    .id(SharedString::from(id.clone()))
-                    .debug_selector(move || id.clone())
-                    .w(px(RAIL_TILE))
-                    .rounded_md()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .when(!compact, |el| {
-                        el.py_1()
-                            .gap_1()
-                            .when(n == 0, |el| el.mt_2())
-                            .when(n > 0, |el| el.mt_1())
-                    })
-                    .when(compact, |el| el.mt(px(1.)).gap(px(1.)))
-                    .when(open, |el| el.bg(palette.open))
-                    .when(live, |el| {
-                        let entity = cx.entity();
-                        el.cursor_pointer()
-                            .on_hover(move |hovered, _, cx| {
-                                entity.update(cx, |this, cx| {
-                                    this.rail_hover = match hovered {
-                                        true => Some(hover.clone()),
-                                        false => None,
-                                    };
-                                    cx.notify();
-                                });
-                            })
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                if this.home_open {
-                                    this.drawer = None;
-                                    this.bead_full = false;
-                                }
-                                this.home_open = false;
-                                this.show_view(click.clone(), window, cx);
-                                cx.notify()
-                            }))
-                    })
-                    .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                    .child(glyph)
-                    .child(
-                        div()
-                            .debug_selector(move || label.clone())
-                            .flex_none()
-                            .w(px(RAIL_TILE))
-                            .text_center()
-                            .whitespace_nowrap()
-                            .text_size(px(RAIL_LABEL))
-                            .when(compact, |el| el.line_height(px(12.)))
-                            .text_color(color)
-                            .child(m.label().to_owned()),
-                    )
-                    // The badge stands at the tile's top right. Mail
-                    // and decisions wait on the person reading, so
-                    // theirs read in the accent, as the jump button's
-                    // count does; changed beads ask nothing of them,
-                    // so Lines' badge stays muted, as the yard row's.
-                    .children(badge.map(|label| {
-                        let waiting = m != View::Mode(Mode::Timetable);
-                        div()
-                            .debug_selector(move || format!("rail badge {}", name))
-                            .absolute()
-                            .top(px(0.))
-                            .right(px(0.))
-                            .h(px(16.))
-                            .min_w(px(16.))
-                            .px(px(4.))
-                            .rounded_full()
-                            .when(waiting, |el| {
-                                el.bg(palette.accent).text_color(palette.on_accent)
-                            })
-                            .when(!waiting, |el| {
-                                el.bg(Rgba {
-                                    a: 0.25,
-                                    ..palette.faint
-                                })
-                                .text_color(palette.text)
-                            })
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(label)
-                    })),
-            );
+            let icon = view.clone();
+            tiles.push(self.rail_tile(
+                tile,
+                move |color| match icon {
+                    View::Mode(Mode::Chat) => chat_glyph(color).into_any_element(),
+                    View::Mode(Mode::Decisions) => semaphore_glyph(color).into_any_element(),
+                    View::Mode(Mode::Timetable) => track_glyph(color).into_any_element(),
+                    View::Plugin(ref p) if p.icon == "cabin" => {
+                        signalbox_glyph(color).into_any_element()
+                    }
+                    View::Plugin(_) => track_glyph(color).into_any_element(),
+                },
+                move |this, window, cx| {
+                    if this.home_open {
+                        this.drawer = None;
+                        this.bead_full = false;
+                    }
+                    this.home_open = false;
+                    this.show_view(view.clone(), window, cx);
+                    cx.notify()
+                },
+                palette,
+                cx,
+            ));
         }
-        rail = rail.child(tiles);
-        // The foot: Feedback where it is offered, then the Yard for every
-        // window with a yard open, then the settings' gear with its
-        // label. The two places stand together, Yard right above the gear;
-        // Feedback opens a form and is no place, so it stands over them.
-        // The yards are switched from the chip at the rail's head.
-        let providers = self.yard_open().then(|| {
-            (self.model.as_ref())
-                .filter(|model| model.providers_offered())
-                .map_or(0, |model| {
-                    model.providers_needing(&chrono::Utc::now()).len()
-                })
-        });
-        // The gear carries the Yard tile's mark where a newer footplate is
-        // out, and its tooltip says so.
+        tiles.insert(
+            modes.min(tiles.len()),
+            self.rail_tile(
+                Tile {
+                    name: "pages tile".to_string(),
+                    label: "Pages".into(),
+                    tip: away(format!("Pages ({SECONDARY}+shift+p)")),
+                    open: self.pages_shown(),
+                    live,
+                    count: None,
+                    tight,
+                },
+                |color| page_glyph(color).into_any_element(),
+                |this, window, cx| this.toggle_pages(window, cx),
+                palette,
+                cx,
+            ),
+        );
+        div()
+            .id("rail modes")
+            .debug_selector(|| "rail modes".to_string())
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .pt(px(if tight { 6. } else { 8. }))
+            .pb(px(if tight { 2. } else { 8. }))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(if tight { 2. } else { 4. }))
+            .overflow_y_scroll()
+            .children(tiles)
+    }
+
+    /// A place of the rail: its icon with its label under it, 52 pixels
+    /// wide, one shell for every one of them. The open one reads in the text
+    /// colour on the open ground: the accent is kept for what waits on the
+    /// person reading, and the open place is not that. The others stand
+    /// quiet and brighten under the pointer, as quiet text does; one that
+    /// needs a yard which is away stands dimmed, and a press on it does
+    /// nothing.
+    fn rail_tile(
+        &self,
+        tile: Tile,
+        glyph: impl FnOnce(Rgba) -> AnyElement,
+        press: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Tile {
+            name,
+            label,
+            tip,
+            open,
+            live,
+            count,
+            tight,
+        } = tile;
+        let hovered = live && self.rail_hover.as_deref() == Some(name.as_str());
+        let color = match open || hovered {
+            true => palette.text,
+            false => palette.faint,
+        };
+        let shell = div();
+        #[cfg(all(debug_assertions, unix))]
+        let shell = shell.when(
+            name == "rail chat"
+                && self.pages_shown()
+                && matches!(self.pages.page, Some((_, super::pages::Read::Here(_)))),
+            crate::shot::crew_tile,
+        );
+        let (entity, id) = (cx.entity(), SharedString::from(name.clone()));
+        shell
+            .id(id.clone())
+            .debug_selector({
+                let name = name.clone();
+                move || name.clone()
+            })
+            .role(Role::Button)
+            .aria_label(tip.clone())
+            .flex_none()
+            .w(px(RAIL_TILE))
+            .pt(px(if tight { 2. } else { 6. }))
+            .pb(px(if tight { 2. } else { 5. }))
+            .rounded(px(RADIUS_CARD))
+            .relative()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(if tight { 0. } else { 4. }))
+            .when(open, |el| el.bg(palette.open))
+            .when(!live, |el| el.opacity(0.5))
+            .when(live, |el| {
+                el.cursor_pointer()
+                    .when(!open, |el| el.hover(|style| style.bg(palette.hover)))
+                    .on_hover(move |over, _, cx| {
+                        entity.update(cx, |this, cx| {
+                            // The pointer may be on the next tile before
+                            // it is said to have left this one.
+                            match over {
+                                true => this.rail_hover = Some(id.clone()),
+                                false if this.rail_hover.as_ref() == Some(&id) => {
+                                    this.rail_hover = None
+                                }
+                                false => {}
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| press(this, window, cx)))
+            })
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .child(
+                div()
+                    .debug_selector({
+                        let name = name.clone();
+                        move || format!("{name} glyph")
+                    })
+                    .child(glyph(color)),
+            )
+            .child(
+                div()
+                    .debug_selector(move || format!("{name} label"))
+                    .flex_none()
+                    .w(px(RAIL_TILE))
+                    .text_center()
+                    .whitespace_nowrap()
+                    .text_size(px(RAIL_LABEL))
+                    .line_height(px(12.))
+                    .text_color(color)
+                    .child(label),
+            )
+            .children(count)
+            .into_any_element()
+    }
+
+    /// footplate's own settings, at the rail's foot: the gear alone, its
+    /// name and its key in its tooltip. It carries the accent's dot where a
+    /// newer footplate is out, clear of its teeth, and says so there too.
+    fn settings_gear(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let newer = self.update_told();
-        let dot = newer.is_some();
         let tip = gear_tip(newer.as_ref());
         let gear = div();
         #[cfg(all(debug_assertions, unix))]
         let gear = crate::shot::gear_tip(gear);
-        rail.children(
-            self.means
-                .feedback
-                .is_some()
-                .then(|| self.feedback_tile(palette, cx)),
-        )
-        .children((self.model.is_some() && self.yard_open()).then(|| self.pages_tile(palette, cx)))
-        .children(providers.map(|needing| self.agents_tile(needing, palette, cx)))
-        .child(
-            gear.id("settings")
-                .debug_selector(|| "settings".to_string())
-                .w(px(RAIL_TILE))
-                .rounded_md()
-                .relative()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .py_1()
-                .gap_1()
-                .mt_1()
-                .cursor_pointer()
-                .hover(|style| style.bg(palette.hover))
-                .when(self.settings_open, |el| el.bg(palette.open))
-                .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx)))
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                .child(gear_glyph(palette.faint))
-                .child(
-                    div()
-                        .debug_selector(|| "settings label".to_string())
-                        .flex_none()
-                        .text_size(px(RAIL_LABEL))
-                        .text_color(palette.faint)
-                        .child("Settings"),
-                )
-                .children(dot.then(|| {
-                    rail_dot("settings dot", palette)
-                        .absolute()
-                        .top(px(2.))
-                        .right(px(2.))
-                })),
-        )
+        gear.id("settings")
+            .debug_selector(|| "settings".to_string())
+            .role(Role::Button)
+            .aria_label(tip.clone())
+            .flex_none()
+            .size(px(40.))
+            .rounded(px(RADIUS_CARD))
+            .relative()
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .hover(|style| style.bg(palette.hover))
+            .when(self.settings_open, |el| el.bg(palette.open))
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx)))
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .child(gear_glyph(match self.settings_open {
+                true => palette.text,
+                false => palette.faint,
+            }))
+            .children(newer.is_some().then(|| {
+                ringed_dot("settings dot", palette.accent, palette)
+                    .top(px(1.))
+                    .right(px(0.))
+            }))
     }
 
     /// The left column: the status row at its head, outside what scrolls
@@ -8447,7 +8569,7 @@ impl Footplate {
     }
 
     /// What stands in the list's place while Build is open: the yardmaster's
-    /// conversation in a column of its own, the one the Crew view draws with
+    /// conversation in a column of its own, the one Chat draws with
     /// the composer asking what to change, or nothing where the window is
     /// too narrow for it and the line has the width instead.
     pub(crate) fn list_building(
@@ -9312,6 +9434,15 @@ fn pose_shot_selection(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_away_rail_place_keeps_its_name_in_its_tip() {
+        assert_eq!(
+            rail_tip("Search (⌘+k)".to_string(), false),
+            "Search (⌘+k): the yard is away"
+        );
+        assert_eq!(rail_tip("Search (⌘+k)".to_string(), true), "Search (⌘+k)");
+    }
 
     /// The line the Voice section says is held to everything a voice
     /// session sends and keeps: microphone audio going to OpenAI, what

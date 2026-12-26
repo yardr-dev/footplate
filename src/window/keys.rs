@@ -178,7 +178,7 @@ impl KeysView {
         match self {
             KeysView::Switcher => "the switcher",
             KeysView::Settings => "the settings",
-            KeysView::Agents => "Yard",
+            KeysView::Agents => "Config",
             KeysView::Pages => "Pages",
             KeysView::PagesHosted => "Pages",
             KeysView::PagesFallback => "Pages",
@@ -207,7 +207,7 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
     let mut rows: Vec<(String, String)> = match view {
         KeysView::Switcher => vec![
             ("↑↓".into(), "move in the list".into()),
-            ("enter".into(), "opens the yard they are on".into()),
+            ("enter".into(), "opens the row they are on".into()),
             ("esc".into(), "leaves the list".into()),
             ("+".into(), "adds a yard".into()),
             ("?".into(), "this list".into()),
@@ -537,7 +537,10 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             format!("{SECONDARY}+k"),
             "searches beads, depots, lines and crew".into(),
         ),
-        (format!("{SECONDARY}+y"), "lists the yards".into()),
+        (
+            format!("{SECONDARY}+y"),
+            "the yard's menu: its Config, and the yards".into(),
+        ),
         (
             format!("{SECONDARY}+1–9"),
             "opens the yard at that place".into(),
@@ -548,7 +551,7 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
         ),
         (
             format!("{SECONDARY}+shift+y"),
-            "the yard, and what was open again".into(),
+            "the yard's Config, and what was open again".into(),
         ),
         (
             format!("{SECONDARY}+= · {SECONDARY}+- · {SECONDARY}+0"),

@@ -2435,12 +2435,10 @@ impl Footplate {
 
     /// The arrows choose an option of the open card, around the ends.
     pub(crate) fn choice(&mut self, by: isize, cx: &mut Context<Self>) {
-        // In the switcher's list the arrows move among the yards, and stop
-        // at its ends.
-        if let Some(at) = self.switching {
-            let last = self.settings.yards.len().saturating_sub(1);
-            self.switching = Some(at.saturating_add_signed(by).min(last));
-            return cx.notify();
+        // In the yard's menu the arrows move among its rows, and stop at its
+        // ends.
+        if self.switching.is_some() {
+            return self.step_switcher(by, cx);
         }
         // Nor do they walk a pane that a session's screen stands in the
         // place of.
@@ -3070,7 +3068,7 @@ impl Footplate {
                 }
             }
         }
-        // The list's own width, as Crew's and Lines' are: the card stands
+        // The list's own width, as Chat's and Lines' are: the card stands
         // centred in the pane at a width of its own, so the pane needs no
         // room the column would take.
         self.column(body, palette, top, window, cx)

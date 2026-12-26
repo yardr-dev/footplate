@@ -57,7 +57,6 @@ use gpui_kit::component::{
     Disableable as _, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     input::{Enter, InputEvent, TextareaState},
-    tooltip::Tooltip,
 };
 
 use super::Footplate;
@@ -65,7 +64,7 @@ use super::agents::key_bar_fitted;
 use super::ask::move_button;
 use super::bead::PICTURE_ASKS;
 use super::chrome::row_shell;
-use super::metrics::{RAIL_LABEL, RAIL_TILE, pane_width};
+use super::metrics::pane_width;
 use super::painted::PageText;
 use super::providers::{PANE_HEAD, meta_line, quiet};
 use super::ui::{
@@ -1633,37 +1632,6 @@ impl Footplate {
     pub(crate) fn fold_versions(&mut self, cx: &mut Context<Self>) {
         self.pages.versions_open = !self.pages.versions_open;
         cx.notify();
-    }
-
-    /// The rail's Pages, over the Yard: its word alone, as the Yard's is,
-    /// for a window whose yard answers.
-    pub(crate) fn pages_tile(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .id("pages")
-            .debug_selector(|| "pages tile".to_string())
-            .w(px(RAIL_TILE))
-            .rounded_md()
-            .flex()
-            .items_center()
-            .justify_center()
-            .py_1()
-            .mt_1()
-            .when(self.pages_shown(), |el| el.bg(palette.open))
-            .cursor_pointer()
-            .hover(|style| style.bg(palette.hover))
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_pages(window, cx)))
-            .tooltip(|window, cx| {
-                Tooltip::new(format!("Pages ({}+shift+p)", super::keys::SECONDARY))
-                    .build(window, cx)
-            })
-            .child(
-                div()
-                    .debug_selector(|| "pages tile label".to_string())
-                    .flex_none()
-                    .text_size(px(RAIL_LABEL))
-                    .text_color(palette.faint)
-                    .child("Pages"),
-            )
     }
 
     /// The sheet: the list column, and the page shown beside it.

@@ -14,19 +14,16 @@ use gpui::{
     HighlightStyle, MouseButton, SharedString, StyledText, WeakEntity, Window, div, prelude::*, px,
     rems,
 };
-use gpui_kit::assets::IconName;
 use gpui_kit::base::Root;
 use gpui_kit::base::actions::{Cancel, Confirm};
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IndexPath, Sizable as _, WindowExt as _,
+    ActiveTheme as _, IndexPath, Sizable as _, WindowExt as _,
     command::{Command, CommandGroup, CommandItem, CommandState},
     dialog::Dialog,
-    tooltip::Tooltip,
 };
 
 use super::Footplate;
-use super::keys::SECONDARY;
-use super::metrics::{RAIL_TILE, ROW_LAMP};
+use super::metrics::ROW_LAMP;
 use super::state::Left;
 use crate::api::{self, Found, FoundBead, FoundLine};
 use crate::model::{self, Model, Selected};
@@ -312,7 +309,7 @@ pub(super) fn close_dialog(window: &mut Window, cx: &mut App) {
 }
 
 impl Footplate {
-    /// The magnifier and its key: opens the box, or shuts it. Not over the
+    /// The rail's Search and its key: opens the box, or shuts it. Not over the
     /// About card or the Feedback form, since one dialog stands at a time
     /// and the form may hold words, and not with no yard to ask.
     pub(crate) fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -542,44 +539,6 @@ impl Footplate {
             _ => {}
         }
         cx.notify();
-    }
-
-    /// The magnifier on the rail, under the yard's chip: dim and inert where
-    /// the modes are.
-    pub(crate) fn search_tile(
-        &self,
-        palette: Palette,
-        compact: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let live = self.model.is_some();
-        let tip = match live {
-            true => format!("Search ({SECONDARY}+k)"),
-            false => "the yard is away".to_string(),
-        };
-        div()
-            .id("search")
-            .debug_selector(|| "search tile".to_string())
-            .flex_none()
-            .w(px(RAIL_TILE))
-            .rounded_md()
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(!compact, |el| el.mt_2().h(px(32.)))
-            .when(compact, |el| el.mt(px(1.)).h(px(32.)))
-            .when(live, |el| {
-                el.cursor_pointer()
-                    .hover(|style| style.bg(palette.hover))
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_search(window, cx)))
-            })
-            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-            .child(
-                Icon::new(IconName::Search)
-                    .small()
-                    .text_color(palette.faint)
-                    .when(!live, |icon| icon.opacity(0.5)),
-            )
     }
 
     /// The box as the kit's Dialog, near the window's top.

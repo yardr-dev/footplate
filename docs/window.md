@@ -7,7 +7,7 @@ Feedback, closing it, and notifications. Part of footplate's manual; the
 ## The window
 
 Decide is a column of what waits on you and a pane with the one card you
-picked. The column has the list's one shape, as Crew's and Lines' have: quiet
+picked. The column has the list's one shape, as Chat's and Lines' have: quiet
 heads with their counts, each with its fold's chevron at its right, and rows
 under them. "Waits for you" heads each open question addressed to you, the
 newest bead first and a bead's own questions in the order they were asked,
@@ -395,7 +395,7 @@ to the oldest of it and no further, so that the count on the row does not
 stay for mail the reader cannot see from the newest. Nothing is marked read
 until it is shown: a conversation that is not open keeps its count, and so
 does the open one while something else stands where it would (the Work page,
-the settings, the Yard view, Pages, a session's screen, a bead in full),
+the settings, the yard's Config, Pages, a session's screen, a bead in full),
 until it shows again. A yard built before `Conversation` had pages answers
 the whole conversation at once.
 
@@ -825,7 +825,7 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | a file dropped on the window | is added to the draft; a zip drops to its files, a folder to the files one level deep |
 | a drag that starts in the window's top 32 pixels, a double-click there (macOS) | moves the window; the double-click zooms it, minimises it or does nothing, as the system's setting says of a title bar. On macOS the content reaches the top of the window and no title bar is drawn above it: the top 32 pixels are one band across the rail and the list's head, the traffic lights over it, with a hairline along its foot from the window's left edge, the rail's own line starting under it, and the list's status row centred on the lights and clear of the last; the settings' sheet stands under an empty band; on Linux the desktop draws the title bar, and these are its own |
 | `backspace` in an empty line | removes the last attachment |
-| `tab`, `shift+tab` | the next, the previous row; none while Build is open, which draws no list to step. While [the Yard view](#yard) shows they move between the entries it lists, to the next and the previous, around the ends, and do not shut it |
+| `tab`, `shift+tab` | the next, the previous row; none while Build is open, which draws no list to step. While [the yard's Config](#config) shows they move between the entries it lists, to the next and the previous, around the ends, and do not shut it |
 | a click on a row | opens it |
 | `F6`, `shift+F6` in a conversation | focus the next or previous card you can answer. On that card, `1`–`4` pick a visible option, `i` enters the words field and `t` enters the number field |
 | a click on the arrow at a scrolled-up conversation's bottom right, `cmd+end` (`ctrl+end` on Linux) | jumps to the newest message; the arrow carries how many mails arrived below |
@@ -853,25 +853,53 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | `?`, on a card, the yard row, Lines or the switcher; a click on "? all keys" where a view shows it (the composer does not) | opens the cheatsheet of the open view's keys; `esc` closes it |
 | a click on an option, on "decide this one" | chooses it; makes the ask current |
 | `cmd+[` · `cmd+]` (`ctrl` on Linux) | the modes back, forth |
-| `cmd+k` (`ctrl+k` on Linux and Windows), a click on the magnifier at the rail's head | opens [the search box](#searching-the-yard) over the window, from anywhere; the key again, `esc` or a click outside shuts it |
-| `cmd+y` (`ctrl+y` on Linux), a click on the line under your name | lists the yards under the head: the arrows move, Enter opens the yard they are on, `esc` or a click outside the list leaves |
+| `cmd+k` (`ctrl+k` on Linux and Windows), a click on "Search", the first place on the rail | opens [the search box](#searching-the-yard) over the window, from anywhere; the key again, `esc` or a click outside shuts it |
+| `cmd+y` (`ctrl+y` on Linux), a click on the yard's chip at the rail's head | opens [the yard's menu](#the-rail): [Config](#config), the yards, and Add a yard. The arrows move over its rows, Enter opens the one they are on, `+` adds a yard, `esc` or a click outside the menu leaves |
 | `cmd+1`–`cmd+9` (`ctrl` on Linux) | opens the yard at that place in the list, from anywhere |
-| `cmd+,` (`ctrl+,` on Linux), a click on "settings" | opens the settings on the last section you chose. Click any other rail item or use its key to go straight there. `esc`, the key again or another click on "settings" goes back |
-| a click on "Feedback", at the rail's foot above "Pages" (above "settings" where neither is drawn), where it is offered | opens [the Feedback form](#feedback) over the window; Enter sends it, `esc` or a click outside shuts it |
-| `cmd+shift+p` (`ctrl+shift+p` on Linux), a click on "Pages", at the rail's foot above "Yard", in every window whose yard answers | reads [the Pages list](#pages) and shows the page and version you left open. Click any other rail item or use its key to go straight there. `esc`, the key again or another click on "Pages" goes back |
+| `cmd+,` (`ctrl+,` on Linux), a click on the gear at the rail's foot | opens the settings on the last section you chose. Click any other rail item or use its key to go straight there. `esc`, the key again or another click on the gear goes back |
+| a click on "Feedback", at the rail's foot above the gear, where it is offered | opens [the Feedback form](#feedback) over the window; Enter sends it, `esc` or a click outside shuts it |
+| `cmd+shift+p` (`ctrl+shift+p` on Linux), a click on "Pages", on the rail after Lines, in every window whose yard answers | reads [the Pages list](#pages) and shows the page and version you left open. Click any other rail item or use its key to go straight there. `esc`, the key again or another click on "Pages" goes back |
 | `up`, `down` and `alt+up`, `alt+down`, in the Pages list | walk the list of pages, opening each in the pane, and walk the open page's newer and older versions, stopping at the ends |
 | `[`, `]`, `c`, `f`, `a`, `o`, `x`, `r` in a proved Pages pane with the note box not focused | the version before, after; opens or shuts the comments, the version's words and files; opens the **Comment on** list, where the version has slides or frames; where a page [drawn in the window](#a-page-drawn-in-the-window-on-a-mac) asked to open an address, opens it in the browser (once it has stood a second) or dismisses it; draws a page that stopped again |
 | `⌘O` (`Ctrl+O` on Linux and Windows), where **Open ↗** stands in a proved Pages pane and the note box is not focused | opens the selected kept page at its host in the system browser |
 | `cmd+shift+m` (`ctrl+shift+m` on Linux), a click on the model beside the line, in a crew member's conversation, in the operator's window | opens the menu of [what the member runs on](#switching-what-a-crew-member-runs-on): the arrows move, Enter picks or opens a list, `esc` leaves. In the popover of a pick, Enter is Switch and `esc` cancels; Tab goes to its fields and on from one to the next, and Enter or an arrow on a field opens its list |
-| `cmd+shift+y` (`ctrl+shift+y` on Linux), a click on "Yard", at the rail's foot directly above "settings" (under "Pages" and "Feedback"), in every window with a yard open | opens [the Yard view](#yard) on the entry last shown and asks the yard again. Click any other rail item or use its key to go straight there. `esc`, the key again or another click on "Yard" goes back |
+| `cmd+shift+y` (`ctrl+shift+y` on Linux), "Config" in the menu of the yard's chip, in every window with a yard open | opens [the yard's Config](#config) on the entry last shown and asks the yard again. Click any other rail item or use its key to go straight there. `esc` or the key again goes back |
 | `cmd+=`, `cmd+-`, `cmd+0` (`ctrl` on Linux) | the text a pixel larger, smaller, the usual size |
 | `cmd+shift+l` (`ctrl+shift+l` on Linux) | the next of auto, light, dark |
 | `cmd+q` (`ctrl+q` on Linux) | quits. On macOS closing the window hides footplate while the menu bar item is on, and quits while it is off; under sway or i3 closing keeps the window in the scratchpad while the tray's item is on and a tray draws it, and quits else; on any other Linux desktop closing quits too ([Closing the window](#closing-the-window)) |
 
+## The rail
+
+The strip at the window's left holds, top to bottom, the open yard's chip, a
+place for each view of the window, and the gear of footplate's own
+[settings](#settings), with [Feedback](#feedback) over it where that is
+offered. The places are Search, Work, Chat, Decide, Lines, Pages and the views
+your plugins add, each an icon over its name; the open one stands on a lighter
+ground. What waits in one is a count beside its icon, and its tooltip says it
+in words. Where the window is too low for them all they stand closer
+together, and past that they scroll, and the chip and the foot stay. While the yard is away the places that need it are dimmed.
+
+The chip carries the yard's first two letters on its colour. A green dot at
+its lower right says a yard of this machine runs, and one in the accent at its
+upper right that one of the yard's providers needs you. A click on it, or
+`cmd+y` (`ctrl+y` on Linux), opens the yard's menu:
+
+- [Config](#config), the open yard's own view, with the same dot where
+  something needs you, and under it, for a yard of this machine that runs, its
+  state with Stop.
+- The yards, each with its colour, its name, what waits in it, its number key
+  and a check on the open one. The line under the name says how the yard is
+  paired and where it is, or in red why it is not reached, with the button
+  that rights it beside it.
+- Add a yard, which opens the settings where one is added.
+
+A window opened on the one yard its environment names has Config and that
+yard's name there, and no other yard to open or add.
+
 ## Searching the yard
 
-`cmd+k` (`ctrl+k` on Linux and Windows), or the magnifier between the yard's
-chip and Work on the rail, opens a box over whatever the window shows. Type
+`cmd+k` (`ctrl+k` on Linux and Windows), or Search, the first
+place on the rail, opens a box over whatever the window shows. Type
 some words, and once they stand still for 150 ms the yard is asked for what
 every one of them is found in: beads (by id, title, label, flow, assignee,
 stage or depot), depots, lines and crew members, each under its head, best
@@ -884,7 +912,7 @@ out in the titles and names. A quiet line says how many more beads match than
 the box shows. What was found stays while the next answer is on its way.
 
 The arrows move and Enter opens; so does a click. A bead opens in the drawer
-over what was open, a depot and a line open in Lines, a crew member in Crew,
+over what was open, a depot and a line open in Lines, a crew member in Chat,
 and the box and any sheet over the window shut. Two bead types can have a
 line of one name in a depot; the depot opens then. Enter before the answer
 has come opens the first thing the words find, once they have found it. What
@@ -1235,7 +1263,7 @@ set-aside for this depot alone (`route add --depot`): it names that rule and
 its scope, and the yard-wide rule itself is never named as changed, so every
 other depot that keeps it stands unmoved. A stage no rule serves takes a new
 rule the same way. A rule's filters and its chain's conditions are not edited
-here; the yard's default routes are [Yard](#yard)'s Routing, and the rest
+here; the yard's default routes are [Config](#config)'s Routing, and the rest
 stay at a terminal.
 
 ## Build
@@ -1367,9 +1395,9 @@ inside the pane and scrolls past that.
 
 While Build is open the list of lines gives way to the yardmaster's
 conversation, in a column of 300 pixels in the list's place, so that what to
-change can be said with the line in view. It is the conversation Crew opens
+change can be said with the line in view. It is the conversation Chat opens
 and not a copy of it: the same mail, read once, with the same unread count
-(what the column shows is marked read, as in Crew), the same draft in its line
+(what the column shows is marked read, as in Chat), the same draft in its line
 and the same send, to the yardmaster. Its head names the yardmaster and its
 state, with `changes this line from plain words` under it and the Screen
 control; it has no Context button, since that drawer reads a depot's line of
@@ -1377,13 +1405,13 @@ its own, which Build is drawing. Its composer asks `Say what to change…`, the
 field ending in an ellipsis where those words run out, and its button is Voice
 until something is typed, as it is everywhere. What is typed there is the
 yardmaster's draft, which goes with the column and comes back with it, and
-which Crew has too. Where a review in Build mails the yardmaster, that mail and
+which Chat has too. Where a review in Build mails the yardmaster, that mail and
 what comes back stand in the column; nothing else is sent to it, and the line's
 state goes nowhere by itself. The column is drawn where the pane keeps more
 than its floor beside it: from 925 pixels wide at the usual text size, and
 wider with larger text. Where the window is narrower, none is drawn and
 nothing takes the list's place, so the pane has all the room the rail leaves;
-the rail's Crew opens the same conversation, with the draft and the unread
+the rail's Chat opens the same conversation, with the draft and the unread
 mail the column did not show. List gives the list of lines back.
 
 The panel of the picked stage stands under the track, in from the pane's
@@ -1530,14 +1558,14 @@ Clear under the line's name lets go of what was mailed.
 
 Changing a stage's type, moving and removing stages are other beads'; a stage's
 group is chosen in the drawer's Group tab (Served by), and the yard's
-default routes in [Yard](#yard)'s Routing.
+default routes in [Config](#config)'s Routing.
 
 ## Pages
 
 A page is what an agent published for you with `yardr page publish`: a page
 of HTML, with the images and files beside it, that the yard keeps as versions.
-In every window whose yard answers, a word stands at the rail's foot,
-"Pages", above "Yard". It opens the list of the pages published for you,
+"Pages" stands on the rail after Lines, before the views a plugin adds, and
+is dimmed while the yard is away. It opens the list of the pages published for you,
 newest first, where the list and the conversation were, and so does
 `cmd+shift+p` (`ctrl+shift+p` on Linux), which shuts it again, as `esc` does.
 Each row is the page's title over its version, who published it and when, and
@@ -1780,13 +1808,10 @@ A page the yard does not list for you is not shown, and one opened by its id
 that is not yours to read says "This page is missing.". Share, unshare and
 erase are the command line's (`yardr page`), not the window's.
 
-## Yard
+## Config
 
-In every window with a yard open, answering or away, a word stands at the
-rail's foot, "Yard", directly above the settings' gear, with Pages above it
-where the yard answers and Feedback above that where it is offered: the two
-places stand together, and Feedback, which opens a form and is no place,
-stands over them. It opens the open yard's own
+In every window with a yard open, answering or away, "Config" is the first row
+of the menu at the yard's chip ([The rail](#the-rail)). It opens the open yard's own
 sheet, and so does `cmd+shift+y` (`ctrl+shift+y` on Linux), which shuts it
 again: what is the open yard's and not the window's, built as the modes are:
 a list column of entries, 220 pixels wide where the modes' list is 288, and
@@ -1805,7 +1830,7 @@ what needs no answer from it, Agents & you, Connection and Start at login,
 and the view shows
 the first entry listed
 where its own is not, the one chosen coming back with the yard. No entry is
-there before a yard is, on the first run, and neither is the word. The
+there before a yard is, on the first run, and neither is the row. The
 list column starts, under the status row, with a head for the open yard: a
 dot in the yard's colour, as the chip and the switcher's rows have it, the
 yard's name as the switcher lists it, and under it how the yard is reached
@@ -1813,11 +1838,11 @@ yard's name as the switcher lists it, and under it how the yard is reached
 window that is not the yard's operator would read a third line, `you are not
 its operator`. The head holds no control; the settings have none, since they
 are across yards, so it is what tells the two apart at a glance. While
-it shows, its own item is lit on the rail and none of the modes' tiles is.
+it shows no tile of the rail is lit, and the yard's chip has a ring.
 
-Like Pages and the settings, Yard is drawn as a sheet. You leave it just as
+Like Pages and the settings, Config is drawn as a sheet. You leave it just as
 you leave a mode. Click any other item on the rail or use its key to go
-straight there. If you opened Yard from Crew, one click on Crew takes you
+straight there. If you opened Config from Chat, one click on Chat takes you
 back to the same conversation. `esc` also returns to the last mode, even
 if you went from one sheet to another.
 
@@ -1837,18 +1862,18 @@ groups" they walk its bands first (below). The view opens
 on the entry last shown in this run of the window, "Providers" the first
 time; the choice is not written to the settings. The settings are across yards
 and this is one yard's, so it stands apart from them, and the two never stand
-together. It shuts as they do: `esc`, its key again, a press on the item or
-on the gear, `cmd+,`, a mode or a row opened, and another yard shown; a yard
+together. It shuts as they do: `esc`, its key again, a press on
+the gear, `cmd+,`, a mode or a row opened, and another yard shown; a yard
 that goes away leaves it standing on what needs no answer. Of the yard it
 changes one thing itself,
 an agent group's limit by its switch (below): the Providers entry's steps ask
 the yard for a card, which is answered in Decide, and every entry is drawn
 from what the yard last answered.
 
-The item carries one mark. Quiet, its word is in the faint colour, as the
-gear's is. Where something needs you it carries a small dot in the accent at
-its top right, with no count, and its tooltip, which names the key, says how
-many (`Yard (cmd+shift+y): 1 needs you`). Three causes need you: a harness kind whose
+Where something of the yard's providers needs you, the chip carries a small
+dot in the accent at its upper right, with no count, and Config's row in the
+menu one at its right end. The tooltip of either names the key and says how
+many (`Config (cmd+shift+y): 1 needs you`). Three causes need you: a harness kind whose
 sign-in was lost, a usage window that is used up, and a kind that a group or
 a crew member runs and whose agent could not list its models where the yard
 has no earlier list. A kind that is signed out and lists no models counts once, as
@@ -1859,12 +1884,10 @@ tells so. A group that is paused (one that starts agents and has a limit of
 0, so it claims no bead) is not a cause: you paused it, and the view shows it
 as a state, in a quiet pill of the "Agent groups" head and in its band. The
 same dot stands at the right end of the "Providers" entry, where the same is
-so; the other entries have none. Both dots follow the yard as its events
-arrive, with the view shut or open. While the yard is away the item stays
-live, since Agents & you and Connection still open, but has no dot, and its tooltip says the
-yard is away after its name and key. The item's tile and the Pages tile take
-29 pixels of the rail's foot each, so the window's least height is 418 pixels
-where it was 360.
+so; the other entries have none. The dots follow the yard as its events
+arrive, with the view shut or open. While the yard is away the row stays
+live, since Agents & you and Connection still open, but there is no dot, and its tooltip says the
+yard is away after its name and key.
 
 "Connection" is the yard's web view of {yard}, the base address through which
 a note's pages open in the browser, and its run base of {yard}, through which
@@ -1886,7 +1909,7 @@ host's login is the browser's own to pass, and its rows offer Open. Of the one y
 `FOOTPLATE_YARD` names nothing is kept, and each row says so. The page's keys
 are its fields': a letter typed there is text.
 
-The Yard view's other pages (Telemetry, Start at login, Agents & you and
+Config's other pages (Telemetry, Start at login, Agents & you and
 Connection) stand as Agent groups does, each thing on them a band: a lamp
 where it is on or off, its name in the code face with its state under it,
 its field or line after it, and what acts on it at the band's right end;
@@ -2359,7 +2382,7 @@ folder. A change is drawn at once and kept for the next start:
   kind, how it is reached, whether it is open and what waits in it, with
   Open and a … menu holding pair again, rename and remove; which
   [A yard at an address](yards.md#a-yard-at-an-address) has. No card carries
-  a setting of the yard: start at login is the [Yard](#yard)'s.
+  a setting of the yard: start at login is in its [Config](#config).
 - Voice: talking with the yard by voice, off until it is switched on,
   which is the opt-in. The key is your own OpenAI project's, typed
   into its masked field and kept in `voice.key` beside the settings,
@@ -2442,7 +2465,7 @@ folder. A change is drawn at once and kept for the next start:
   which [Updates](#updates) has.
 
 A settings file kept open on a section that is gone (Agents & you,
-Connection or Telemetry, which the [Yard](#yard) holds now) opens on This
+Connection or Telemetry, which [Config](#config) holds now) opens on This
 window.
 
 They are kept in one file footplate writes on every change:
@@ -2504,8 +2527,8 @@ newer footplate is out is in [Updates](#updates).
 
 ## Feedback
 
-The Feedback button stands at the foot of the rail, above the Yard where
-that stands and above the settings' gear where it does not, and opens a form over the window: a message, an email if you would
+The Feedback button stands at the foot of the rail, above the settings'
+gear, and opens a form over the window: a message, an email if you would
 like an answer, and what it sends, said plainly under them: "Sends your
 message, the footplate version and this system (OS), and your email if you
 add it, to yardr's PostHog in the EU. Nothing else is sent." Enter in either

@@ -129,7 +129,7 @@ pub(crate) const PICTURE_ASKS: u32 = 3;
 /// line above the oldest mail, which `talk_conversation` puts first.
 pub(crate) const ROWS_BEFORE_MAIL: usize = 1;
 
-/// Where a conversation is drawn: in the pane, as the Crew view has it, or
+/// Where a conversation is drawn: in the pane, as Chat has it, or
 /// in the column beside Build's line, which takes the list's place. The one
 /// conversation, and the one composer, in either: the column only sizes them
 /// to itself and has the composer ask what to change.
@@ -180,7 +180,7 @@ const YARD_AWAY: &str = "the yard does not answer";
 /// machine, wants the edge's token. The browser's own address of the yard
 /// is what the settings take instead.
 const VIEW_REFUSED: &str =
-    "the web view is behind a login: save the yard's browser address in Yard, Connection";
+    "the web view is behind a login: save the yard's browser address in Config, Connection";
 
 /// What the composer's one button is, at its bottom right.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -308,12 +308,12 @@ impl Footplate {
 
     /// What the open conversation's composer stands in, as the line its
     /// mail says it was written from: Build's, where the conversation is
-    /// the yardmaster's column beside Build, else the Crew view, whose
+    /// the yardmaster's column beside Build, else Chat, whose
     /// conversation it is.
     pub(crate) fn rail_on(&self) -> String {
         match self.model.as_ref() {
             Some(model) if model.beside() => self.build_on(),
-            _ => model::on_line(&["Crew"]),
+            _ => model::on_line(&["Chat"]),
         }
     }
 
@@ -2353,7 +2353,7 @@ impl Footplate {
                             let hash = hash.clone();
                             move || format!("page unset {hash}")
                         })
-                        .child("this yard's web view is not set: set it in Yard, Connection"),
+                        .child("this yard's web view is not set: set it in Config, Connection"),
                 )
             });
             // A note's page can still run through an explicitly set run
@@ -2530,7 +2530,7 @@ impl Footplate {
                                 let hash = hash.clone();
                                 move || format!("file unset {hash}")
                             })
-                            .child("this yard's web view is not set: set it in Yard, Connection"),
+                            .child("this yard's web view is not set: set it in Config, Connection"),
                     )
                 })
                 .into_any_element();
@@ -2631,11 +2631,11 @@ impl Footplate {
         let refused = !unset && self.view_up_now() == Some(Reach::Refused);
         let words = match (unset, refused) {
             (true, _) => format!(
-                "this yard's web view is not set: set it in Yard, Connection, \"web view of {}\"",
+                "this yard's web view is not set: set it in Config, Connection, \"web view of {}\"",
                 self.yard
             ),
             (false, true) => format!(
-                "the web view is behind a login: save the yard's browser address in Yard, Connection, \"web view of {}\"",
+                "the web view is behind a login: save the yard's browser address in Config, Connection, \"web view of {}\"",
                 self.yard
             ),
             (false, false) => {

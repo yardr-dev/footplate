@@ -803,7 +803,7 @@ impl Footplate {
             self.change_in_window(Some(window), cx, |m| m.set_build_chat(false));
             window.focus(&self.focus, cx);
         } else {
-            // Crew has no line context of its own at the narrowest sizes.
+            // Chat has no line context of its own at the narrowest sizes.
             let context = if model.room() {
                 String::new()
             } else {

@@ -252,6 +252,22 @@ fn packages() -> String {
             ],
         )
     })
+    // openSUSE's names. rpm's own form of a package has no space in it.
+    .or_else(|| {
+        read(
+            "rpm",
+            &[
+                "-q",
+                "--qf",
+                "%{NAME} %{VERSION}-%{RELEASE}\\n",
+                "libWPEWebKit-2_0-1",
+                "libsoup-3_0-0",
+                "libglib-2_0-0",
+                "bubblewrap",
+                "xdg-dbus-proxy",
+            ],
+        )
+    })
     .unwrap_or_default();
     package_label(&os, arch, &packages)
 }

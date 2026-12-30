@@ -25,7 +25,8 @@ it can read `/usr/lib`, `/usr/share`, `/lib` and, where present, `/usr/lib64`
 and `/lib64`. It has its own `/proc`, a minimal
 `/dev`, a scratch home at `/home/view` and a private `/tmp` for temporary
 files and `XDG_RUNTIME_DIR`. It has no access to the host network, your
-home directory or your display sockets.
+home directory or your display sockets. It starts with its input, output
+and error streams and no other open file, whatever Footplate has open.
 
 The view can fork inside the same sandbox and run `/view/render` again.
 Footplate supplies no `PATH` and mounts none of the host's standard program

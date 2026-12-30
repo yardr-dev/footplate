@@ -78,10 +78,16 @@ def inside(setup, command):
 
 print(os.uname().machine, os.uname().release, "|",
       subprocess.check_output(["/usr/bin/bwrap", "--version"], text=True).strip())
-with own.started(host) as process:
+# The host also gets a file that stays open over an exec, as one of a window's
+# libraries might leave. outside() holds its child to 0, 1 and 2 all the same.
+with tempfile.NamedTemporaryFile() as spare, own.started(host, pass_fds=[spare.fileno()]) as process:
     process.stdin.write(own.request())
     process.stdin.flush()
     print("started by the host:", own.frame(process))
+    held = Path(f"/proc/{process.pid}")
+    flags = (held / f"fdinfo/{spare.fileno()}").read_text().split("flags:")[1].split()[0]
+    assert os.readlink(held / f"fd/{spare.fileno()}") == spare.name and not int(flags, 8) & os.O_CLOEXEC, flags
+    print(f"the host holds {spare.name} open as {spare.fileno()}, not close-on-exec")
     outside(child_of(process.pid))
 
 with own.started(hand) as process:

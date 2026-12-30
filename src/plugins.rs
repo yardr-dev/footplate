@@ -805,7 +805,8 @@ mod linux {
     }
 
     // --unshare-all alone only tries to create a user namespace. Require
-    // one and forbid nesting, both for the check and for every view.
+    // one and forbid nesting, both for the check and for every view. Each
+    // starts with stdio and no other file.
     fn bubblewrap() -> Command {
         let mut cmd = Command::new(BWRAP);
         cmd.env_clear().args([
@@ -814,7 +815,33 @@ mod linux {
             "--disable-userns",
             "--die-with-parent",
         ]);
+        #[cfg(target_os = "linux")]
+        stdio_alone(&mut cmd);
         cmd
+    }
+
+    /// Has what `command` starts get stdin, stdout and stderr and no other
+    /// open file, whatever this process has open: bubblewrap hands on what it
+    /// inherits, and an open file works in a cage whatever its namespaces.
+    #[cfg(target_os = "linux")]
+    pub(super) fn stdio_alone(command: &mut Command) {
+        use std::os::unix::process::CommandExt;
+        // Marked for the exec to close, not closed here: std tells of a
+        // failed exec over a pipe of its own, which must still be open then,
+        // or a missing bubblewrap would read as a start. Where the call
+        // fails, nothing starts.
+        // SAFETY: the closure runs between fork and exec in a program with
+        // many threads, so it must take no lock and allocate nothing. It
+        // makes one system call.
+        unsafe {
+            command.pre_exec(|| {
+                let flags = libc::CLOSE_RANGE_CLOEXEC as libc::c_int;
+                if libc::close_range(3, libc::c_uint::MAX, flags) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
     }
 
     pub(super) fn probe_command() -> Command {
@@ -1310,6 +1337,39 @@ pub(crate) mod tests {
                 .into_iter()
                 .flat_map(str::split_whitespace))
         );
+    }
+
+    // With no bubblewrap: the same hook on ls, which lists what it was given.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_views_child_gets_no_file_but_stdio() {
+        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+        let file = File::open("/dev/null").unwrap();
+        // std opens close-on-exec, and a library might not: F_DUPFD's copy is
+        // not. It is high, since ls opens the directory it lists at the
+        // lowest number that is free.
+        let fd = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_DUPFD, 500) };
+        assert!(fd >= 500, "{}", io::Error::last_os_error());
+        let _open = unsafe { OwnedFd::from_raw_fd(fd) };
+        let listed = |alone: bool| {
+            let mut ls = std::process::Command::new("/bin/ls");
+            ls.arg("/proc/self/fd");
+            if alone {
+                linux::stdio_alone(&mut ls);
+            }
+            let out = ls.output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+            let out = String::from_utf8(out.stdout).unwrap();
+            out.lines().map(str::to_owned).collect::<Vec<_>>()
+        };
+        assert!(listed(false).contains(&fd.to_string()));
+        // The 3 is ls's own, on the directory.
+        assert_eq!(listed(true), ["0", "1", "2", "3"]);
+        // A program that is not there still says so, as a missing bubblewrap.
+        let mut missing = std::process::Command::new("/nonexistent/bwrap");
+        linux::stdio_alone(&mut missing);
+        let refused = missing.spawn().unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::NotFound, "{refused}");
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]

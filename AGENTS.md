@@ -1750,6 +1750,16 @@ Platform surface:
   one colour (the row "Signalbox picture"), and names the Vulkan devices
   the GPU cage offers (the row "Vulkan devices in the cage").
   `scripts/test-view-linux.sh` drives the script with stand-ins in the gate.
+- `src/view_draw.rs` (Mac and Linux, compiled in tests alone until the cage
+  runs it) is a person's own Lines view (design footplate-0xz4): their
+  JavaScript file's `draw` says what stands in the pane, as rects, sprites
+  and labels, and `View::answer` paints it under the camera and answers one
+  lines-v1 request: wagons from a shape's `bead`, chips from labels, `fps` as
+  `motion` over the pane, or `error` in words with no pixels. The engine is
+  QuickJS in `rquickjs` (a dev-dependency), given no loader, `std`, `os` or
+  timers, with 64 MB and one second for the file and for each `draw`, and is
+  made only from a `Held`, which says the process is in a cage. Its tests run
+  the design's `office.js` against `read_header`.
 - `src/cage_proof.rs` (debug builds on a Mac and Windows, every Linux
   build): the page cage's proof, on a Mac and Windows
   run by `scripts/test-page-cage.sh` through `FOOTPLATE_PAGE_CAGE` from

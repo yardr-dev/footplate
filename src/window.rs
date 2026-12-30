@@ -60,7 +60,7 @@ mod panel;
 mod plugin_settings;
 mod providers;
 mod rail;
-mod renderer;
+pub(crate) mod renderer;
 mod repo;
 mod route_edit;
 mod screen;

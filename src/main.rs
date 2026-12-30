@@ -82,6 +82,12 @@ mod unlock;
 mod update;
 #[cfg(any(target_os = "macos", test))]
 mod view_cage;
+// A person's own Lines view: a script's `draw`, painted and answered in
+// lines-v1. Nothing a person can start contains it until the child that runs
+// it is caged (design footplate-0xz4), so it is compiled in tests alone, and
+// not on Windows, which has no cage for a view and no engine.
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+mod view_draw;
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
 mod view_install;
 #[cfg(target_os = "macos")]

@@ -22,12 +22,12 @@
 //! client over the TLS [`crate::api`] already speaks (no WebSocket crate,
 //! and nothing for the socket joins Cargo.toml but `sha1_smol`, for the
 //! upgrade's accept key), and the one thread that holds the socket, in the
-//! manner of [`crate::session::FollowControl`]: stopping it wakes what it
-//! waits on, and nothing here runs on the window's thread. The microphone
-//! and speaker devices are not here: the thread owns their seam — mono
-//! PCM16 at [`RATE`] in through [`Mic`], and speech out through the
-//! droppable [`Queue`] it shares — and [`crate::audio`] plugs the devices
-//! into it.
+//! manner of [`crate::session::FollowControl`]: past the upgrade it never
+//! waits to read, so a stop is seen at once, and nothing here runs on the
+//! window's thread. The microphone and speaker devices are not here: the
+//! thread owns their seam — mono PCM16 at [`RATE`] in through [`Mic`], and
+//! speech out through the droppable [`Queue`] it shares — and
+//! [`crate::audio`] plugs the devices into it.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -2297,6 +2297,24 @@ impl WsStream {
             WsStream::Tls(tls) => &tls.sock,
         }
     }
+
+    /// One read that does not wait for bytes: `None` where there are none yet.
+    /// A receive timeout would wait for them, but on Windows what arrives as a
+    /// read that ran out of one is cancelled can be lost (Microsoft says the
+    /// connection is then in an indeterminate state and should be closed), and
+    /// every caller here reads again. So the socket does not wait for this
+    /// read alone: a write after it waits for room, and times out, as ever.
+    /// Over TLS a record that has come in part is kept for the next call.
+    fn read_now(&mut self, buf: &mut [u8]) -> io::Result<Option<usize>> {
+        self.tcp().set_nonblocking(true)?;
+        let read = self.read(buf);
+        self.tcp().set_nonblocking(false)?;
+        match read {
+            Ok(n) => Ok(Some(n)),
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
 }
 
 impl Read for WsStream {
@@ -2324,9 +2342,10 @@ impl Write for WsStream {
     }
 }
 
-/// A handle that wakes a read blocked on the socket, as
-/// [`crate::api::EventStop`] wakes a stream's: it shuts the socket down,
-/// which ends the read on the session's thread.
+/// A handle that shuts a session's socket down, as [`crate::api::EventStop`]
+/// does a stream's: a write that waits for room ends with it, and the next
+/// read finds the socket gone. No read waits ([`WsStream::read_now`]), so the
+/// thread sees a stop within [`POLL`] besides.
 struct WsStop(TcpStream);
 
 impl WsStop {
@@ -2377,15 +2396,20 @@ impl WsConn {
         } else {
             WsStream::Plain(tcp)
         };
-        let mut conn = WsConn {
+        let mut conn = WsConn::over(stream);
+        conn.upgrade(url, headers)?;
+        Ok(conn)
+    }
+
+    /// A connection over `stream`, with nothing read of it yet.
+    fn over(stream: WsStream) -> WsConn {
+        WsConn {
             stream,
             decoder: WsDecoder::new(false),
             assembler: WsAssembler::default(),
             max_frame: usize::MAX,
             close_sent: false,
-        };
-        conn.upgrade(url, headers)?;
-        Ok(conn)
+        }
     }
 
     fn upgrade(&mut self, url: &WsUrl, headers: &[(&str, &str)]) -> Result<(), WsError> {
@@ -2490,11 +2514,6 @@ impl WsConn {
         Ok(())
     }
 
-    /// How long `poll` waits for bytes.
-    fn set_poll(&mut self, wait: Duration) -> io::Result<()> {
-        self.stream.tcp().set_read_timeout(Some(wait))
-    }
-
     fn stop_handle(&self) -> io::Result<WsStop> {
         Ok(WsStop(self.stream.tcp().try_clone()?))
     }
@@ -2535,16 +2554,18 @@ impl WsConn {
         self.write_frame(true, WS_CLOSE, &body)
     }
 
-    /// What arrives within the poll interval, as messages. A ping is
-    /// answered here with its own bytes before it is returned, and a close
-    /// from the far end is answered with a close.
+    /// What has arrived, as messages: the socket is read once and not waited
+    /// on ([`WsStream::read_now`]), and where it has nothing this sleeps for
+    /// [`POLL`]. A ping is answered here with its own bytes before it is
+    /// returned, and a close from the far end is answered with a close.
     fn poll(&mut self) -> Result<Vec<WsIncoming>, WsError> {
         let mut chunk = [0u8; 16 << 10];
-        match self.stream.read(&mut chunk) {
-            Ok(0) => return Err(WsError::Closed),
-            Ok(n) => self.decoder.push(&chunk[..n]),
-            Err(err) if crate::api::timed_out(&err) => {}
-            Err(err) => return Err(err.into()),
+        match self.stream.read_now(&mut chunk)? {
+            Some(0) => return Err(WsError::Closed),
+            Some(n) => self.decoder.push(&chunk[..n]),
+            // What came with the upgrade's answer is in the decoder already,
+            // and comes out below though the socket has nothing.
+            None => std::thread::sleep(POLL),
         }
         let mut out = Vec::new();
         while let Some(frame) = self.decoder.next_frame()? {
@@ -2575,9 +2596,10 @@ impl Read for WsConn {
 /// key as its bearer. A test's session stands elsewhere (`start_at`).
 pub const LIVE_URL: &str = "wss://api.openai.com/v1/live/sessions";
 
-/// How often the thread looks at its socket and its commands. Short, so a
-/// stop and the session's own moment are never waited on for long; the read
-/// itself is woken by [`Control::stop`] besides.
+/// How long the thread sleeps where its socket has nothing, and so how often it
+/// looks at the socket and its commands. Short, so that words, a stop and the
+/// session's own moment are not waited on for long, since nothing wakes the
+/// sleep early.
 const POLL: Duration = Duration::from_millis(10);
 /// How long the thread waits for `session.closed` after it has sent
 /// `session.close`, before it ends the session anyway.
@@ -2622,10 +2644,11 @@ pub enum Update {
     Refused(String),
 }
 
-/// Stops a voice session, waking it from what it waits on, in the
-/// [`crate::session::FollowControl`] manner: the socket is shut down under
-/// a blocked read, so a yard switch never waits for the socket. The window
-/// keeps one per session it starts.
+/// Stops a voice session in the [`crate::session::FollowControl`] manner: the
+/// socket is shut down, which ends a write that waits for room, and the
+/// thread, which never waits to read, sees the stop at its next look. So a
+/// yard switch never waits for the socket. The window keeps one per session it
+/// starts.
 #[derive(Clone, Default)]
 pub struct Control(Arc<ControlState>);
 
@@ -2723,7 +2746,7 @@ pub struct Voice {
 
 impl Voice {
     /// The control the window keeps to stop the session from outside, as
-    /// when the yard is switched: it wakes the thread's read at once.
+    /// when the yard is switched: the thread sees it at its next look.
     pub fn control(&self) -> Control {
         self.control.clone()
     }
@@ -2912,7 +2935,7 @@ pub(crate) fn say(line: &str) {
 /// it (`hello` is its `session.start`), and follows it until it ends — on its
 /// own moment (`expires_at`, read from `session.started` and expected), on
 /// the provider's close, on a hang-up ([`Cmd::Close`]) or on
-/// [`Control::stop`], which wakes its read.
+/// [`Control::stop`].
 #[allow(clippy::too_many_arguments)]
 fn run(
     url: String,
@@ -2949,7 +2972,6 @@ fn run(
     if control.stopped() {
         return;
     }
-    let _ = conn.set_poll(POLL);
     if conn.send_text(&hello).is_err() {
         let _ = tell.send(Update::Refused("the session could not be started".into()));
         return;
@@ -3341,16 +3363,20 @@ pub(crate) mod stand_in {
 
     /// How long a client has, from the accept, to send its request head. A
     /// client that the machine's load keeps from sending it for longer than
-    /// the read timeout is late, not gone, and the stand-in takes one accept
-    /// only, so it would have no second try.
+    /// one look is late, not gone, and the stand-in takes one accept only, so
+    /// it would have no second try.
     const HEAD_WAIT: Duration = Duration::from_secs(5);
+    /// How long the stand-in waits before it looks at its socket again where it
+    /// had nothing.
+    const LOOK: Duration = Duration::from_millis(5);
 
-    /// The request head off `tcp`, which has a short read timeout, and where
-    /// its blank line is; the bytes may run on into the first frames. A read
-    /// that times out is a client that is late, as the frames' loop takes
-    /// it, and the head is waited for until `deadline`. `None` is a
-    /// connection closed or broken, or a head that did not come in time.
-    pub(super) fn read_head(tcp: &mut TcpStream, deadline: Instant) -> Option<(Vec<u8>, usize)> {
+    /// The request head off `tcp`, read as the client reads
+    /// ([`WsStream::read_now`]), and where its blank line is; the bytes may run
+    /// on into the first frames. Nothing yet is a client that is late, as the
+    /// frames' loop takes it, and the head is waited for until `deadline`.
+    /// `None` is a connection closed or broken, or a head that did not come in
+    /// time.
+    pub(super) fn read_head(tcp: &mut WsStream, deadline: Instant) -> Option<(Vec<u8>, usize)> {
         let mut head = Vec::new();
         let mut chunk = [0u8; 4096];
         loop {
@@ -3360,10 +3386,10 @@ pub(crate) mod stand_in {
             if Instant::now() >= deadline {
                 return None;
             }
-            match tcp.read(&mut chunk) {
-                Ok(0) => return None,
-                Ok(n) => head.extend_from_slice(&chunk[..n]),
-                Err(err) if crate::api::timed_out(&err) => {}
+            match tcp.read_now(&mut chunk) {
+                Ok(Some(0)) => return None,
+                Ok(Some(n)) => head.extend_from_slice(&chunk[..n]),
+                Ok(None) => std::thread::sleep(LOOK),
                 Err(_) => return None,
             }
         }
@@ -3375,10 +3401,9 @@ pub(crate) mod stand_in {
         accept_key: &str,
         pongs: Arc<Mutex<Vec<Vec<u8>>>>,
     ) {
-        let (mut tcp, _) = listener.accept().unwrap();
+        let (tcp, _) = listener.accept().unwrap();
+        let mut tcp = WsStream::Plain(tcp);
         let deadline = Instant::now() + HEAD_WAIT;
-        tcp.set_read_timeout(Some(Duration::from_millis(5)))
-            .unwrap();
         let Some((head, end)) = read_head(&mut tcp, deadline) else {
             return;
         };
@@ -3414,7 +3439,7 @@ pub(crate) mod stand_in {
         let mut decoder = WsDecoder::new(true);
         decoder.push(&head[end + 4..]);
         let mut assembler = WsAssembler::default();
-        let send = |tcp: &mut TcpStream, text: &str| {
+        let send = |tcp: &mut WsStream, text: &str| {
             // Fragmented in two, with a ping between, as the harness's
             // stand-in sends a delegation.
             let bytes = text.as_bytes();
@@ -3456,10 +3481,10 @@ pub(crate) mod stand_in {
             for event in live.take() {
                 send(&mut tcp, &event);
             }
-            match tcp.read(&mut chunk) {
-                Ok(0) => return,
-                Ok(n) => decoder.push(&chunk[..n]),
-                Err(err) if crate::api::timed_out(&err) => {}
+            match tcp.read_now(&mut chunk) {
+                Ok(Some(0)) => return,
+                Ok(Some(n)) => decoder.push(&chunk[..n]),
+                Ok(None) => std::thread::sleep(LOOK),
                 Err(_) => return,
             }
         }
@@ -6292,6 +6317,76 @@ pub(crate) mod tests {
         assert_eq!(redact("no key here"), "no key here");
     }
 
+    #[test]
+    fn a_poll_waits_for_nothing_keeps_part_of_a_frame_and_leaves_writes_blocking() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let tcp = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut far, _) = listener.accept().unwrap();
+        // As `connect` leaves the socket, but with small buffers at both ends,
+        // so that a write that would not wait runs out of room.
+        tcp.set_write_timeout(Some(WS_CONNECT_TIMEOUT)).unwrap();
+        socket2::SockRef::from(&tcp)
+            .set_send_buffer_size(64 << 10)
+            .unwrap();
+        socket2::SockRef::from(&far)
+            .set_recv_buffer_size(64 << 10)
+            .unwrap();
+        let mut conn = WsConn::over(WsStream::Plain(tcp));
+
+        // Nothing to read: no messages, the connection stands, and the poll
+        // has slept and not come straight back.
+        for _ in 0..3 {
+            let looked = Instant::now();
+            assert!(conn.poll().unwrap().is_empty());
+            assert!(looked.elapsed() >= POLL / 2);
+        }
+
+        // A frame in two halves, with polls that find nothing between them,
+        // comes out whole.
+        let frame = ws_encode_frame(true, WS_TEXT, b"What is blocking?", None);
+        let (first, second) = frame.split_at(frame.len() / 2);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        far.write_all(first).unwrap();
+        while conn.decoder.buf.len() < first.len() {
+            assert!(conn.poll().unwrap().is_empty());
+            assert!(Instant::now() < deadline, "the first half never came");
+        }
+        for _ in 0..3 {
+            assert!(conn.poll().unwrap().is_empty());
+        }
+        far.write_all(second).unwrap();
+        let mut came = Vec::new();
+        while came.is_empty() {
+            came = conn.poll().unwrap();
+            assert!(Instant::now() < deadline, "the second half never came");
+        }
+        assert_eq!(came, [WsIncoming::Text("What is blocking?".into())]);
+
+        // The poll left the socket blocking: a write that has no room waits
+        // for the far end to make it. Two writes, since Windows may take one
+        // large one whole.
+        let words = "x".repeat(1 << 20);
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            far.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut decoder = WsDecoder::new(true);
+            let mut chunk = [0u8; 64 << 10];
+            let mut texts = 0;
+            while texts < 2 {
+                let n = far.read(&mut chunk).expect("the words in five seconds");
+                assert_ne!(n, 0, "closed with {texts} of two texts read");
+                decoder.push(&chunk[..n]);
+                while decoder.next_frame().unwrap().is_some() {
+                    texts += 1;
+                }
+            }
+        });
+        assert!(conn.poll().unwrap().is_empty());
+        conn.send_text(&words).unwrap();
+        conn.send_text(&words).unwrap();
+        reader.join().unwrap();
+    }
+
     /// Waits until `done` holds, for the session's thread and the stand-in
     /// to cross their socket. Gives up after five seconds.
     fn wait_until(done: impl Fn() -> bool) {
@@ -6726,9 +6821,10 @@ pub(crate) mod tests {
             panic!("the session stands");
         };
         assert_eq!(next_update(&updates), Update::Started);
-        // The FollowControl manner: stop shuts the socket under the blocked
-        // read, and dropping the handle joins the thread.
+        // The FollowControl manner: the stop alone ends a session that is
+        // waiting for words, and dropping the handle joins the thread.
         voice.control().stop();
+        wait_until(|| voice.thread.as_ref().is_some_and(JoinHandle::is_finished));
         drop(voice);
         server.thread.join().unwrap();
     }
@@ -6872,8 +6968,8 @@ pub(crate) mod tests {
         let live = Arc::new(Live::start());
         let server = live_socket(live.clone(), "Bearer sk-test");
         let url = WsUrl::parse(&server.url).unwrap();
-        // A client the scheduler kept away for ten times the read timeout the
-        // stand-in polls with: connected, and its head not written yet.
+        // A client the scheduler kept away for ten of the stand-in's looks:
+        // connected, and its head not written yet.
         let mut client = TcpStream::connect(url.authority()).unwrap();
         client
             .set_read_timeout(Some(Duration::from_secs(5)))
@@ -6922,9 +7018,8 @@ pub(crate) mod tests {
         let addr = listener.local_addr().unwrap();
         let held = |deadline: Instant| {
             let client = TcpStream::connect(addr).unwrap();
-            let (mut tcp, _) = listener.accept().unwrap();
-            tcp.set_read_timeout(Some(Duration::from_millis(5)))
-                .unwrap();
+            let (tcp, _) = listener.accept().unwrap();
+            let mut tcp = WsStream::Plain(tcp);
             let reader = std::thread::spawn(move || read_head(&mut tcp, deadline));
             (client, reader)
         };

@@ -13,7 +13,9 @@
 # file changed or the base cannot be resolved. A document is named in src/ only
 # as an include names it: its name as a plain string there opens nothing.
 # It type-checks the tree for Windows too, by scripts/check-windows.sh, and a
-# target's incremental files are not copied into the cache.
+# target's incremental files are not copied into the cache. It runs a tree's
+# check of the release notices, scripts/notices.py --check, after that script's
+# test, and runs in full for a change to it alone.
 # The gate is run for real in worktrees of a throwaway crate named footplate
 # (the package the gate cleans) with a dependency of its own to stand for
 # gpui's tree, and in a home of its own: nothing here compiles gpui, and the
@@ -522,6 +524,24 @@ at() {
     && [ "$(at 'the Windows check ran')" -lt "$(at 'test tests::first')" ] \
     || fail "the Windows check did not run between the release check and the tests"
 ok "the gate runs the Windows check after the release check, and fails where it fails"
+
+# The gate runs a tree's scripts/test-notices.sh and then its
+# scripts/notices.py --check, before the builds, fails where the check fails,
+# and runs in full for a change to the script alone.
+make_git_tree "$tmp/notices"
+mkdir "$tmp/notices/scripts"
+printf 'import sys\nprint("the notices check ran:", *sys.argv[1:])\nsys.exit(1)\n' \
+    > "$tmp/notices/scripts/notices.py"
+printf 'echo "the notices test ran"\n' > "$tmp/notices/scripts/test-notices.sh"
+if (cd "$tmp/notices" && YARDR_BASE=main sh "$gate") > "$tmp/noticesred.log" 2>&1; then
+    fail "the gate passed a red notices check"
+fi
+said noticesred "test: full run (compiled change since main: scripts/notices.py)" \
+    || fail "a change to the notices script alone did not run the gate in full"
+said noticesred "the notices test ran" && said noticesred "the notices check ran: --check" \
+    || fail "the gate failed, but not after its notices test and on its notices check"
+! said noticesred "Compiling" || fail "the gate built after a red notices check"
+ok "the gate tests and runs the notices check before it builds, and fails where it fails"
 
 # The Windows check itself, with stand-ins for uname, rustc and cargo in a home
 # of their own, which it puts first on PATH. Off a Mac, or where the toolchain

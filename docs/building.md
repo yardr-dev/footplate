@@ -147,6 +147,12 @@ one stays under the 25 MiB the site's host takes (below). It takes some
 minutes for each arch, longer for the emulated one. The release stops if
 zopfli fails, or if what it wrote does not unpack to the tar it was given.
 
+A Mac's tar saves the extended attributes of the files it packs, as `._` files
+and as headers that GNU tar warns of, and lists neither. So the Linux tar is
+made with `COPYFILE_DISABLE=1` (no `._` files) and `--no-xattrs` (no headers),
+and the arch's container lists it with its own GNU tar: the release stops
+unless that lists the seven files, no more, and says nothing.
+
 Each archive is listed as it will ship, the zips and the tarballs with
 `tar -tf` and the disk image mounted read-only with `hdiutil attach`. The
 release stops if a member's path has yardr in it, in any case, since

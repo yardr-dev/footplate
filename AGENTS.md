@@ -1978,8 +1978,9 @@ Setup, release and tests:
   of its own); the states are named in `docs/building.md`. The X11 window's icon, which sway has no place for,
   is shot by `scripts/shot-x11.sh` (Xvfb and icewm's taskbar).
 - Releases: `scripts/release.sh` builds and lists each archive, stopping at
-  a yardr in one or at one over 25 MiB, which the site's host refuses as a
-  file (`Cargo.toml`'s release profile strips the symbols to stay under it),
+  a yardr in one, at a Linux archive that GNU tar lists as anything but its
+  seven files, or at any over 25 MiB, which the site's host refuses as a file
+  (`Cargo.toml`'s release profile strips the symbols to stay under it),
   `scripts/bundle-mac.sh` bundles, `scripts/release-stage`
   drives the yard's release flow. The Windows zip is not built there: the
   `release` job of `.github/workflows/windows.yml` builds it, and

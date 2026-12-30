@@ -14,6 +14,11 @@
 # fails the release. So does an archive over 25 MiB, which the site's host
 # refuses as a file: each is measured once all are made, and nothing reaches
 # out-dir unless none is over.
+# A Mac's tar would put the extended attributes of the files it packs into a
+# Linux archive, as ._ files and as headers that GNU tar warns of, and lists
+# neither. Each Linux tar is made without them and listed by the GNU tar of
+# its arch's container, and the release is refused unless that lists the seven
+# files, no more, and says nothing.
 #
 # The Windows zip is not built here. gpui compiles its shaders for Windows
 # with fxc.exe of the Windows SDK, which a Mac does not have, so the release
@@ -419,6 +424,9 @@ suffix=$(printf '%s' "$suffix" | tr -c 'a-zA-Z0-9_.-' '-' | tr 'A-Z' 'a-z')
 path_hash=$(printf '%s' "$root" | cksum | cut -d' ' -f1)
 cargo_vol=footplate-shot-cargo
 cpus=""
+# What each Linux archive holds, for the tar that makes it and the check of
+# what the arch's container lists.
+linux_members="LICENSE NOTICE README.md footplate footplate.desktop footplate.png footplate.policy"
 # zopfli packs each arch's archive once it is built.
 extra_bins=zopfli
 extra_pkgs=zopfli
@@ -483,7 +491,12 @@ for arch in arm64 amd64; do
     # compresses, so the Mac needs no zopfli: the tar goes in on stdin, to a
     # file there since zopfli reads one, and the gzip comes out on stdout.
     tarball=$work/linux-$arch.tar
-    (cd "$stage" && tar -cf "$tarball" LICENSE NOTICE README.md footplate footplate.desktop footplate.png footplate.policy)
+    # docker cp leaves an extended attribute on the binary, and checkout files
+    # may hold one. Both settings are needed: without COPYFILE_DISABLE bsdtar
+    # packs a ._ file beside each such file, and without --no-xattrs it writes
+    # the attributes as headers. The list splits into one name for each member.
+    # shellcheck disable=SC2086
+    (cd "$stage" && COPYFILE_DISABLE=1 tar --no-xattrs -cf "$tarball" $linux_members)
     if ! docker exec -i "$name" sh -c 'cat >/tmp/footplate.tar && zopfli -c /tmp/footplate.tar' <"$tarball" >"$archive"; then
         echo "release.sh: Linux $arch: zopfli could not pack $archive" >&2
         exit 1
@@ -497,6 +510,19 @@ for arch in arm64 amd64; do
         exit 1
     fi
     assert_no_yardr "$archive" "Linux $arch archive"
+    # The Mac's tar, which listed it just now, shows neither a ._ file nor a
+    # header. The container's GNU tar lists the tar that zopfli packed as a
+    # person on Linux sees it.
+    listed=$work/linux-$arch.listed
+    warned=$work/linux-$arch.warned
+    status=0
+    docker exec "$name" tar -tf /tmp/footplate.tar >"$listed" 2>"$warned" || status=$?
+    held=$(paste -s -d ' ' - <"$listed")
+    if [ "$status" -ne 0 ] || [ "$held" != "$linux_members" ] || [ -s "$warned" ]; then
+        echo "release.sh: Linux $arch: $archive holds: $held; it should hold $linux_members and nothing else, and list without a warning" >&2
+        cat "$warned" >&2
+        exit 1
+    fi
     docker exec "$name" rm -f "$release_marker" >/dev/null
     docker rm -f "$name" >/dev/null
     release_container=""

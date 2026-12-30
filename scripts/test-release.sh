@@ -17,7 +17,9 @@
 # release as a yardr in one does, and every one over is named; a file of
 # exactly 25 MiB is not over. A Linux archive is packed by zopfli in its arch's
 # container, and a zopfli that fails, or whose gzip is not of the whole tar,
-# refuses the release.
+# refuses the release, as does an archive that the container's tar lists with a
+# member more than the seven or with a warning. On a Mac, what the finished
+# archive unpacks to holds nothing of the attributes of the files in it.
 set -eu
 
 script_dir=$(CDPATH= cd "$(dirname "$0")" && pwd)
@@ -126,6 +128,9 @@ esac
 #   STANDIN_PACK          what zopfli does with the Linux tar instead of packing
 #                         it: fails; empty, writing nothing and succeeding; or
 #                         short, packing a tar that holds less than it was given
+#   STANDIN_LIST          what the container's tar says of the Linux tar besides
+#                         its members: more, a ._footplate listed with them;
+#                         warns, a line on stderr
 #   STANDIN_ARCHIVE_SIZE  arch=bytes pairs, "arm64=26214401 amd64=26214400": the
 #                         Linux archive of each arch is that many bytes long
 #   STANDIN_ATTACH_FAILS  hdiutil attach fails, as it does for an image a Mac
@@ -195,11 +200,13 @@ esac
 EOF
 # The container has everything and no leftover of an earlier run; what is
 # copied out of it is the Linux binary of the container's arch (its name
-# ends with it). `exec -i` is the release handing a Linux tar to zopfli, which
-# a real gzip stands in for, unless STANDIN_PACK says otherwise. With
-# STANDIN_ARCHIVE_SIZE the gzip of an arch it names is that many bytes long: a
-# comment in its header, which every gzip skips, fills it out, where bytes
-# after its end would fail `gzip -t`.
+# ends with it), with an attribute on it where there is xattr, as a Mac's
+# docker cp leaves one. `exec -i` is the release handing a Linux tar to zopfli,
+# which a real gzip stands in for, unless STANDIN_PACK says otherwise. The tar
+# stays, as it does in the container, and `tar -tf` there lists it, with what
+# STANDIN_LIST adds. With STANDIN_ARCHIVE_SIZE the gzip of an arch it names is
+# that many bytes long: a comment in its header, which every gzip skips, fills
+# it out, where bytes after its end would fail `gzip -t`.
 cat >"$bin/docker" <<'EOF'
 #!/bin/sh
 case "$1" in
@@ -208,10 +215,23 @@ case "$1" in
     cp)
         name=${2%%:*}
         echo "linux-${name##*-}" >"$3"
+        if command -v xattr >/dev/null 2>&1; then
+            xattr -w user.footplate.test 1 "$3"
+        fi
         ;;
     exec)
+        if [ "$3 $4" = "tar -tf" ]; then
+            echo "docker $*" >>"$CALLS"
+            tar -tf "$CALLS.$2.tar"
+            case "${STANDIN_LIST:-}" in
+                more) echo ._footplate ;;
+                warns) echo "tar: Ignoring unknown extended header keyword 'LIBARCHIVE.xattr.com.apple.provenance'" >&2 ;;
+            esac
+            exit 0
+        fi
         [ "$2" = -i ] || exit 0
         echo "docker $*" >>"$CALLS"
+        cat >"$CALLS.$3.tar"
         case "${STANDIN_PACK:-}" in
             fails) exit 1 ;;
             empty) exit 0 ;;
@@ -225,7 +245,7 @@ case "$1" in
         for pair in ${STANDIN_ARCHIVE_SIZE:-}; do
             case "$3" in
                 *"-${pair%=*}")
-                    gzip -nc >"$CALLS.gz"
+                    gzip -nc <"$CALLS.$3.tar" >"$CALLS.gz"
                     # A gzip header with the comment flag, then its own
                     # time and system, the comment, and the rest of it.
                     printf '\037\213\010\020'
@@ -237,7 +257,7 @@ case "$1" in
                     ;;
             esac
         done
-        gzip -c
+        gzip -c <"$CALLS.$3.tar"
         ;;
 esac
 EOF
@@ -277,8 +297,8 @@ REAL_TAR=$(command -v tar)
 export REAL_TAR
 cat >"$bin/tar" <<'EOF'
 #!/bin/sh
-if [ "$1" = -cf ] && [ -n "${STANDIN_TAR_STRAY:-}" ]; then
-    case "$2" in
+if [ "$1 $2" = "--no-xattrs -cf" ] && [ -n "${STANDIN_TAR_STRAY:-}" ]; then
+    case "$3" in
         */linux-*.tar)
             echo stray >"$STANDIN_TAR_STRAY"
             exec "$REAL_TAR" "$@" "$STANDIN_TAR_STRAY"
@@ -601,8 +621,9 @@ fi
 # dir and $calls the stand-ins' log. The two signing variables are always
 # given, empty for none, so that the caller's own never reach it, and
 # FOOTPLATE_RELEASE_WINDOWS is empty unless a case gives it, for the same
-# reason. With DETACH_HEAD set the checkout is left on no branch, for a
-# release from a detached HEAD.
+# reason; COPYFILE_DISABLE is unset, so that only the release's own counts.
+# With DETACH_HEAD set the checkout is left on no branch, for a release from a
+# detached HEAD.
 release_run() {
     name=$1
     sign_with=$2
@@ -614,7 +635,7 @@ release_run() {
     fi
     out=$tmp/$name/out
     calls=$tmp/$name/calls
-    if text=$(env PATH="$bin:$PATH" CALLS="$calls" \
+    if text=$(env -u COPYFILE_DISABLE PATH="$bin:$PATH" CALLS="$calls" \
         FOOTPLATE_RELEASE_SIGN_IDENTITY="$sign_with" \
         FOOTPLATE_RELEASE_NOTARY_PROFILE="$notary_with" \
         FOOTPLATE_RELEASE_WINDOWS= \
@@ -916,7 +937,15 @@ for arch in arm64 amd64; do
     ! in_dmg "$dmg" 'signature: sealed' || fail "adhoc: the $arch image is signed"
     ! in_dmg "$dmg" 'ticket: stapled' || fail "adhoc: the $arch image is stapled"
     want_line "^docker exec -i footplate-release-[0-9]+-$arch sh -c .*zopfli -c "
+    want_line "^docker exec footplate-release-[0-9]+-$arch tar -tf /tmp/footplate\.tar\$"
     linux_archive_holds "$out/footplate_0.3.0_linux_$arch.tar.gz"
+    # A Mac's tar lists neither a ._ file nor the headers of the attributes it
+    # saved, so what the archive unpacks to is searched for both.
+    if command -v xattr >/dev/null 2>&1; then
+        ! gzip -dc "$out/footplate_0.3.0_linux_$arch.tar.gz" |
+            grep -a -q -F -e ._footplate -e LIBARCHIVE.xattr ||
+            fail "adhoc: the $arch archive holds attributes of the Mac's files"
+    fi
 done
 archives_in_out
 # Release builds in the Linux container stay uncapped: docker run ran for
@@ -1116,6 +1145,21 @@ for answer in "fails:zopfli could not pack" "empty:does not unpack to the tar" "
         *) fail "$name: it did not say [${answer#*:}]: $text" ;;
     esac
     [ ! -e "$out" ] || fail "$name: a release that could not pack wrote its out dir"
+done
+
+# What the container's tar lists is what a person on Linux sees: a member more
+# than the seven, or a warning, refuses the release, naming the archive and
+# what was listed, and nothing reaches the out dir.
+seven="LICENSE NOTICE README.md footplate footplate.desktop footplate.png footplate.policy"
+for answer in "more:$seven ._footplate;" "warns:Ignoring unknown extended header keyword"; do
+    how=${answer%%:*}
+    release_run "list-$how" "" "" "STANDIN_LIST=$how"
+    [ "$rc" = 1 ] || fail "$name: a release with an archive that lists wrong exited $rc: $text"
+    case "$text" in
+        *"footplate_0.3.0_linux_arm64.tar.gz holds: "*"${answer#*:}"*) ;;
+        *) fail "$name: it did not name the archive and [${answer#*:}]: $text" ;;
+    esac
+    [ ! -e "$out" ] || fail "$name: a release with an archive that lists wrong wrote its out dir"
 done
 
 # A commit with no run of the Windows workflow gets one started, on its

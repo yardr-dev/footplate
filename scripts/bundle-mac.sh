@@ -5,8 +5,10 @@
 # has. Run it after `cargo build --release`. There is no
 # installer: the bundle is for the machine that built it, signed ad hoc and
 # not notarized. With two arguments another binary is bundled elsewhere,
-# which the release script uses for each darwin target:
-# `scripts/bundle-mac.sh <binary> <app>`.
+# and a third names the NOTICE the app carries in place of the repository's.
+# The release script uses all three for each darwin target:
+# `scripts/bundle-mac.sh <binary> <app> [<notice>]`, the notice made for that
+# target by scripts/notices.py.
 #
 # FOOTPLATE_RELEASE_SIGN_IDENTITY, the name of a "Developer ID Application"
 # identity of the keychain, signs the bundle with it instead, with the
@@ -25,8 +27,8 @@ if [ "$(uname -s)" != Darwin ]; then
     exit 1
 fi
 
-if [ $# -ne 0 ] && [ $# -ne 2 ]; then
-    echo "bundle-mac.sh: usage: scripts/bundle-mac.sh [<binary> <app>]" >&2
+if [ $# -ne 0 ] && [ $# -ne 2 ] && [ $# -ne 3 ]; then
+    echo "bundle-mac.sh: usage: scripts/bundle-mac.sh [<binary> <app> [<notice>]]" >&2
     exit 2
 fi
 
@@ -35,9 +37,14 @@ cd "$(dirname "$0")/.."
 binary=${1:-target/release/footplate}
 icon=assets/icon.png
 app=${2:-target/Footplate.app}
+notice=${3:-NOTICE}
 
 if [ ! -x "$binary" ]; then
     echo "bundle-mac.sh: no $binary: run cargo build --release first" >&2
+    exit 1
+fi
+if [ ! -f "$notice" ]; then
+    echo "bundle-mac.sh: no $notice" >&2
     exit 1
 fi
 
@@ -48,7 +55,8 @@ cp "$binary" "$app/Contents/MacOS/footplate"
 # The license and the notices go with every copy of the program, which the MIT
 # parts built into it ask for (NOTICE). In before the signing, which seals what
 # is in the app, so that a file added after it would break it.
-cp LICENSE NOTICE "$app/Contents/Resources/"
+cp LICENSE "$app/Contents/Resources/"
+cp "$notice" "$app/Contents/Resources/NOTICE"
 
 # What is made on the way and stays out of the bundle: the icon's sizes, and
 # the entitlements the signature carries.

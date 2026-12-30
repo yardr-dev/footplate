@@ -1267,8 +1267,17 @@ The Windows job also runs `scripts/test-windows-close.py` on the ordinary
 debug build against a loopback yard. It closes the window with no page,
 then on a listed runtime twice just after a kept page loads and once ten
 seconds later. It also quits with a page open using `Ctrl+Q`. Each time the
-process must exit successfully within two seconds and leave no WebView2 data
-folder. This check runs even when the cage proof is off.
+process must exit successfully within two seconds, and leave no WebView2 data
+folder but one the log says the quit wait left. This check runs even when the
+cage proof is off.
+
+Each launch says on one line how long its exit took, when footplate's window
+was gone, and, before and after it was asked to close, which window was in
+front, which was active and which held the keyboard in footplate's thread, by
+class name, footplate's own marked. A launch still running after two seconds
+fails with one error saying whether and when the window went and what held the
+keyboard, before and after it was asked and at two seconds, so that a window
+that never closed is told from an exit that came late.
 
 Windows' resolver asks a name under `.local` by its labels. On the runner
 (run 49950133173), a name of three labels (`row.label.local`) went only to

@@ -15,7 +15,9 @@
 # run is started or asked about, and the out dir holds the six other archives.
 # An archive over 25 MiB, which the site's host refuses as a file, refuses the
 # release as a yardr in one does, and every one over is named; a file of
-# exactly 25 MiB is not over.
+# exactly 25 MiB is not over. A Linux archive is packed by zopfli in its arch's
+# container, and a zopfli that fails, or whose gzip is not of the whole tar,
+# refuses the release.
 set -eu
 
 script_dir=$(CDPATH= cd "$(dirname "$0")" && pwd)
@@ -121,7 +123,10 @@ esac
 #                         zip and its image: yardr, smuggled in
 #   STANDIN_DMG_STRAY     a member of that path in the image alone
 #   STANDIN_TAR_STRAY     a file of that name in the Linux archive alone
-#   STANDIN_TAR_SIZE      arch=bytes pairs, "arm64=26214401 amd64=26214400": the
+#   STANDIN_PACK          what zopfli does with the Linux tar instead of packing
+#                         it: fails; empty, writing nothing and succeeding; or
+#                         short, packing a tar that holds less than it was given
+#   STANDIN_ARCHIVE_SIZE  arch=bytes pairs, "arm64=26214401 amd64=26214400": the
 #                         Linux archive of each arch is that many bytes long
 #   STANDIN_ATTACH_FAILS  hdiutil attach fails, as it does for an image a Mac
 #                         cannot open
@@ -190,7 +195,11 @@ esac
 EOF
 # The container has everything and no leftover of an earlier run; what is
 # copied out of it is the Linux binary of the container's arch (its name
-# ends with it).
+# ends with it). `exec -i` is the release handing a Linux tar to zopfli, which
+# a real gzip stands in for, unless STANDIN_PACK says otherwise. With
+# STANDIN_ARCHIVE_SIZE the gzip of an arch it names is that many bytes long: a
+# comment in its header, which every gzip skips, fills it out, where bytes
+# after its end would fail `gzip -t`.
 cat >"$bin/docker" <<'EOF'
 #!/bin/sh
 case "$1" in
@@ -199,6 +208,36 @@ case "$1" in
     cp)
         name=${2%%:*}
         echo "linux-${name##*-}" >"$3"
+        ;;
+    exec)
+        [ "$2" = -i ] || exit 0
+        echo "docker $*" >>"$CALLS"
+        case "${STANDIN_PACK:-}" in
+            fails) exit 1 ;;
+            empty) exit 0 ;;
+            short)
+                # A whole gzip of a whole tar that holds less than it was
+                # given: it lists, and holds no yardr.
+                tar -cf - -C "${CALLS%/*}" "${CALLS##*/}" | gzip -c
+                exit
+                ;;
+        esac
+        for pair in ${STANDIN_ARCHIVE_SIZE:-}; do
+            case "$3" in
+                *"-${pair%=*}")
+                    gzip -nc >"$CALLS.gz"
+                    # A gzip header with the comment flag, then its own
+                    # time and system, the comment, and the rest of it.
+                    printf '\037\213\010\020'
+                    dd if="$CALLS.gz" bs=1 skip=4 count=6 2>/dev/null
+                    head -c $((${pair#*=} - $(wc -c <"$CALLS.gz") - 1)) /dev/zero | tr '\0' x
+                    printf '\0'
+                    tail -c +11 "$CALLS.gz"
+                    exit
+                    ;;
+            esac
+        done
+        gzip -c
         ;;
 esac
 EOF
@@ -231,31 +270,20 @@ for member in "$prev"/*; do
     echo "iconset ${member##*/}: $(cat "$member")" >>"$CALLS"
 done
 EOF
-# The real tar, and with STANDIN_TAR_STRAY the Linux archive (the one made
-# with -czf) is made with a file of that name, made beside the others, too.
-# With STANDIN_TAR_SIZE the Linux archive of an arch it names is a plain tar,
-# as zeros would pack to nothing, whose last byte is written where the size
-# says: the bytes before it are a hole, so no 25 MiB is written.
+# The real tar, and with STANDIN_TAR_STRAY the tar of a Linux archive (the one
+# named linux-<arch>.tar) is made with a file of that name, made beside the
+# others, too.
 REAL_TAR=$(command -v tar)
 export REAL_TAR
 cat >"$bin/tar" <<'EOF'
 #!/bin/sh
-if [ "$1" = -czf ] && [ -n "${STANDIN_TAR_STRAY:-}" ]; then
-    echo stray >"$STANDIN_TAR_STRAY"
-    exec "$REAL_TAR" "$@" "$STANDIN_TAR_STRAY"
-fi
-if [ "$1" = -czf ]; then
-    for pair in ${STANDIN_TAR_SIZE:-}; do
-        case "$2" in
-            *"_linux_${pair%=*}.tar.gz")
-                archive=$2
-                shift 2
-                "$REAL_TAR" -cf "$archive" "$@" || exit $?
-                printf '\0' | dd of="$archive" bs=1 seek=$((${pair#*=} - 1)) conv=notrunc 2>/dev/null
-                exit $?
-                ;;
-        esac
-    done
+if [ "$1" = -cf ] && [ -n "${STANDIN_TAR_STRAY:-}" ]; then
+    case "$2" in
+        */linux-*.tar)
+            echo stray >"$STANDIN_TAR_STRAY"
+            exec "$REAL_TAR" "$@" "$STANDIN_TAR_STRAY"
+            ;;
+    esac
 fi
 exec "$REAL_TAR" "$@"
 EOF
@@ -887,6 +915,7 @@ for arch in arm64 amd64; do
     ! in_dmg "$dmg" Footplate.app/Contents/CodeResources || fail "adhoc: the $arch image holds a ticket"
     ! in_dmg "$dmg" 'signature: sealed' || fail "adhoc: the $arch image is signed"
     ! in_dmg "$dmg" 'ticket: stapled' || fail "adhoc: the $arch image is stapled"
+    want_line "^docker exec -i footplate-release-[0-9]+-$arch sh -c .*zopfli -c "
     linux_archive_holds "$out/footplate_0.3.0_linux_$arch.tar.gz"
 done
 archives_in_out
@@ -1047,7 +1076,7 @@ grep -q '^hdiutil detach -force ' "$calls" || fail "no-detach: cleanup did not r
 # and none that is not (the Windows zip, last in the list, is measured too),
 # and writes nothing to the out dir. A file of exactly 25 MiB goes, and its
 # size is said with the others'.
-release_run too-big "" "" "STANDIN_TAR_SIZE=arm64=26214401 amd64=26214402"
+release_run too-big "" "" "STANDIN_ARCHIVE_SIZE=arm64=26214401 amd64=26214402"
 [ "$rc" = 1 ] || fail "too-big: a release with two archives over 25 MiB exited $rc: $text"
 for said in "footplate_0.3.0_linux_arm64.tar.gz is 26214401 bytes; the site's host refuses a file over 25 MiB (26214400 bytes)" \
     "footplate_0.3.0_linux_amd64.tar.gz is 26214402 bytes; the site's host refuses a file over 25 MiB (26214400 bytes)"; do
@@ -1063,7 +1092,7 @@ case "$text" in
     *) fail "too-big: it did not say that the others are within: $text" ;;
 esac
 [ ! -e "$out" ] || fail "too-big: a release with archives over 25 MiB wrote its out dir"
-release_run at-limit "" "" "STANDIN_TAR_SIZE=arm64=26214400 amd64=26214400"
+release_run at-limit "" "" "STANDIN_ARCHIVE_SIZE=arm64=26214400 amd64=26214400"
 [ "$rc" = 0 ] || fail "at-limit: a release with archives of exactly 25 MiB failed: $text"
 case "$text" in
     *"refuses a file over"*) fail "at-limit: it refused a file of exactly 25 MiB: $text" ;;
@@ -1074,6 +1103,20 @@ for arch in arm64 amd64; do
 done
 sized_clean
 archives_in_out
+
+# A zopfli that fails, writes nothing and succeeds, or packs less than the tar
+# it was given refuses the release before the archive is listed, and nothing
+# reaches the out dir.
+for answer in "fails:zopfli could not pack" "empty:does not unpack to the tar" "short:does not unpack to the tar"; do
+    how=${answer%%:*}
+    release_run "pack-$how" "" "" "STANDIN_PACK=$how"
+    [ "$rc" = 1 ] || fail "$name: a release that could not pack exited $rc: $text"
+    case "$text" in
+        *"${answer#*:}"*) ;;
+        *) fail "$name: it did not say [${answer#*:}]: $text" ;;
+    esac
+    [ ! -e "$out" ] || fail "$name: a release that could not pack wrote its out dir"
+done
 
 # A commit with no run of the Windows workflow gets one started, on its
 # branch, and the run is taken as one that was going; from a detached HEAD the

@@ -140,6 +140,13 @@ strips the symbol tables (`strip = "symbols"` in `Cargo.toml`): they were a
 third of the binary and nothing reads them at run time, so a panic's
 backtrace shows addresses where it showed names.
 
+The two Linux archives are packed with zopfli, in their arch's container, so
+the Mac needs none. zopfli writes ordinary gzip, about 4% smaller than
+`tar -czf` does, so their names and format stay as they were and the x86_64
+one stays under the 25 MiB the site's host takes (below). It takes some
+minutes for each arch, longer for the emulated one. The release stops if
+zopfli fails, or if what it wrote does not unpack to the tar it was given.
+
 Each archive is listed as it will ship, the zips and the tarballs with
 `tar -tf` and the disk image mounted read-only with `hdiutil attach`. The
 release stops if a member's path has yardr in it, in any case, since

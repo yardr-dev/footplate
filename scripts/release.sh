@@ -38,7 +38,8 @@
 # tree must be clean, else the script refuses. The archives go to out-dir,
 # else to dist/ under the checkout. The Linux builds run in the shot's
 # Debian container (scripts/linux-container.sh): arm64 natively, amd64
-# emulated, which takes a while the first time.
+# emulated, which takes a while the first time. The container also packs its
+# archive, with zopfli, which takes some minutes.
 #
 # FOOTPLATE_RELEASE_SIGN_IDENTITY and FOOTPLATE_RELEASE_NOTARY_PROFILE, set
 # together, sign each macOS app with that "Developer ID Application"
@@ -418,8 +419,9 @@ suffix=$(printf '%s' "$suffix" | tr -c 'a-zA-Z0-9_.-' '-' | tr 'A-Z' 'a-z')
 path_hash=$(printf '%s' "$root" | cksum | cut -d' ' -f1)
 cargo_vol=footplate-shot-cargo
 cpus=""
-extra_bins=""
-extra_pkgs=""
+# zopfli packs each arch's archive once it is built.
+extra_bins=zopfli
+extra_pkgs=zopfli
 # The release builds on debian:13 under docker's own profile, whatever the
 # shell exported for the helper.
 image=debian:13
@@ -475,8 +477,25 @@ for arch in arm64 amd64; do
     # as that icon (src/taskbar.rs), byte for byte.
     cp assets/icon-512.png "$stage/footplate.png"
     archive=$stage_out/footplate_${number}_linux_${arch}.tar.gz
-    echo "release.sh: Linux $arch: packing $archive" >&2
-    (cd "$stage" && tar -czf "$archive" LICENSE NOTICE README.md footplate footplate.desktop footplate.png footplate.policy)
+    echo "release.sh: Linux $arch: packing $archive (zopfli takes some minutes, longer under emulation)" >&2
+    # zopfli writes ordinary gzip, smaller than gzip's own by enough to keep
+    # the x86_64 archive under the site's 25 MiB. The arch's container
+    # compresses, so the Mac needs no zopfli: the tar goes in on stdin, to a
+    # file there since zopfli reads one, and the gzip comes out on stdout.
+    tarball=$work/linux-$arch.tar
+    (cd "$stage" && tar -cf "$tarball" LICENSE NOTICE README.md footplate footplate.desktop footplate.png footplate.policy)
+    if ! docker exec -i "$name" sh -c 'cat >/tmp/footplate.tar && zopfli -c /tmp/footplate.tar' <"$tarball" >"$archive"; then
+        echo "release.sh: Linux $arch: zopfli could not pack $archive" >&2
+        exit 1
+    fi
+    # zopfli exits 0 and writes nothing where it cannot read its file, so its
+    # status alone does not say the archive is whole. Nor does a whole gzip say
+    # that it holds the whole tar: the archive ships only if it unpacks, here
+    # on the Mac, to the tar that went into the container.
+    if ! gzip -t "$archive" || ! gzip -dc "$archive" | cmp -s - "$tarball"; then
+        echo "release.sh: Linux $arch: $archive does not unpack to the tar zopfli was given" >&2
+        exit 1
+    fi
     assert_no_yardr "$archive" "Linux $arch archive"
     docker exec "$name" rm -f "$release_marker" >/dev/null
     docker rm -f "$name" >/dev/null

@@ -35,6 +35,7 @@ src/window/line_view.rs
 src/window/renderer.rs
 src/view_surface.rs
 src/view_surface.c
+src/view_draw.rs
 # Files written, and what is kept on disk.
 src/save.rs
 src/settings.rs

@@ -13,24 +13,24 @@ use std::{
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Screen {
+pub(crate) struct Screen {
     pub w: f32,
     pub h: f32,
     pub k: f32,
 }
 impl Screen {
-    fn pixels(self) -> Option<[u32; 2]> {
+    pub(crate) fn pixels(self) -> Option<[u32; 2]> {
         let w = (self.w * self.k).round() as u32;
         let h = (self.h * self.k).round() as u32;
         ((1..=8192).contains(&w) && (1..=8192).contains(&h) && w * h <= 16_777_216)
             .then_some([w, h])
     }
 }
-pub(super) struct Snapshot {
+pub(crate) struct Snapshot {
     pub data: Value,
     pub beads: HashSet<String>,
 }
-pub(super) struct Request {
+pub(crate) struct Request {
     pub generation: u64,
     pub snapshot: Arc<Snapshot>,
     pub screen: Screen,
@@ -40,7 +40,7 @@ pub(super) struct Request {
 
 #[derive(Clone, Copy)]
 #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
-enum Grant<'a> {
+pub(crate) enum Grant<'a> {
     Pipe,
     Offer,
     Slot {
@@ -78,7 +78,7 @@ impl Grant<'_> {
 
 /// A camera change reuses the last snapshot. Always send the first one
 /// on a fresh pipe, even when the previous worker drew this generation.
-fn write_request(
+pub(crate) fn write_request(
     out: &mut impl Write,
     id: u64,
     job: &Request,
@@ -144,20 +144,30 @@ pub(super) struct Painted {
 }
 
 #[derive(serde::Deserialize)]
-struct Header {
+pub(crate) struct Header {
     api: String,
     id: u64,
-    size: [u32; 2],
+    pub(crate) size: [u32; 2],
     #[serde(default, deserialize_with = "present")]
     transport: Option<String>,
     #[serde(default, deserialize_with = "present")]
     surface: Option<usize>,
     #[serde(default)]
-    motion: Vec<[f32; 4]>,
-    wagons: Vec<(String, [f32; 4])>,
+    pub(crate) motion: Vec<[f32; 4]>,
+    pub(crate) wagons: Vec<(String, [f32; 4])>,
     overflow: Vec<(usize, [f32; 2])>,
-    stations: Vec<(String, [f32; 2])>,
+    pub(crate) stations: Vec<(String, [f32; 2])>,
     lines: Vec<(String, [f32; 2])>,
+    /// The frames a second a view asks for while it moves. The pane reads it
+    /// when it draws a person's own views (bead 4 of the design
+    /// footplate-0xz4), which removes this allow.
+    #[allow(dead_code)]
+    #[serde(default, deserialize_with = "present")]
+    pub(crate) fps: Option<f32>,
+    /// Why there is no picture, at most 1024 bytes: the reply has the size
+    /// asked, empty lists and no pixels.
+    #[serde(default, deserialize_with = "present")]
+    pub(crate) error: Option<String>,
 }
 
 // A missing field is optional. An explicit null is never a valid slot.
@@ -167,7 +177,7 @@ fn present<'de, T: serde::Deserialize<'de>, D: serde::Deserializer<'de>>(
     T::deserialize(d).map(Some)
 }
 
-fn read_header(input: &mut impl Read, id: u64, job: &Request) -> io::Result<Header> {
+pub(crate) fn read_header(input: &mut impl Read, id: u64, job: &Request) -> io::Result<Header> {
     let invalid = || io::Error::from(io::ErrorKind::InvalidData);
     let mut len = [0; 4];
     input.read_exact(&mut len)?;
@@ -201,6 +211,17 @@ fn read_header(input: &mut impl Read, id: u64, job: &Request) -> io::Result<Head
         || h.overflow
             .iter()
             .any(|(n, p)| *n > 1_000_000 || !p.iter().copied().all(coord))
+        || h.error.as_ref().is_some_and(|error| {
+            error.len() > 1024
+                || h.transport.is_some()
+                || h.surface.is_some()
+                || h.wagons.len()
+                    + h.lines.len()
+                    + h.stations.len()
+                    + h.overflow.len()
+                    + h.motion.len()
+                    > 0
+        })
     {
         return Err(invalid());
     }
@@ -500,6 +521,24 @@ mod tests {
         for i in 0..3 {
             assert!(!reply(slot(i), json!({"surface":i})).unwrap());
         }
+        // A reply that is an error has no picture to give a place in: empty
+        // lists, the size asked, and a line of words that is not too long.
+        let error = json!({"error":"view.js:1: no desk"});
+        assert!(!reply(Grant::Pipe, error).unwrap());
+        for fields in [
+            json!({"error":null}),
+            json!({"error":"a".repeat(1025)}),
+            json!({"error":"x","wagons":[["a",[0,0,1,1]]]}),
+            json!({"error":"x","stations":[["a",[0,0]]]}),
+            json!({"error":"x","motion":[[0,0,1,1]]}),
+            json!({"error":"x","surface":0}),
+            json!({"error":"x","transport":"iosurface"}),
+        ] {
+            assert!(reply(Grant::Pipe, fields.clone()).is_err(), "{fields}");
+        }
+        assert!(!reply(Grant::Pipe, json!({"error":"a".repeat(1024)})).unwrap());
+        assert!(!reply(Grant::Pipe, json!({"fps":4})).unwrap());
+
         for (grant, fields) in [
             (Grant::Pipe, accept.clone()),
             (Grant::Pipe, json!({"surface":0})),

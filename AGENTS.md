@@ -20,7 +20,8 @@ renderer with BGRA surface support (see `vendor/README.md`), `build.rs` (the Win
 the Mac Lines Mach helper), `rust-toolchain.toml` (Rust 1.100.1, which gpui-pre needs),
 `scripts/` release, screenshot, hand-out/back, the gate's Windows check and
 shell-test helpers,
-`assets/` icons, the Linux polkit action and the Linux desktop entry, `docs/`
+`assets/` icons, the Linux polkit action, the Linux desktop entry and, in
+`licenses/`, the licence texts that packages do not ship, `docs/`
 the manual, `docs/design/` the decision notes, `.yardr/` the yard's gate and,
 in `security_paths`, the paths whose change always has the security review,
 and `.github/` the Windows jobs (build and test, of which the gate does only
@@ -2011,6 +2012,10 @@ Setup, release and tests:
   (another repository), which refuses a member it does not know; one in the
   Windows zip is zipped in the workflow, checked in `scripts/release.sh` and
   `scripts/test-release.sh`, and added to `sync-release` the same way.
+  Each archive's NOTICE is made for its target by `scripts/notices.py`: the
+  repository's, then every package built into that program and its licence
+  text. Its `--check` fails in the gate on a package that has none
+  (`docs/building.md`, "The licence notices", says what to do).
   The AUR follows a release by itself: `.github/workflows/aur.yml` runs on
   its tag, bumps `packaging/arch/footplate-bin` to what yardr.dev's
   `latest.json` names and pushes both packages, committing nothing back
@@ -2105,11 +2110,13 @@ Setup, release and tests:
 - Gate: `.yardr/test` (`cargo fmt --check`, `clippy -D warnings` on all
   targets of the debug profile and on the lib and bins of the release one,
   where what only debug builds and tests use is dead,
-  `scripts/check-windows.sh`, `cargo test`, `cargo build`). When nothing
-  compiled changed since `$YARDR_BASE` (else `origin/main`): nothing under
+  `scripts/check-windows.sh`, `cargo test`, `cargo build`, and ahead of the
+  builds `scripts/test-notices.sh` and `scripts/notices.py --check`). When
+  nothing compiled changed since `$YARDR_BASE` (else `origin/main`): nothing under
   `src/`, `assets/`, `vendor/gpui-pre-apple/` or `.cargo/`, none of
   `build.rs`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`,
-  `.yardr/test`, `scripts/test-gate.sh` or `scripts/check-windows.sh`, no
+  `.yardr/test`, `scripts/test-gate.sh`, `scripts/check-windows.sh`,
+  `scripts/notices.py` or `scripts/test-notices.sh`, no
   file named in `src/` or `build.rs` (a `*.md` file, or one under
   `.yardr/flows/` or `.yardr/roles/`, counts as named in `src/` only with
   `../` before it, as an include writes it: fixtures there hold such names as

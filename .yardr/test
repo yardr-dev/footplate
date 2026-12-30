@@ -62,7 +62,7 @@ maybe_skip_uncompiled() {
             scripts/shot-*|scripts/test-shot-*|scripts/test-shots.sh|scripts/linux-container.sh)
                 shots_changed=1
                 ;;
-            src/*|assets/*|vendor/gpui-pre-apple/*|.cargo/*|build.rs|Cargo.toml|Cargo.lock|rust-toolchain.toml|.yardr/test|scripts/test-gate.sh|scripts/check-windows.sh)
+            src/*|assets/*|vendor/gpui-pre-apple/*|.cargo/*|build.rs|Cargo.toml|Cargo.lock|rust-toolchain.toml|.yardr/test|scripts/test-gate.sh|scripts/check-windows.sh|scripts/notices.py|scripts/test-notices.sh)
                 compiled="$path"
                 break
                 ;;
@@ -237,6 +237,16 @@ if [ -n "$seeded" ]; then
 fi
 # From the lockfile, so this builds what a clean checkout builds.
 cargo fmt --all -- --check
+# A release's NOTICE holds the licence text of each package built into its
+# program (scripts/notices.py), and the check of all five targets fails where a
+# package has none: on the bead that brings the dependency, not in a release.
+# The script's own rules are tested first. It reads cargo's metadata alone and
+# comes before the builds, to fail early. The throwaway crates of
+# scripts/test-gate.sh have no such script, or stand-ins.
+if [ -f scripts/notices.py ]; then
+    sh scripts/test-notices.sh
+    python3 -I scripts/notices.py --check
+fi
 cargo clippy --all-targets --locked -- -D warnings
 # The release profile too, its lib and bins: code that only a debug build or a
 # test uses (the stand-in yard, the screenshot states) is dead in a release

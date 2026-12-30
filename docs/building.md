@@ -62,13 +62,16 @@ there. Deleting the cache loses nothing but time: the next gate run builds
 from nothing and leaves a fresh copy behind it. When nothing compiled changed
 since `$YARDR_BASE` (else `origin/main`): nothing under `src/`, `assets/`,
 `vendor/gpui-pre-apple/` or `.cargo/`, none of `build.rs`, `Cargo.toml`, `Cargo.lock`,
-`rust-toolchain.toml`, `.yardr/test`, `scripts/test-gate.sh` or
-`scripts/check-windows.sh`, no file named in `src/` or `build.rs`, and no
-deleted file, `.yardr/test` prints a skip line and exits 0 without seeding,
-running cargo or writing the cache (a missing base, git failure or empty diff
-runs in full). A `*.md` file, or one under `.yardr/flows/` or `.yardr/roles/`,
+`rust-toolchain.toml`, `.yardr/test`, `scripts/test-gate.sh`,
+`scripts/check-windows.sh`, `scripts/notices.py` or `scripts/test-notices.sh`,
+no file named in `src/` or `build.rs`, and no deleted file, `.yardr/test`
+prints a skip line and exits 0 without seeding, running cargo or writing the
+cache (a missing base, git failure or empty diff runs in full). A `*.md` file, or one under `.yardr/flows/` or `.yardr/roles/`,
 counts as named in `src/` only with `../` before it, as an include writes it:
 fixtures there hold such names as plain strings.
+
+A full run also checks the release's [licence notices](#the-licence-notices):
+`sh scripts/test-notices.sh`, then `python3 -I scripts/notices.py --check`.
 
 The gate also runs `sh scripts/test-view-stage.sh` on a full run and when
 only the view flow or its scripts changed. It uses git, jq and Python 3
@@ -96,11 +99,12 @@ an icns:
 
 That is the whole of it. `target/Footplate.app` runs on a double-click and
 can be moved to `/Applications`. It carries the repository's LICENSE and
-NOTICE in `Contents/Resources`, so a release's zip and disk images have them
-too. It is signed ad hoc, with no identity, so that its signature carries the
-bundle's id, which macOS files an application's
-[notifications](window.md#notifications) under; it is not notarized, so it is
-for the Mac that built it. The script needs `sips` and `iconutil`, which macOS
+NOTICE in `Contents/Resources`; a release's apps, and so its zips and disk
+images, carry the NOTICE made for their target instead
+([The licence notices](#the-licence-notices)). It is signed ad hoc, with no
+identity, so that its signature carries the bundle's id, which macOS files an
+application's [notifications](window.md#notifications) under; it is not
+notarized, so it is for the Mac that built it. The script needs `sips` and `iconutil`, which macOS
 has, and says so on another system.
 
 With `FOOTPLATE_RELEASE_SIGN_IDENTITY` set to the name of a "Developer ID
@@ -202,7 +206,8 @@ runs on no push. A builder on a Windows bead starts a run on its branch with
 `gh workflow run windows.yml --ref yard/<bead>`. Push the branch first (the
 depot's rules allow `yard/<bead>` for this run, nothing else), and run it again
 on the last commit after any later commit, a reviewer's too. It runs
-`cargo build --release`, zips `footplate.exe`, README.md, LICENSE and NOTICE as
+`cargo build --release`, zips `footplate.exe`, README.md, LICENSE and the NOTICE
+it makes for that program ([The licence notices](#the-licence-notices)) as
 `footplate_<version>_windows_amd64.zip`, unpacks that zip and checks that its
 `footplate.exe --version` says Cargo.toml's version, read through a pipe, then
 runs it once more with nothing capturing it, so that the log has the line, and
@@ -351,6 +356,44 @@ holds (yardr's `docs/groups.md`, "Outbound credentials"):
 Without them the release is made, with the apps signed ad hoc and the images
 unsigned. The build's note says which it was, so it shows before the
 checksums are signed.
+
+### The licence notices
+
+The NOTICE in each release archive is the repository's NOTICE as it stands,
+then what is built into that archive's program: a line for each package with
+its name, version, licence and address, and each different licence text once,
+with the packages it is for. `scripts/notices.py` makes it, from `cargo tree`,
+`cargo metadata` and the package sources cargo has, with Python's standard
+library alone:
+
+    python3 -I scripts/notices.py <triple> <out>
+    python3 -I scripts/notices.py --check
+
+The second does all five targets (both Macs, both Linux arches, Windows),
+writes nothing and says for each how many packages and texts it holds and how
+many bytes it is. The gate runs it after `sh scripts/test-notices.sh`, which
+tests the script's rules over a made-up set of packages. `release.sh` makes
+the four Mac and Linux files before it builds anything, the Windows job makes
+its own with the runner's Python, and `bundle-mac.sh` takes the release's as
+its third argument. An app of your own keeps the repository's NOTICE.
+
+A package's texts are the files of its folder whose names start with
+license, licence, copying, notice, copyright or unlicense, in any case, at
+its root or below it, but not under `tests`, `examples` or `benches`, and no
+source file or picture. A package with no licence file of its own at its root
+(a notice is none, and a licence below the root is of something it carries)
+takes the Apache-2.0 text where its licence offers it, and its line says so,
+else its project's text from `assets/licenses/`.
+
+When the check names a package, it has neither. If it ships its text in a
+file whose name the script does not look for, add that file to `ALSO` in the
+script. Else copy the licence file unchanged from the project's own
+repository into `assets/licenses/`, at the commit the crate was published
+from (`.cargo_vcs_info.json` in its folder) or the nearest one that has the
+file, record the repository, commit and file in
+`assets/licenses/SOURCES.md`, and add a row to `FROM_PROJECT` whose first
+line names the address. Whether a licence may be used at all is not the
+check's to say: it collects texts and approves nothing.
 
 ### Cutting a view with the yard
 

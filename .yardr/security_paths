@@ -49,6 +49,7 @@ rust-toolchain.toml
 build.rs
 # What builds, signs and ships a release.
 scripts/release*
+scripts/notices.py
 scripts/bundle-mac.sh
 scripts/codesign-retry.sh
 scripts/notarize.sh

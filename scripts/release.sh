@@ -8,6 +8,10 @@
 # NOTICE, and the Windows zip, holding
 # footplate.exe, README.md, LICENSE and NOTICE, with one checksums.txt
 # (sha256) over the seven.
+# The NOTICE in each is the repository's, then the packages built into that
+# archive's program and their licence texts (scripts/notices.py): the four Mac
+# and Linux ones are made here, before anything is built, so that a package
+# with no text stops the release early, and the Windows zip's where it is built.
 # No archive holds yardr: footplate uses the one on the machine, or offers
 # yardr's installer where there is none. Each archive is listed as it is
 # made, the disk image mounted read-only, and a member whose path names yardr
@@ -108,7 +112,7 @@ if [ "$(uname -s)" != Darwin ]; then
     echo "release.sh: a release is built on macOS" >&2
     exit 1
 fi
-for tool in cargo docker ditto hdiutil shasum file gh; do
+for tool in cargo docker ditto hdiutil shasum file gh python3; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         echo "release.sh: $tool is not on PATH" >&2
         exit 1
@@ -355,6 +359,13 @@ windows_fetch() {
     expect_binary "$work/windows/footplate.exe" "x86-64"
 }
 
+# Each program's NOTICE, before the first build and before a Windows run is
+# started, so that a package with no licence text stops the release here.
+for triple in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu; do
+    echo "release.sh: making the NOTICE for $triple" >&2
+    python3 -I scripts/notices.py "$triple" "$work/NOTICE.$triple"
+done
+
 # The zip is taken at the end, but its run is looked at now. A commit with no
 # run gets one started now, and one whose run failed is refused, before the
 # builds below, which take the better part of an hour, and not after them.
@@ -387,7 +398,7 @@ for triple in aarch64-apple-darwin x86_64-apple-darwin; do
         *) expect_binary "$binary" "Mach-O 64-bit executable x86_64" ;;
     esac
     echo "release.sh: macOS $arch: bundling Footplate.app" >&2
-    scripts/bundle-mac.sh "$binary" "$work/mac-$arch/Footplate.app" >/dev/null
+    scripts/bundle-mac.sh "$binary" "$work/mac-$arch/Footplate.app" "$work/NOTICE.$triple" >/dev/null
     zip=$stage_out/Footplate_${number}_darwin_${arch}.zip
     echo "release.sh: macOS $arch: zipping $zip" >&2
     zip_app "$work/mac-$arch" "$zip"
@@ -437,11 +448,13 @@ docker_opts=""
 for arch in arm64 amd64; do
     case "$arch" in
         arm64)
+            triple=aarch64-unknown-linux-gnu
             platform=""
             cargo_home=/cargo
             target_vol=footplate-shot-target
             ;;
         amd64)
+            triple=x86_64-unknown-linux-gnu
             platform=linux/amd64
             # rustup's proxies and toolchains are arch-specific: one cargo
             # home for both would build the wrong arch, so each keeps its
@@ -474,7 +487,8 @@ for arch in arm64 amd64; do
         arm64) expect_binary "$stage/footplate" "ARM aarch64" ;;
         *) expect_binary "$stage/footplate" "x86-64" ;;
     esac
-    cp README.md LICENSE NOTICE assets/linux/footplate.desktop "$stage/"
+    cp README.md LICENSE assets/linux/footplate.desktop "$stage/"
+    cp "$work/NOTICE.$triple" "$stage/NOTICE"
     # The polkit action goes in under a name without yardr, which
     # assert_no_yardr refuses in a member's path: polkit reads any *.policy
     # file and goes by the action id inside, so a package installs it as

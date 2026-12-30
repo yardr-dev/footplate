@@ -21,6 +21,10 @@
 # refuses the release, as does an archive that the container's tar lists with a
 # member more than the seven or with a warning. On a Mac, what the finished
 # archive unpacks to holds nothing of the attributes of the files in it.
+# Each Mac and Linux archive carries the NOTICE that was made for its own
+# target, all four before the first build and before a Windows run is asked
+# for, and a target whose NOTICE cannot be made refuses the release there.
+# (What scripts/notices.py writes is scripts/test-notices.sh's.)
 set -eu
 
 script_dir=$(CDPATH= cd "$(dirname "$0")" && pwd)
@@ -46,6 +50,10 @@ if ! command -v git >/dev/null 2>&1; then
     echo "test-release.sh: requires git" >&2
     exit 77
 fi
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "test-release.sh: requires python3" >&2
+    exit 77
+fi
 if ! command -v shasum >/dev/null 2>&1 && ! command -v sha256sum >/dev/null 2>&1; then
     echo "test-release.sh: requires shasum or sha256sum" >&2
     exit 77
@@ -61,6 +69,19 @@ make_checkout() {
     cp "$script_dir/notarize.sh" "$1/scripts/"
     cp "$bundle" "$1/scripts/bundle-mac.sh"
     chmod +x "$1/scripts/release.sh" "$1/scripts/bundle-mac.sh"
+    # A stand-in for the script that makes each NOTICE: it logs the target it
+    # is asked for, writes a file that names it, and fails for the target
+    # STANDIN_NOTICES_FAILS names.
+    cat >"$1/scripts/notices.py" <<'PY'
+import os, sys
+
+with open(os.environ["CALLS"], "a") as calls:
+    calls.write("notices %s\n" % sys.argv[1])
+if os.environ.get("STANDIN_NOTICES_FAILS") == sys.argv[1]:
+    sys.exit("notices.py: no licence text for a package of %s" % sys.argv[1])
+with open(sys.argv[2], "w") as out:
+    out.write("NOTICE for %s\n" % sys.argv[1])
+PY
     printf '[package]\nname = "footplate"\nversion = "%s"\n' "$2" > "$1/Cargo.toml"
     # What a Linux archive holds beside the binary (the license and notices
     # go into the Mac's app too): the launcher is the repository's own, and the
@@ -148,6 +169,8 @@ esac
 #   STANDIN_ZIP_VERSION   the version in the name of the zip the artifact holds
 #   STANDIN_ZIP_STRAY     a file of that name in the Windows zip, besides its four
 #   STANDIN_EXE           what the zip's footplate.exe is, as file below reads it
+#   STANDIN_NOTICES_FAILS the target whose NOTICE the stand-in notices.py cannot
+#                         make
 #   STANDIN_CODESIGN_FAIL_SKIP/COUNT
 #                         the timestamped signings that fail with a missing
 #                         secure timestamp, attempts SKIP+1 through SKIP+COUNT
@@ -690,12 +713,20 @@ in_zip() {
     tar -tf "$1" | grep -q -x "Footplate.app/$2"
 }
 
-# zip_holds_texts <zip>: the app that was zipped carries the license and the
-# notices.
+# zip_holds_texts <zip> <triple>: the app that was zipped carries the license
+# and the notices made for its own target.
 zip_holds_texts() {
-    for text in LICENSE NOTICE; do
-        in_zip "$1" "Contents/Resources/$text" || fail "$name: no $text in $1"
-    done
+    in_zip "$1" Contents/Resources/LICENSE || fail "$name: no LICENSE in $1"
+    notice=$(tar -xOf "$1" Footplate.app/Contents/Resources/NOTICE) || fail "$name: no NOTICE in $1"
+    [ "$notice" = "NOTICE for $2" ] || fail "$name: the NOTICE in $1 is [$notice], not the one made for $2"
+}
+
+# target_of <arch> <system>: the target a release builds an arch for.
+target_of() {
+    case "$1" in
+        arm64) echo "aarch64-$2" ;;
+        *) echo "x86_64-$2" ;;
+    esac
 }
 
 # in_dmg <dmg> <line>: whether the image's manifest holds the line, which
@@ -821,7 +852,8 @@ sized_clean() {
 # launcher is an entry for the menu of applications (the program's own is not
 # one), found by the window's id, naming that icon; and its Exec, run as a
 # desktop runs it, with no PATH but the system's and the person's home for
-# $HOME, starts the footplate that stands in ~/.local/bin.
+# $HOME, starts the footplate that stands in ~/.local/bin. The NOTICE is the
+# one made for the archive's own target.
 linux_archive_holds() {
     members=$(tar -tzf "$1" | LC_ALL=C sort | tr '\n' ' ')
     [ "$members" = "LICENSE NOTICE README.md footplate footplate.desktop footplate.png footplate.policy " ] ||
@@ -829,6 +861,12 @@ linux_archive_holds() {
     unpacked=$tmp/$name/unpacked-${1##*/}
     mkdir -p "$unpacked"
     tar -xzf "$1" -C "$unpacked"
+    case "$1" in
+        *_arm64.tar.gz) triple=$(target_of arm64 unknown-linux-gnu) ;;
+        *) triple=$(target_of amd64 unknown-linux-gnu) ;;
+    esac
+    [ "$(cat "$unpacked/NOTICE")" = "NOTICE for $triple" ] ||
+        fail "$name: the NOTICE in $1 is not the one made for $triple: $(cat "$unpacked/NOTICE")"
     cmp -s "$unpacked/footplate.png" "$tmp/$name/checkout/assets/icon-512.png" ||
         fail "$name: the icon in $1 is not the checkout's"
     cmp -s "$unpacked/footplate.policy" "$policy" ||
@@ -945,7 +983,7 @@ for arch in arm64 amd64; do
     dmg=$out/Footplate_0.3.0_darwin_$arch.dmg
     in_zip "$zip" Contents/_CodeSignature/CodeResources || fail "adhoc: the $arch zip holds no signature"
     ! in_zip "$zip" Contents/CodeResources || fail "adhoc: the $arch zip holds a ticket"
-    zip_holds_texts "$zip"
+    zip_holds_texts "$zip" "$(target_of "$arch" apple-darwin)"
     want_line "^hdiutil create -volname Footplate -srcfolder /.*/mac-$arch -fs HFS\+ -format UDZO /.*/Footplate_0\.3\.0_darwin_$arch\.dmg\$"
     image_holds "$dmg"
     ! in_dmg "$dmg" Footplate.app/Contents/CodeResources || fail "adhoc: the $arch image holds a ticket"
@@ -973,6 +1011,11 @@ lack "CARGO_BUILD_JOBS"
 [ "$(grep -c '^docker run .* debian:13 sleep infinity$' "$calls")" = 2 ] ||
     fail "adhoc: the release did not build on debian:13: $(grep '^docker run ' "$calls")"
 lack "--privileged"
+# The four NOTICEs are the first things the release does, before the Windows
+# run is asked about and before any build.
+[ "$(head -n 4 "$calls")" = "$(printf 'notices %s\n' aarch64-apple-darwin x86_64-apple-darwin \
+    aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu)" ] ||
+    fail "adhoc: the first calls were: $(head -n 6 "$calls")"
 # The Windows zip is the run's for this commit, asked for before the builds and
 # again after them, and downloaded from the run that succeeded; a run that is
 # over is not waited for.
@@ -982,6 +1025,20 @@ want_line "^gh run list --repo yardr-dev/footplate --workflow windows.yml --comm
 want_line "^gh run download 4242 --repo yardr-dev/footplate --name footplate-windows-amd64 --dir /"
 lack_line '^sleep '
 windows_archive_holds "$out/footplate_0.3.0_windows_amd64.zip"
+
+# A package with no licence text stops the release before anything else is
+# done: no Windows run is asked about, nothing is built, nothing is written.
+release_run no-notice "" "" STANDIN_NOTICES_FAILS=x86_64-unknown-linux-gnu
+[ "$rc" = 1 ] || fail "$name: a release with no licence text exited $rc: $text"
+case "$text" in
+    *"no licence text for a package of x86_64-unknown-linux-gnu"*) ;;
+    *) fail "$name: it did not say the package has no licence text: $text" ;;
+esac
+lack "gh "
+lack "cargo "
+lack "docker "
+lack "hdiutil"
+[ ! -e "$out" ] || fail "$name: a refused release wrote its out dir"
 
 # With both, each app is signed with the identity, hardened and timestamped,
 # and the signature is checked; sent to Apple in a zip, waited for; stapled;
@@ -1027,7 +1084,7 @@ for arch in arm64 amd64; do
     dmg=$out/Footplate_0.3.0_darwin_$arch.dmg
     in_zip "$zip" Contents/_CodeSignature/CodeResources || fail "signed: the $arch zip holds no signature"
     in_zip "$zip" Contents/CodeResources || fail "signed: the $arch zip holds no ticket"
-    zip_holds_texts "$zip"
+    zip_holds_texts "$zip" "$(target_of "$arch" apple-darwin)"
     want_line "^hdiutil create -volname Footplate -srcfolder /.*/mac-$arch -fs HFS\+ -format UDZO /.*/Footplate_0\.3\.0_darwin_$arch\.dmg\$"
     want_line "^codesign --force --sign $signer_re --timestamp /.*/Footplate_0\.3\.0_darwin_$arch\.dmg\$"
     want_line "^codesign --verify --strict /.*/Footplate_0\.3\.0_darwin_$arch\.dmg\$"
@@ -1332,7 +1389,7 @@ bundle_run() {
     echo binary >"$tmp/$name/footplate"
     chmod +x "$tmp/$name/footplate"
     env PATH="$bin:$PATH" CALLS="$calls" FOOTPLATE_RELEASE_SIGN_IDENTITY="$2" \
-        "$tmp/$name/scripts/bundle-mac.sh" "$tmp/$name/footplate" "$tmp/$name/Footplate.app" >/dev/null ||
+        "$tmp/$name/scripts/bundle-mac.sh" "$tmp/$name/footplate" "$tmp/$name/Footplate.app" ${3:+"$3"} >/dev/null ||
         fail "$name: bundle-mac.sh failed"
 }
 # The bundle bundle_run made says why it wants the microphone, which is what
@@ -1393,6 +1450,21 @@ bundle_asks_for_the_microphone
 bundle_icon_sizes
 bundle_carries_the_texts
 lack "xcrun"
+# A third argument names the NOTICE the app carries, in place of the
+# checkout's, as the release's does; one that is not there is refused, and no
+# app is made.
+echo "the notice of a target" >"$tmp/target-notice"
+bundle_run notice "" "$tmp/target-notice"
+cmp -s "$tmp/target-notice" "$tmp/$name/Footplate.app/Contents/Resources/NOTICE" ||
+    fail "$name: the app's NOTICE is not the one named"
+grep -q -x NOTICE "$tmp/$name/Footplate.app/Contents/_CodeSignature/CodeResources" ||
+    fail "$name: the NOTICE was not in the app when it was signed"
+rm -rf "$tmp/$name/Footplate.app"
+if env PATH="$bin:$PATH" CALLS="$calls" "$tmp/$name/scripts/bundle-mac.sh" \
+    "$tmp/$name/footplate" "$tmp/$name/Footplate.app" "$tmp/no-such-notice" >/dev/null 2>&1; then
+    fail "$name: a NOTICE that is not there was bundled"
+fi
+[ ! -e "$tmp/$name/Footplate.app" ] || fail "$name: an app was made without its NOTICE"
 
 # A view is signed by hand. Even with both variables set a dry run
 # touches neither the bundle nor Apple's tools.

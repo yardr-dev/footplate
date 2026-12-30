@@ -143,13 +143,16 @@ jobs:
       # The four files at the root of the zip, named for the version of
       # Cargo.toml as scripts/release.sh reads it. A checkout on Windows may
       # end its lines with CR LF, which the pattern does not match, so the CRs
-      # go first.
+      # go first. NOTICE is made for the program built above, with the runner's
+      # Python: the repository's, then the packages in it and their licence
+      # texts (scripts/notices.py).
       - name: Zip
         run: |
           version=$(tr -d '\r' < Cargo.toml | sed -n 's/^version = "\(.*\)"$/\1/p' | head -n 1)
           echo "version=$version" >> "$GITHUB_ENV"
           mkdir dist
-          cp target/release/footplate.exe README.md LICENSE NOTICE dist
+          cp target/release/footplate.exe README.md LICENSE dist
+          python -I scripts/notices.py x86_64-pc-windows-msvc dist/NOTICE
           (cd dist && 7z a -tzip "../footplate_${version}_windows_amd64.zip" footplate.exe README.md LICENSE NOTICE)
 
       # The footplate.exe that runs is the one in the zip, unpacked as a

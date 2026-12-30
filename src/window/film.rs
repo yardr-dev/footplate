@@ -1,15 +1,15 @@
 //! A film played in the window ([`crate::film`] is the player): the box of an
-//! ask's film while it plays, the layer it fills the window in, the bar both
-//! have, and the line that says why a film went to the system's player
-//! instead. One film plays at a time, `Footplate::film`, and it is one film
-//! wherever it is drawn: filling the window moves the picture, and starts
-//! nothing over.
+//! ask's film, or of a published version's in the Pages pane, the layer it
+//! fills the window in, the bar both have, and the line that says why a film
+//! went to the system's player instead. One film plays at a time,
+//! `Footplate::film`, and it is one film wherever it is drawn: filling the
+//! window moves the picture, and starts nothing over.
 //!
 //! The player is turned by a task of its own ([`Footplate::run_film`]), which
 //! asks it for the frame that is due and sleeps until the next is, so that
 //! the window is drawn as often as the film has frames and no more. A film
 //! whose box the last frame did not draw pauses at its next turn: that is a card
-//! left, whichever way it was.
+//! or a page left, whichever way it was.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -44,8 +44,9 @@ pub(crate) struct FilmOpen {
     player: Option<Player>,
     /// Tells it from the film before it, whose answers may still come.
     id: u64,
-    /// It plays in a card's box, which it goes back to from the window. One
-    /// from a note's or a mail's row has none, and ends as it is left.
+    /// It plays in a card's or a page's box, which it goes back to from the
+    /// window. One from a note's or a mail's row has none, and ends as it is
+    /// left.
     boxed: bool,
     /// Whether it fills the window, and what had the focus before that.
     fills: bool,
@@ -297,8 +298,8 @@ impl Footplate {
         cx.notify();
     }
 
-    /// Pauses the film, if one plays: its card was left, the window is out of
-    /// view, or a voice session starts.
+    /// Pauses the film, if one plays: its card or page was left, the window is
+    /// out of view, or a voice session starts.
     pub(crate) fn pause_film(&mut self, cx: &mut Context<Self>) {
         self.set_film_playing(false, cx);
     }
@@ -353,18 +354,67 @@ impl Footplate {
     }
 
     /// Whether `file` is on its way to its first frame.
-    pub(crate) fn film_coming(&self, file: &BlobRef) -> bool {
+    fn film_coming(&self, file: &BlobRef) -> bool {
         (self.film.as_ref()).is_some_and(|f| f.player.is_none() && f.file.hash == file.hash)
     }
 
-    /// The film in the box of its card, where `file` is the one open there:
-    /// its picture and its bar. None while it fills the window.
-    pub(crate) fn film_in_box(
+    /// The box a film stands in, in the frame of a card's pictures, with a
+    /// round Play in its middle: a card's and the Pages pane's, each of which
+    /// gives it its size. A press anywhere in it plays the film there
+    /// ([`Footplate::play_film`]), and the button turns while it is fetched.
+    /// Once it plays, its picture and its bar stand in the box, whose size
+    /// stays.
+    pub(crate) fn film_box(
         &self,
         file: &BlobRef,
         palette: Palette,
         cx: &mut Context<Self>,
-    ) -> Option<Div> {
+    ) -> Stateful<Div> {
+        let hash = file.hash.clone();
+        let fetching =
+            self.copies.get(&hash) == Some(&SavedCopy::Fetching) || self.film_coming(file);
+        let shown = self.film_in_box(file, palette, cx);
+        let room = self.film_room_in_box(file, cx).filter(|_| shown.is_none());
+        let play = || {
+            let file = file.clone();
+            cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.play_film(&file, true, window, cx)
+            })
+        };
+        let button = play_button(format!("ask film play {hash}").into(), fetching).on_click(play());
+        div()
+            .id(SharedString::from(format!("ask film {hash}")))
+            .debug_selector({
+                let hash = hash.clone();
+                move || format!("ask film {hash}")
+            })
+            .rounded(px(RADIUS_CONTROL))
+            .border_1()
+            .border_color(palette.strong)
+            .bg(palette.side)
+            .children(room)
+            .map(|el| match shown {
+                Some(shown) => el.child(div().absolute().inset_0().child(shown)),
+                None => el
+                    .when(!fetching, |el| el.cursor_pointer())
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                    .on_click(play())
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(button),
+                    ),
+            })
+    }
+
+    /// The film in its box, where `file` is the one open there: its picture and
+    /// its bar. None while it fills the window.
+    fn film_in_box(&self, file: &BlobRef, palette: Palette, cx: &mut Context<Self>) -> Option<Div> {
         let film =
             (self.film.as_ref()).filter(|film| film.file.hash == file.hash && !film.fills)?;
         self.film_shown(film, palette, cx)
@@ -432,7 +482,7 @@ impl Footplate {
 
     /// The room a film's picture has, over the bar's: it paints the frame
     /// shown, and keeps the room's size, which the film is decoded to.
-    pub(crate) fn film_room_in_box(
+    fn film_room_in_box(
         &self,
         file: &BlobRef,
         cx: &mut Context<Self>,
@@ -707,9 +757,9 @@ impl Footplate {
 
 #[cfg(all(debug_assertions, unix))]
 impl Footplate {
-    /// The `decide-film-playing` and `decide-film-filled` shots: Play pressed
-    /// on the card's film, which goes on by itself in the box, or fills the
-    /// window and stands at its twelfth second.
+    /// The `decide-film-playing`, `pages-film` and `decide-film-filled` shots:
+    /// Play pressed on the card's or the page's film, which goes on by itself
+    /// in the box, or fills the window and stands at its twelfth second.
     pub(crate) fn shot_film(&mut self, filled: bool, cx: &mut Context<Self>) {
         let (this, handle) = (cx.weak_entity(), self.handle);
         cx.defer(move |cx| {
@@ -750,7 +800,7 @@ impl Footplate {
 }
 
 /// The round Play in the middle of a film, turning while the film comes.
-pub(crate) fn play_button(id: SharedString, coming: bool) -> Button {
+fn play_button(id: SharedString, coming: bool) -> Button {
     let selector = id.to_string();
     Button::new(id)
         .outline()

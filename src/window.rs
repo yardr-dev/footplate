@@ -16728,6 +16728,124 @@ yardr.dev
         });
     }
 
+    /// A published version with no page of HTML shows in the page's place what
+    /// it has: a film before a picture, which plays there, fills the window and
+    /// comes back, and pauses as another version is shown; pictures where it
+    /// has no film; the line where it has neither. One with a page draws the
+    /// page, whatever else it carries.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn a_version_with_no_page_shows_its_film_or_pictures_in_the_pane(cx: &mut TestAppContext) {
+        use crate::film::standin;
+
+        let yard = Yard::start();
+        a_yard_of_jo(&yard);
+        let (film, image) = ("3".repeat(64), fetch::sha256(&png()));
+        let (other, csv, page) = ("4".repeat(64), "12".repeat(32), fetch::sha256(PAGE_HTML));
+        yard.blob(&film, b"a film");
+        yard.blob(&image, &png());
+        yard.blob(&other, &png());
+        yard.blob(&page, PAGE_HTML);
+        let file = |hash: &str, kind: &str, name: &str| json!({"hash": hash, "type": kind, "bytes": 70, "name": name});
+        let cut = file(&film, "video/mp4", "shed.mp4");
+        let still = file(&image, "image/png", "still.png");
+        let sets = [
+            json!([still, cut]),
+            json!([still, file(&other, "image/png", "dusk.png")]),
+            json!([file(&csv, "text/csv", "rows.csv")]),
+            json!([cut, file(&page, "text/html; charset=utf-8", "index.html")]),
+        ];
+        let notes: Vec<_> = (1u64..)
+            .zip(&sets)
+            .map(|(seq, files)| {
+                json!({"seq": seq, "kind": "note", "author": "yardmaster", "text": "a round",
+                       "at": "2026-12-01T09:30:00Z", "files": files})
+            })
+            .collect();
+        yard.answer("Pages", &page_rows());
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "pg-new",
+            &json!({"result": {"id": "pg-new", "title": "The film", "stage": "published",
+                "status": "open", "notes": notes}})
+            .to_string(),
+        );
+        let (web, seen) = proved_web();
+        let (view, cx) = pages_drawn_by(&yard, web, cx);
+        let dir = tempfile::tempdir().unwrap();
+        let tools = standin::make(dir.path(), 60);
+        let start = Instant::now();
+        view.update(cx, |v, _| {
+            let tools = tools.clone();
+            v.means.films = Rc::new(move || Some(tools.clone()));
+            v.means.now = Rc::new(move || start);
+            v.means.hidden = Rc::new(|| false);
+        });
+        let (film_box, play) = (format!("ask film {film}"), format!("ask film play {film}"));
+
+        // The last version has a page and a film: the page is drawn.
+        wait(cx, "the page drawn", |cx| drawn(cx, "page web"));
+        assert!(!drawn(cx, &film_box));
+
+        // Another file alone has the line, and no box.
+        cx.simulate_keystrokes("[");
+        assert!(drawn(cx, "page no page"));
+        assert!(!drawn(cx, "page web") && !drawn(cx, "page pictures") && !drawn(cx, &film_box));
+
+        // Pictures alone all stand in the pane, in the files' order, and a
+        // press on one opens it full size.
+        cx.simulate_keystrokes("[");
+        let (first, second) = (format!("image open {image}"), format!("image open {other}"));
+        wait(cx, "the pictures", |cx| {
+            drawn(cx, &first) && drawn(cx, &second)
+        });
+        let column = bounds_of(cx, "page pictures");
+        assert!(bounds_of(cx, &first).top() >= column.top());
+        assert!(bounds_of(cx, &first).bottom() <= bounds_of(cx, &second).top());
+        assert!(!drawn(cx, "page no page"));
+        click_on(cx, &first);
+        assert!(view.read_with(cx, |v, _| v.image_open.is_some()));
+        cx.simulate_keystrokes("escape");
+
+        // A film and a picture: the film's box has the page's place, between
+        // the head and the foot, and nothing plays before a press.
+        cx.simulate_keystrokes("[");
+        let frame = bounds_of(cx, &film_box);
+        assert!(!drawn(cx, "page pictures") && !drawn(cx, "film bar"));
+        assert!(frame.top() >= bounds_of(cx, "page head").bottom());
+        assert!(frame.bottom() <= bounds_of(cx, "page foot").top());
+        assert!(frame.size.height > px(200.), "{frame:?}");
+        click_on(cx, &play);
+        wait_reread(cx, "the bar", |cx| drawn(cx, "film bar"));
+        assert!(!drawn(cx, "film layer"));
+        assert_eq!(bounds_of(cx, &film_box), frame);
+        let bar = bounds_of(cx, "film bar");
+        assert!(bar.top() > frame.top() && bar.bottom() <= frame.bottom());
+        assert!(view.read_with(cx, |v, _| v.film_plays()));
+
+        // It fills the window and comes back to the same box, the same film.
+        click_on(cx, "film fill");
+        assert!(drawn(cx, "film layer"));
+        cx.simulate_keystrokes("escape");
+        assert!(!drawn(cx, "film layer"));
+        assert!(view.read_with(cx, |v, _| v.pages_shown()));
+        assert_eq!(bounds_of(cx, "film bar"), bar);
+        assert_eq!(standin::runs(&tools).len(), 1, "it is the same film");
+        assert!(view.read_with(cx, |v, _| v.film_plays()));
+
+        // Another version shown pauses it, and back it stands in its box.
+        cx.simulate_keystrokes("]");
+        wait_reread(cx, "the film paused", |cx| {
+            !view.read_with(cx, |v, _| v.film_plays())
+        });
+        cx.simulate_keystrokes("[");
+        assert!(drawn(cx, "film bar"));
+        assert!(!view.read_with(cx, |v, _| v.film_plays()));
+        // The film went into no web view: the one made was the page's.
+        assert_eq!(seen.made.borrow().as_slice(), [PAGE_HTML.to_vec()]);
+    }
+
     /// A note's film has Play, with no web view: it is saved as Save saves
     /// it and opened in the system's player, once fetched and once written
     /// for as long as the copy stands, and only ever under a name that ends

@@ -274,7 +274,7 @@ The window, its state and the yard:
     kept in the secret field and `secret_typed` alone (the call hands it
     back, `give_kept`), never the line, and leaving the card forgets it.
     An ask's own files stand where `model::ask_file_places` says: films
-    (`ask_film`, a `FilmBox`, whose Play is `film.rs`'s `play_film`), then pictures, over
+    (`ask_film`, `film.rs`'s `film_box` at the size `FilmBox` gives it), then pictures, over
     the question, and the rest under the context.
     A run ask's block is its command, its help line and, behind one tap,
     each file the ask carries (`run.files`), under its name. A card's
@@ -574,8 +574,8 @@ The window, its state and the yard:
     what it sends is `src/feedback.rs`'s.
   - `src/window/film.rs`: a film played in the window over `src/film.rs`'s
     `Player`: `Footplate::film` (a `FilmOpen`), one at a time. `play_film` is
-    the one door: a card's box (`boxed`) or a file's row, which fills the
-    window; where `Means::films` finds no ffmpeg, or the film cannot be read,
+    the one door: a box (`film_box`, a card's or the Pages pane's: `boxed`) or a
+    file's row, which fills the window; where `Means::films` finds no ffmpeg, or the film cannot be read,
     `open_file` has it and `film_said` keeps why (`film_why`, the line under
     it). `film_shown` is the picture over its bar (`film_bar`, `film_line`),
     drawn in the box (`film_in_box`) or over the window (`film_layer`, keys
@@ -707,7 +707,10 @@ The window, its state and the yard:
     pointer and wheel by `page_pointer`; the element tracks `Pages::focus`,
     whose focus and blur tell the page, and hands it the keys left over after
     the window's bindings, which answer in `keys::PAGE_WEB_CONTEXT` while it
-    is focused), "The page stopped." with Reload (`reload_page`), and the foot
+    is focused), or for a version with no page of HTML what `in_place` finds
+    among its files (the first film in `film.rs`'s `film_box`, else its pictures
+    in a column that scrolls, else a line), "The page stopped." with Reload
+    (`reload_page`), and the foot
     (`page_foot`: the comments and the version's files folded, the note box,
     the keys of `keys::PAGES_CONTEXT`). The view is a `Drawn` (the Mac's or
     Windows' `WebView`, Linux's `Painted`, or a test's stand-in) in

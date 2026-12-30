@@ -15,7 +15,9 @@
 //! draws in its rectangle, so it is hidden (not unloaded) while a layer of
 //! the window's, another sheet, or a hidden window stands. A page that asks
 //! to open an address is refused, and the head says so with Open in browser,
-//! which takes a press only once the address has stood a second.
+//! which takes a press only once the address has stood a second. A version
+//! with no page of HTML shows there what it has: its film, which plays in the
+//! window and never in the web view, or its pictures ([`in_place`]).
 //!
 //! Elsewhere (Linux, Windows, a Mac whose build is not proved) a version's
 //! page opens in the browser on the yard's web view, and only where the
@@ -137,6 +139,28 @@ const COMMENT_ON: f32 = 20.;
 /// The least it takes: in the narrowest pane the count beside it wraps under
 /// it.
 const COMMENT_ON_LEAST: f32 = 8.;
+
+/// What stands in the page's place for a version with no page of HTML.
+#[derive(Debug, PartialEq)]
+pub(crate) enum InPlace<'a> {
+    Film(&'a BlobRef),
+    Pictures(Vec<&'a BlobRef>),
+    Nothing,
+}
+
+/// What a version with no page of HTML shows of its `files` in the page's
+/// place: its first film, else all its pictures, of those the yard took.
+pub(crate) fn in_place(files: &[BlobRef]) -> InPlace<'_> {
+    let taken = || files.iter().filter(|file| file.not_taken.is_empty());
+    if let Some(film) = taken().find(|file| model::is_film(file)) {
+        return InPlace::Film(film);
+    }
+    let pictures: Vec<_> = taken().filter(|file| model::is_image(file)).collect();
+    match pictures.is_empty() {
+        true => InPlace::Nothing,
+        false => InPlace::Pictures(pictures),
+    }
+}
 
 /// How many of a page's `count` versions the head holds as buttons in a
 /// pane `pane` pixels wide at the text size `rem`, the newest, and whether
@@ -1974,9 +1998,10 @@ impl Footplate {
     /// The page drawn in the web view (design footplate-yk75, section 3.5):
     /// the head (title over whom it is for, `shared` and where it came
     /// from, the versions at its right), the line of an address the page
-    /// asked to open where it asked, the page filling the pane, and the
-    /// foot: the comments and the version's words and files folded to
-    /// their counts, the note box, and the keys.
+    /// asked to open where it asked, the page filling the pane (or what a
+    /// version with none has, [`in_place`]), and the foot: the comments and
+    /// the version's words and files folded to their counts, the note box,
+    /// and the keys.
     fn page_drawn(
         &self,
         page: &Bead,
@@ -2221,16 +2246,47 @@ impl Footplate {
             live.view.as_ref().err().filter(|_| here).cloned()
         });
         let body = match (file, key, &self.pages.bytes) {
-            (None, _, _) if shown.is_none() => place.child(quiet(
-                "page no version",
-                "no version is published yet".to_string(),
-                palette,
-            )),
-            (None, _, _) => place.child(quiet(
-                "page no page",
-                "this version has no page; its files are below".to_string(),
-                palette,
-            )),
+            (None, _, _) => match shown.map(|(_, note)| in_place(&note.files)) {
+                None => place.child(quiet(
+                    "page no version",
+                    "no version is published yet".to_string(),
+                    palette,
+                )),
+                Some(InPlace::Film(film)) => place
+                    .child(
+                        self.film_box(film, palette, cx)
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .overflow_hidden(),
+                    )
+                    .children(self.film_why(film, palette).map(|why| why.flex_none())),
+                Some(InPlace::Pictures(pictures)) => {
+                    // Named by the version, so that another starts at its top.
+                    let mut column = div()
+                        .id(SharedString::from(format!(
+                            "page pictures {} {picked:?}",
+                            page.id
+                        )))
+                        .debug_selector(|| "page pictures".to_string())
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .gap_3();
+                    for file in pictures {
+                        column = column.child(self.picture(file, false, false, palette, cx));
+                    }
+                    place.child(column)
+                }
+                Some(InPlace::Nothing) => place.child(quiet(
+                    "page no page",
+                    "this version has no page; its files are below".to_string(),
+                    palette,
+                )),
+            },
             (_, _, _) if self.pages.stopped => place
                 .debug_selector(|| "page stopped".to_string())
                 .items_start()
@@ -2910,9 +2966,9 @@ fn comment_rows(page: &Bead, palette: Palette) -> Vec<Div> {
 
 /// What the Pages shots pose the engine as, on any system: a Mac's WebKit
 /// not proved for the deck's row, and for Linux's own check the build being
-/// checked, or a check that could not run until the computer restarts.
-/// None for any other shot. A debug build's
-/// alone.
+/// checked, or a check that could not run until the computer restarts. The
+/// film's and the pictures' version has no page, so their engine is proved
+/// and draws none. None for any other shot. A debug build's alone.
 #[cfg(all(debug_assertions, not(test)))]
 pub(crate) fn shot_engine() -> Option<Engine> {
     match std::env::var("FOOTPLATE_SHOT").as_deref() {
@@ -2923,6 +2979,9 @@ pub(crate) fn shot_engine() -> Option<Engine> {
             "2.54.6".into(),
             crate::wpe::Blocked::Restart,
         ))),
+        Ok("pages-film" | "pages-pictures") => Some(Engine::Proved(Rc::new(|_, _, _, _| {
+            Err("this shot draws no page".to_string())
+        }))),
         _ => None,
     }
 }
@@ -2935,7 +2994,8 @@ fn shot_view_as() -> Option<String> {
     match std::env::var("FOOTPLATE_SHOT").as_deref() {
         Ok(
             "pages" | "pages-crew" | "pages-deck" | "pages-comment-on" | "pages-preedit"
-            | "pages-checking" | "pages-check-failed" | "pages-reading",
+            | "pages-checking" | "pages-check-failed" | "pages-reading" | "pages-film"
+            | "pages-pictures",
         ) => Some("jo".to_string()),
         Ok("pages-held") => Some("mckean".to_string()),
         _ => None,
@@ -3332,6 +3392,28 @@ mod tests {
         let seqs = |notes: Vec<&BeadNote>| notes.iter().map(|n| n.seq).collect::<Vec<_>>();
         assert_eq!(seqs(versions(&page)), [1, 3]);
         assert_eq!(seqs(comments(&page)), [2]);
+    }
+
+    #[test]
+    fn a_version_with_no_page_shows_its_film_or_else_its_pictures() {
+        let file = |kind: &str, name: &str| BlobRef {
+            kind: kind.into(),
+            name: name.into(),
+            ..BlobRef::default()
+        };
+        let refused = |kind: &str| BlobRef {
+            not_taken: "over the yard's limit".into(),
+            ..file(kind, "refused")
+        };
+        let (one, two) = (file("image/png", "1.png"), file("image/jpeg", "2.jpg"));
+        let (cut, still) = (file("video/mp4", "a.mp4"), file("video/mp4", "b.mp4"));
+        let csv = file("text/csv", "rows.csv");
+        let files = [one.clone(), refused("video/mp4"), cut.clone(), still];
+        assert_eq!(in_place(&files), InPlace::Film(&cut));
+        let files = [two.clone(), refused("video/mp4"), csv.clone(), one.clone()];
+        assert_eq!(in_place(&files), InPlace::Pictures(vec![&two, &one]));
+        assert_eq!(in_place(&[csv, refused("image/png")]), InPlace::Nothing);
+        assert_eq!(in_place(&[]), InPlace::Nothing);
     }
 
     #[test]

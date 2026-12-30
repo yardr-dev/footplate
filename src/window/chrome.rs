@@ -1813,7 +1813,7 @@ impl Footplate {
                     }
                     #[cfg(all(debug_assertions, unix))]
                     match std::env::var("FOOTPLATE_SHOT").as_deref() {
-                        Ok("decide-film-playing") => self.shot_film(false, cx),
+                        Ok("decide-film-playing" | "pages-film") => self.shot_film(false, cx),
                         Ok("decide-film-filled") => self.shot_film(true, cx),
                         _ => {}
                     }
@@ -2015,7 +2015,7 @@ impl Footplate {
                             "pages" | "pages-crew" | "pages-held" | "pages-edge" | "pages-deck"
                             | "pages-comment-on" | "pages-preedit" | "pages-checking"
                             | "pages-check-failed" | "pages-reading" | "pages-links"
-                            | "pages-link-form",
+                            | "pages-link-form" | "pages-film" | "pages-pictures",
                         ) => {
                             self.pages.open = true;
                             // Drawn only where the shot's yard answers for
@@ -9387,6 +9387,8 @@ fn shot_view() -> Option<Reach> {
         | Ok("pages-checking")
         | Ok("pages-check-failed")
         | Ok("pages-reading")
+        | Ok("pages-film")
+        | Ok("pages-pictures")
         | Ok("mail")
         | Ok("mail-files")
         | Ok("image")

@@ -1712,18 +1712,19 @@ default routes in [Config](#config)'s Routing.
 ## Films
 
 A film, an MP4 that came with an ask, a note or a mail, plays inside the
-window. On a card it plays in its box, whose size stays. On a file's row
-**Play** opens it over the whole window. A press on the film pauses it and
-plays it again. The bar under it has Play or Pause, the place and the length,
+window. On a card it plays in its box, whose size stays. A published version
+that is a film plays in the pane the same way, where the window draws pages
+([Pages](#pages)). On a file's row **Play** opens it over the whole window. A
+press on the film pauses it and plays it again. The bar under it has Play or Pause, the place and the length,
 a line to press or drag for another place, the sound on or off, and a button
 that fills the window with the film, on black, with the same bar. It is the
 same film there, at the same place: `space` plays and pauses it, and `esc` or
-the button returns to the card when opened from a card, or closes it when
-opened from a note or mail row. At its end it stands on its last picture, and
+the button returns to the card or the pane when opened from there, or closes it
+when opened from a note or mail row. At its end it stands on its last picture, and
 Play starts it over.
 
 One film plays at a time: another's Play ends it. It pauses when you leave its
-card, when the window is hidden or minimized, and when a voice session
+card or its version, when the window is hidden or minimized, and when a voice session
 starts.
 
 Footplate plays films with the system's own `ffmpeg` and `ffprobe`, which it
@@ -1829,8 +1830,11 @@ page's owner and for a reader it is shared with. The pane is then three parts:
   (`Ctrl+O` on Linux and Windows); a reader it is shared with has neither
   the button nor the key.
 - **The page**, filling the pane between head and foot: `reading…` while its
-  bytes are read, and a version with no page says so there. Another version,
-  or another page, is drawn afresh: nothing carries from one to the next.
+  bytes are read. A version with no page of HTML shows what it has there
+  instead: its first film, with Play in its middle, or else all its pictures,
+  one under the other, each of which a press opens full size. One with neither
+  says that it has no page. Another version, or another page, is drawn afresh:
+  nothing carries from one to the next.
 - **The foot**: **Comments (n)** and the version's words and files (`v3's
   words · its files (2)`) folded to their counts, either opening upward over
   them as the page shrinks (`c` and `f`), the note box always shown, and the

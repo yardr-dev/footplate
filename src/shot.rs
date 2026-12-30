@@ -118,6 +118,8 @@ pub const STATES: &[&str] = &[
     "pages-checking",
     "pages-check-failed",
     "pages-reading",
+    "pages-film",
+    "pages-pictures",
     "yard-telemetry-off",
     "yard-telemetry-reading",
     "yard-start-at-login",
@@ -511,7 +513,7 @@ pub(crate) fn pictures() -> Vec<BlobRef> {
     .collect()
 }
 
-/// The film of `decide-film`, as its card names it.
+/// The film of `decide-film` and `pages-film`, as its card or page names it.
 pub fn film() -> crate::api::BlobRef {
     crate::api::BlobRef {
         hash: FILM_HASH.into(),
@@ -752,6 +754,23 @@ fn shot_page(state: &str, page: &[u8]) -> String {
         comment["on"] = json!({"hash": "cd".repeat(32), "id": "signup-b",
             "heading": "B: two steps", "version": 1});
     }
+    let png = |hash: &str, name: &str| json!({"hash": hash, "type": "image/png", "bytes": IMAGE.len(), "name": name});
+    // The film's and the pictures' versions have no page of HTML.
+    let files = match state {
+        "pages-film" => json!([
+            {"hash": FILM_HASH, "type": "video/mp4", "bytes": 7235174, "name": "new-shed-cut-2.mp4"},
+            png(IMAGE_HASH, "week.png"),
+        ]),
+        "pages-pictures" => pictures()[..2]
+            .iter()
+            .map(|file| png(&file.hash, &file.name))
+            .collect(),
+        _ => json!([
+            current,
+            png(IMAGE_HASH, "week.png"),
+            {"hash": "12".repeat(32), "type": "text/csv", "bytes": 2048, "name": "landings.csv"}
+        ]),
+    };
     json!({"result": {
         "id": "pg-weekly", "title": "Weekly summary", "stage": "published", "status": "open",
         "page_from": "footplate-1wmf",
@@ -761,11 +780,7 @@ fn shot_page(state: &str, page: &[u8]) -> String {
             comment,
             {"seq": 6, "kind": "note", "author": "yardmaster",
              "text": "With the landing times, and the chart of the week.",
-             "at": "2026-12-10T16:05:00Z", "files": [
-                current,
-                {"hash": IMAGE_HASH, "type": "image/png", "bytes": IMAGE.len(), "name": "week.png"},
-                {"hash": "12".repeat(32), "type": "text/csv", "bytes": 2048, "name": "landings.csv"}
-             ]}
+             "at": "2026-12-10T16:05:00Z", "files": files}
         ]
     }})
     .to_string()
@@ -3537,6 +3552,8 @@ fn populate_state(yard: &Yard, state: &str) {
             | "pages-checking"
             | "pages-check-failed"
             | "pages-reading"
+            | "pages-film"
+            | "pages-pictures"
     ) {
         pages_shot(yard, state);
     }
@@ -3562,6 +3579,8 @@ fn populate_state(yard: &Yard, state: &str) {
         | "pages-checking"
         | "pages-check-failed"
         | "pages-reading"
+        | "pages-film"
+        | "pages-pictures"
         | "settings"
         | "settings-appearance"
         | "settings-catalog-missing"
@@ -4085,11 +4104,20 @@ fn lines_view_shot(yard: &Yard, state: &str) {
 /// held (`pages::shot_view_as`). Through the edge the shown page has its
 /// host, where Open goes.
 /// The preedit shot's current version is a page with a text field in
-/// place of the script test, where an input method's text stands.
+/// place of the script test, where an input method's text stands. The
+/// film's and the pictures' have no page: a film, or two pictures.
 fn pages_shot(yard: &Yard, state: &str) {
     let html = shot_page_html(state);
     yard.blob(IMAGE_HASH, IMAGE);
     yard.blob(&crate::fetch::sha256(html), html);
+    if state == "pages-film" && !cfg!(test) {
+        yard.blob(FILM_HASH, &made_film());
+    }
+    if state == "pages-pictures" {
+        for (n, picture) in (0u8..2).zip(pictures()) {
+            yard.blob(&picture.hash, &shot_layout(n, 4));
+        }
+    }
     yard.answer("Pages", &shot_page_rows(state));
     yard.answer_for("Bead", "bead", "pg-weekly", &shot_page(state, html));
 }
@@ -9196,6 +9224,8 @@ mod tests {
                 | "pages-checking"
                 | "pages-check-failed"
                 | "pages-reading"
+                | "pages-film"
+                | "pages-pictures"
                 | "settings"
                 | "settings-appearance"
                 | "settings-catalog-missing"

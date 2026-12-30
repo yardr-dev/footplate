@@ -41,7 +41,6 @@ use super::ask::{
 };
 use super::bead::{Thread, bead_unread, composer_words};
 use super::expanded_text_key;
-use super::film::play_button;
 use super::hold::HeldSend;
 use super::keys::APPROVE_KEY;
 use super::metrics::{
@@ -50,7 +49,7 @@ use super::metrics::{
     ROW_MARK, THREAD_PIC_H, THREAD_PIC_W,
 };
 use super::providers::waiting;
-use super::rail::{AskText, Picture, SavedCopy, UnsentNote, post_note};
+use super::rail::{AskText, Picture, UnsentNote, post_note};
 use super::state::{Adding, ApprovalPairing};
 use super::ui::{
     input as kit_input, keys_row, kit_link, outcome_glyph, send_held, set_input_masked,
@@ -3786,54 +3785,12 @@ impl Footplate {
         }
     }
 
-    /// An ask's film: a box in the frame of its pictures, as wide as the
-    /// card or the lever it stands in ([`FilmBox`]), with a round Play in its
-    /// middle, and under it the film's name and size with Save. A press
-    /// anywhere in the box plays the film there ([`Footplate::play_film`]), and
-    /// the button turns while it is fetched. Once it plays, its picture and
-    /// its bar stand in the box, whose size stays. No press on any of it goes
-    /// further: inside a lever it picks nothing.
+    /// An ask's film: its box ([`Footplate::film_box`]), as wide as the card
+    /// or the lever it stands in ([`FilmBox`]), and under it the film's name
+    /// and size with Save. No press on any of it goes further: inside a lever
+    /// it picks nothing.
     fn ask_film(&self, file: &BlobRef, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         let hash = file.hash.clone();
-        let fetching =
-            self.copies.get(&hash) == Some(&SavedCopy::Fetching) || self.film_coming(file);
-        let shown = self.film_in_box(file, palette, cx);
-        let room = self.film_room_in_box(file, cx).filter(|_| shown.is_none());
-        let play = || {
-            let file = file.clone();
-            cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
-                this.play_film(&file, true, window, cx)
-            })
-        };
-        let button = play_button(format!("ask film play {hash}").into(), fetching).on_click(play());
-        let frame = div()
-            .id(SharedString::from(format!("ask film {hash}")))
-            .debug_selector({
-                let hash = hash.clone();
-                move || format!("ask film {hash}")
-            })
-            .rounded(px(RADIUS_CONTROL))
-            .border_1()
-            .border_color(palette.strong)
-            .bg(palette.side)
-            .children(room)
-            .map(|el| match shown {
-                Some(shown) => el.child(div().absolute().inset_0().child(shown)),
-                None => el
-                    .when(!fetching, |el| el.cursor_pointer())
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                    .on_click(play())
-                    .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(button),
-                    ),
-            });
         let label = format!("{}, {}", ask_file_name(file), model::size(file.bytes));
         let save = self
             .save_link("file", file, cx)
@@ -3845,7 +3802,7 @@ impl Footplate {
             .flex_col()
             .gap_1()
             .min_w_0()
-            .child(FilmBox(frame))
+            .child(FilmBox(self.film_box(file, palette, cx)))
             .child(
                 div()
                     .flex()

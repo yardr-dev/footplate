@@ -663,7 +663,11 @@ made on that frame in version 1, with the choice list open over the page),
 as Linux's while footplate checks its WPE build, and where the check could not
 run until the computer restarts, its page with a host as in `pages-edge`: the
 sentence over Open), `pages-reading` (the `pages` page asked for and not
-answered: the turning mark beside `reading…`),
+answered: the turning mark beside `reading…`), `pages-film` (the `pages` page
+whose current version is a film and a picture, with no page of HTML: the film
+playing in the pane, made as `decide-film-playing`'s is) and `pages-pictures`
+(the same with two pictures and no film), both with the engine posed as proved
+on any system,
 `stopped` (the head with a stopped
 yard), `far` (a yard at an address, away), `settings` (the settings
 on each of their sections: `settings` is this window, and

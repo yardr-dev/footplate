@@ -134,7 +134,9 @@ and the frame stay in pixels.
   the width. In its middle stands a round outline button of 64
   (`ASK_FILM_PLAY`) with the kit's Play, and under it in the meta role the
   name, the size and Save, and in the faint colour, where the film went to the
-  system's player, why.
+  system's player, why. A published version's film stands in the same frame,
+  in all of the room a page has in the Pages pane, with only that last line
+  under it: its name and Save are in the pane's foot.
 - A film that plays stands in that same box, on black, over a bar of 40
   (`FILM_BAR`) in the side ground: outline buttons of 32 (`FILM_CONTROL`), the
   place and the length in the meta role at one width, and a line of 4

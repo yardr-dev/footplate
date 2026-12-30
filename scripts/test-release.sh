@@ -5,7 +5,8 @@
 # and Apple do: the apps signed ad hoc and the disk images not signed with
 # neither signing variable set, both signed, notarized and stapled with both,
 # refused with one. The Linux archive's launcher is the repository's own, run
-# as a desktop runs it; and every archive is listed as it ships, a yardr in
+# as a desktop runs it; the Mac's app carries LICENSE and NOTICE, in place
+# when it is signed; and every archive is listed as it ships, a yardr in
 # the zip, the image, the Linux archive or the Windows zip refused. The Windows
 # zip comes from the run of the Windows workflow for the commit, against a
 # stand-in for gh. A run that succeeded gives it, a run that is going is waited
@@ -61,8 +62,9 @@ make_checkout() {
     cp "$bundle" "$1/scripts/bundle-mac.sh"
     chmod +x "$1/scripts/release.sh" "$1/scripts/bundle-mac.sh"
     printf '[package]\nname = "footplate"\nversion = "%s"\n' "$2" > "$1/Cargo.toml"
-    # What a Linux archive holds beside the binary: the launcher is the
-    # repository's own, and the icon only stands in for the icon.
+    # What a Linux archive holds beside the binary (the license and notices
+    # go into the Mac's app too): the launcher is the repository's own, and the
+    # icon only stands in for the icon.
     for f in README.md LICENSE NOTICE; do
         echo "$f" > "$1/$f"
     done
@@ -358,7 +360,9 @@ case " $* " in
             echo 'signature: sealed' >>"$last"
         else
             mkdir -p "$last/Contents/_CodeSignature"
-            echo sealed >"$last/Contents/_CodeSignature/CodeResources"
+            # As the real one's does, the seal lists the resources there are
+            # at the signing, so that one put in after it is not in the list.
+            ls "$last/Contents/Resources" >"$last/Contents/_CodeSignature/CodeResources" 2>/dev/null || :
         fi
         ;;
 esac
@@ -686,6 +690,14 @@ in_zip() {
     tar -tf "$1" | grep -q -x "Footplate.app/$2"
 }
 
+# zip_holds_texts <zip>: the app that was zipped carries the license and the
+# notices.
+zip_holds_texts() {
+    for text in LICENSE NOTICE; do
+        in_zip "$1" "Contents/Resources/$text" || fail "$name: no $text in $1"
+    done
+}
+
 # in_dmg <dmg> <line>: whether the image's manifest holds the line, which
 # names a member, or what was done to the image, or how it was made.
 in_dmg() {
@@ -756,11 +768,13 @@ entitled_apps() {
 
 # image_holds <dmg>: the image is the one a drag installs from, made as a
 # compressed read-only HFS+ volume named for the app, which holds the signed
-# app and the link to /Applications to drag it onto.
+# app, with its license and notices, and the link to /Applications to drag it
+# onto.
 image_holds() {
     [ -f "$1" ] || fail "$name: no image $1 in the out dir"
     for held in 'volname: Footplate' 'fs: HFS+' 'format: UDZO' Footplate.app \
-        Footplate.app/Contents/_CodeSignature/CodeResources 'Applications -> /Applications'; do
+        Footplate.app/Contents/_CodeSignature/CodeResources Footplate.app/Contents/Resources/LICENSE \
+        Footplate.app/Contents/Resources/NOTICE 'Applications -> /Applications'; do
         in_dmg "$1" "$held" || fail "$name: the image $1 does not hold [$held]: $(cat "$1")"
     done
 }
@@ -931,6 +945,7 @@ for arch in arm64 amd64; do
     dmg=$out/Footplate_0.3.0_darwin_$arch.dmg
     in_zip "$zip" Contents/_CodeSignature/CodeResources || fail "adhoc: the $arch zip holds no signature"
     ! in_zip "$zip" Contents/CodeResources || fail "adhoc: the $arch zip holds a ticket"
+    zip_holds_texts "$zip"
     want_line "^hdiutil create -volname Footplate -srcfolder /.*/mac-$arch -fs HFS\+ -format UDZO /.*/Footplate_0\.3\.0_darwin_$arch\.dmg\$"
     image_holds "$dmg"
     ! in_dmg "$dmg" Footplate.app/Contents/CodeResources || fail "adhoc: the $arch image holds a ticket"
@@ -1012,6 +1027,7 @@ for arch in arm64 amd64; do
     dmg=$out/Footplate_0.3.0_darwin_$arch.dmg
     in_zip "$zip" Contents/_CodeSignature/CodeResources || fail "signed: the $arch zip holds no signature"
     in_zip "$zip" Contents/CodeResources || fail "signed: the $arch zip holds no ticket"
+    zip_holds_texts "$zip"
     want_line "^hdiutil create -volname Footplate -srcfolder /.*/mac-$arch -fs HFS\+ -format UDZO /.*/Footplate_0\.3\.0_darwin_$arch\.dmg\$"
     want_line "^codesign --force --sign $signer_re --timestamp /.*/Footplate_0\.3\.0_darwin_$arch\.dmg\$"
     want_line "^codesign --verify --strict /.*/Footplate_0\.3\.0_darwin_$arch\.dmg\$"
@@ -1329,6 +1345,16 @@ bundle_asks_for_the_microphone() {
     [ -z "$(find "$tmp/$name/Footplate.app" -name '*.entitlements')" ] ||
         fail "$name: the entitlements are in the bundle"
 }
+# The bundle bundle_run made carries the checkout's license and notices, each
+# byte for byte, and both were in it when it was signed.
+bundle_carries_the_texts() {
+    for text in LICENSE NOTICE; do
+        cmp -s "$tmp/$name/$text" "$tmp/$name/Footplate.app/Contents/Resources/$text" ||
+            fail "$name: the app's $text is not the checkout's"
+        grep -q -x "$text" "$tmp/$name/Footplate.app/Contents/_CodeSignature/CodeResources" ||
+            fail "$name: $text was not in the app when it was signed"
+    done
+}
 # The icon of the bundle takes the small mark's own picture at 16 and 32
 # pixels, which is for 16 points, for 16 points at twice the pixels and for
 # 32 points, and the master scaled to every size from 64 pixels up: the ten
@@ -1356,6 +1382,7 @@ want_line "^codesign --force $entitled --sign - /.*/Footplate\\.app\$"
 entitled_apps 1
 bundle_asks_for_the_microphone
 bundle_icon_sizes
+bundle_carries_the_texts
 lack "--options"
 bundle_run signed "$signer"
 [ "$(steps)" = "$(printf 'codesign sign\ncodesign verify')" ] || fail "$name: the calls were: $(cat "$calls")"
@@ -1364,6 +1391,7 @@ want "codesign --verify --strict /"
 entitled_apps 1
 bundle_asks_for_the_microphone
 bundle_icon_sizes
+bundle_carries_the_texts
 lack "xcrun"
 
 # A view is signed by hand. Even with both variables set a dry run

@@ -45,6 +45,10 @@ fi
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$app/Contents/MacOS/footplate"
+# The license and the notices go with every copy of the program, which the MIT
+# parts built into it ask for (NOTICE). In before the signing, which seals what
+# is in the app, so that a file added after it would break it.
+cp LICENSE NOTICE "$app/Contents/Resources/"
 
 # What is made on the way and stays out of the bundle: the icon's sizes, and
 # the entitlements the signature carries.

@@ -95,11 +95,13 @@ an icns:
     cargo build --release && scripts/bundle-mac.sh
 
 That is the whole of it. `target/Footplate.app` runs on a double-click and
-can be moved to `/Applications`. It is signed ad hoc, with no identity, so
-that its signature carries the bundle's id, which macOS files an
-application's [notifications](window.md#notifications) under; it is not notarized,
-so it is for the Mac that built it. The script needs `sips` and `iconutil`, which
-macOS has, and says so on another system.
+can be moved to `/Applications`. It carries the repository's LICENSE and
+NOTICE in `Contents/Resources`, so a release's zip and disk images have them
+too. It is signed ad hoc, with no identity, so that its signature carries the
+bundle's id, which macOS files an application's
+[notifications](window.md#notifications) under; it is not notarized, so it is
+for the Mac that built it. The script needs `sips` and `iconutil`, which macOS
+has, and says so on another system.
 
 With `FOOTPLATE_RELEASE_SIGN_IDENTITY` set to the name of a "Developer ID
 Application" identity of the keychain, the script signs the bundle with it

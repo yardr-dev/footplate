@@ -171,6 +171,21 @@ pinned by `rust-toolchain.toml`, then runs `cargo build --locked` and
 `cargo test --locked`. Like the Windows run below, it runs on no push and builds
 gpui's whole tree each time. It leaves no artifact.
 
+`footplate --view-draw` runs a person's JavaScript, so its cage is proved on
+the release build after a change to it. On a Mac:
+
+    cargo build --release --locked
+    python3 scripts/test-view-cage-mac.py --own target/release/footplate
+
+On x86_64 Linux, `scripts/proof-view-linux.sh --own <footplate>` in a Debian 13
+container, which emulation on the yard's Mac cannot do:
+
+    gh workflow run linux.yml --ref <branch> -f view_draw=true
+
+The run keeps the program and the proof's output as its `view-draw-linux`
+artifact. Both proofs look at the child from outside: what the kernel says it
+may open, reach and start on a Mac, its root, network and namespaces on Linux.
+
 The Windows zip is not built on the Mac. A release build of gpui compiles its
 shaders with `fxc.exe` of the Windows SDK, which a Mac does not have. The
 `release` job of `.github/workflows/windows.yml` builds the zip on a

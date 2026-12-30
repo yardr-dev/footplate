@@ -2,7 +2,13 @@
 """Pass footplate, signalbox-view and its assets directory. For the kernel
 record run /usr/bin/log stream --predicate 'sender=="Sandbox"' alongside
 and match render(pid) to the host's pre-request checks.
+
+    scripts/test-view-cage-mac.py --own <footplate>
+
+takes the program alone and proves the cage of footplate's own engine for a
+person's script (--view-draw). Pass the release build.
 """
+import ctypes
 import fcntl
 import json
 import os
@@ -14,9 +20,128 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
+
+sys.dont_write_bytecode = True
+import view_draw_proof as own
+
+home = pwd.getpwuid(os.getuid()).pw_dir
+
+
+def denials(pid):
+    """What the kernel says of a process: 1 is held, or denied."""
+    check = ctypes.CDLL(None).sandbox_check
+    # Only the fixed arguments: the path after them is variadic.
+    check.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
+    asked = {"sandboxed": check(pid, None, 0),
+             "network-outbound": check(pid, b"network-outbound", 0),
+             "process-fork": check(pid, b"process-fork", 0)}
+    for operation, path in [("file-read-data", home), ("file-read-data", home + "/Library"),
+                            ("file-read-data", "/etc/hosts"), ("file-write-data", "/private/tmp"),
+                            ("process-exec*", "/bin/echo")]:
+        asked[f"{operation} {path}"] = check(pid, operation.encode(), 1,
+                                             ctypes.c_char_p(path.encode()))
+    return asked
+
+
+def held(process, pid):
+    until = time.monotonic() + own.WAIT
+    while denials(pid)["sandboxed"] != 1:
+        assert process.poll() is None and time.monotonic() < until, "never held"
+        time.sleep(0.01)
+    asked = denials(pid)
+    assert set(asked.values()) == {1}, asked
+    # The descriptors it still has, each as lsof names it.
+    listed = subprocess.run(["/usr/sbin/lsof", "-a", "-p", str(pid), "-d", "0-9999", "-Ff"],
+                            capture_output=True, text=True, timeout=own.WAIT).stdout.split()
+    files = [word for word in listed if word.startswith("f")]
+    assert files == ["f0", "f1", "f2"], files
+    return ", ".join(asked) + "; open files 0, 1, 2"
+
+
+def child_of(pid):
+    out = subprocess.run(["/usr/bin/pgrep", "-P", str(pid)], capture_output=True, text=True,
+                         timeout=own.WAIT).stdout.split()
+    assert len(out) == 1, out
+    return int(out[0])
+
+
+# Stands in the host's way: what it starts as its child is this instead,
+# which is not held, says that it is by closing the status pipe (and the pipe
+# that tells Rust of an exec), and notes every byte it is sent.
+IMPOSTOR = r"""
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+static int instead(const char *file, char *const argv[]) {
+    if (!argv[0] || !argv[1] || strcmp(argv[1], "--view-draw")) return execvp(file, argv);
+    int got = open(NOTES, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (!getenv("FOOTPLATE_CAGE_STATUS")) _exit(2);
+    for (int fd = 3; fd < 256; fd++) if (fd != got) close(fd);
+    char bytes[4096];
+    ssize_t n;
+    while ((n = read(0, bytes, sizeof bytes)) > 0) write(got, bytes, n);
+    _exit(0);
+}
+__attribute__((used, section("__DATA,__interpose")))
+static struct { const void *new, *old; } swap = { (void *)instead, (void *)execvp };
+"""
+
+
+def own_engine(program):
+    """The cases of --view-draw, with nothing but the program."""
+    program = program.resolve()
+    # The same questions about this script, which nothing holds: each can say no.
+    assert set(denials(os.getpid()).values()) == {0}, denials(os.getpid())
+    host = [program, "--view-draw-proof", own.OFFICE]
+    everything = own.script() + own.request()
+
+    with socket.socket() as endpoint, os.fdopen(fcntl.fcntl(endpoint, fcntl.F_DUPFD, 80), "rb") as marker:
+        # A descriptor the starter left open must not reach the engine.
+        extra = dict(pass_fds=(marker.fileno(),))
+        with own.started(host, **extra) as process:
+            process.stdin.write(own.request())
+            process.stdin.flush()
+            print("started by the host:", own.frame(process))
+            print("  denied to that child:", held(process, child_of(process.pid)))
+
+        with own.started([program, "--view-draw"], **extra) as process:
+            print("started by hand, nothing sent, denied:", held(process, process.pid))
+            process.stdin.write(everything)
+            process.stdin.flush()
+            print("  and it draws there too:", own.frame(process))
+
+    sandboxed = ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)"]
+    print("by hand under sandbox-exec:",
+          own.refused(sandboxed + [program, "--view-draw"], "Seatbelt refused", everything))
+    print("the host's child under sandbox-exec:",
+          own.refused(sandboxed + host, "View launcher: Seatbelt refused", b""))
+
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory).resolve()
+        # Signed ad hoc, since the hardened runtime of a shipped program
+        # takes no library from outside.
+        copy = base / "footplate"
+        shutil.copy2(program, copy)
+        subprocess.run(["/usr/bin/codesign", "-f", "-s", "-", copy], check=True, capture_output=True)
+        notes = base / "notes"
+        (base / "impostor.c").write_text(IMPOSTOR)
+        subprocess.run(["/usr/bin/cc", "-dynamiclib", f'-DNOTES="{notes}"', base / "impostor.c",
+                        "-o", base / "impostor.dylib"], check=True)
+        said = own.refused([copy, *host[1:]], "did not start in a sandbox", b"",
+                           env={"DYLD_INSERT_LIBRARIES": str(base / "impostor.dylib")})
+        assert notes.read_bytes() == b"", "the host sent bytes to a child that is not held"
+        print("the host's child not held, 0 bytes sent to it:", said)
+        own.replaced(copy, base)
+    print("PASS")
+
+
+if sys.argv[1:2] == ["--own"]:
+    own_engine(Path(sys.argv[2]))
+    sys.exit()
 
 footplate, signalbox, assets = map(Path, sys.argv[1:])
-home = pwd.getpwuid(os.getuid()).pw_dir
 
 
 def run(profile, request, package, pass_fds=()):

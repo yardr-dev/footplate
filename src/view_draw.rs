@@ -10,8 +10,16 @@
 //! `std` or `os` module and no timers, so a script reaches nothing but what it
 //! is handed. It is still an engine in C that reads a file somebody wrote, so
 //! it is made only from a [`Held`], which says that the process is in a cage.
-//! So far only the tests make one, and only they compile this module.
+//!
+//! `footplate --view-draw` is that process ([`dispatch`]). Anybody can type the
+//! flag, so it does not trust whoever started it: it gets its `Held` from
+//! [`hold`] alone, before it reads a byte, and ends with an error where it is
+//! not held. No variable and no other flag changes that, in a debug build
+//! either. The host's side is `plugins::launch_draw`, which nothing in the
+//! window calls yet; `--view-draw-proof` runs it for the proofs
+//! (scripts/test-view-cage-mac.py, scripts/proof-view-linux.sh).
 
+use crate::plugins;
 use crate::theme::{Look, Palette};
 use crate::window::renderer::Screen;
 use gpui::WindowAppearance;
@@ -21,7 +29,10 @@ use serde_json::{Value as Json, json};
 use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
-    io::{self, Write},
+    ffi::OsStr,
+    fs::File,
+    io::{self, BufRead, Read, Write},
+    os::fd::AsFd,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -45,9 +56,172 @@ const MAX_NAME: usize = 1024;
 const MAX_ERROR: usize = 1024;
 const MAX_COORD: f64 = 1e6;
 
+/// The most of one line that is read: the window sends less (`write_request`).
+const MAX_LINE: u64 = 8 * 1024 * 1024;
+
+/// The child that draws, and what the proofs start in its place: the host.
+pub(crate) const DRAW: &str = "--view-draw";
+const PROOF: &str = "--view-draw-proof";
+
+/// The file's name in an error. The window knows the real one.
+const NAME: &str = "view.js";
+
 /// Says that this process is in a cage. The engine is made from nothing else,
-/// and the field is private, so only this module can say so.
+/// and the field is private, so only this module can say so. In a program
+/// only [`hold`] does.
 pub(crate) struct Held(());
+
+/// Puts this process in its cage: whoever started it, it can open, reach and
+/// start nothing from here on.
+#[cfg(target_os = "macos")]
+fn hold() -> plugins::Result<Held> {
+    crate::view_cage::hold()?;
+    Ok(Held(()))
+}
+
+/// Makes sure that this process is in the cage bubblewrap builds
+/// (`plugins::linux::draw_command`), which holds it from outside.
+#[cfg(target_os = "linux")]
+fn hold() -> plugins::Result<Held> {
+    let list = |dir: &str| {
+        std::fs::read_dir(dir)?
+            .map(|item| Ok(item?.file_name().to_string_lossy().into_owned()))
+            .collect()
+    };
+    look(&interfaces()?, list)?;
+    Ok(Held(()))
+}
+
+/// The network interfaces this process has, asked of the kernel and not read
+/// from a file, which whoever started it could have put there.
+#[cfg(target_os = "linux")]
+fn interfaces() -> io::Result<Vec<String>> {
+    // SAFETY: the list ends at an entry of zeros, each name before it is a C
+    // string, and the list is freed once, after the names are copied.
+    unsafe {
+        let list = libc::if_nameindex();
+        if list.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let mut names = vec![];
+        let mut at = list;
+        while (*at).if_index != 0 && !(*at).if_name.is_null() {
+            let name = std::ffi::CStr::from_ptr((*at).if_name);
+            names.push(name.to_string_lossy().into_owned());
+            at = at.add(1);
+        }
+        libc::if_freenameindex(list);
+        Ok(names)
+    }
+}
+
+/// Whether a place is the cage: no interface but `lo`, and nothing at `/` but
+/// what the bubblewrap call puts there. What cannot be listed is not it.
+#[cfg(any(target_os = "linux", test))]
+fn look(
+    interfaces: &[String],
+    list: impl Fn(&str) -> io::Result<Vec<String>>,
+) -> Result<(), String> {
+    const ROOT: [&str; 8] = ["dev", "home", "lib", "lib64", "proc", "tmp", "usr", "view"];
+    let refused = |what: String| Err(format!("Not in a cage: {what}."));
+    if interfaces != ["lo"] {
+        return refused(format!("the network interfaces are {interfaces:?}"));
+    }
+    let list = |dir| list(dir).map_err(|why| format!("Not in a cage: cannot list {dir}: {why}."));
+    if let Some(name) = list("/")?
+        .iter()
+        .find(|name| !ROOT.contains(&name.as_str()))
+    {
+        return refused(format!("/ has {name:?}"));
+    }
+    if list("/home")? != ["view"] || !list("/home/view")?.is_empty() {
+        return refused("/home has more than an empty view".into());
+    }
+    Ok(())
+}
+
+/// Runs the program as the child, or as the host for the proofs, where its
+/// first argument asks for either, and then ends it. It must come before any
+/// thread starts.
+pub(crate) fn dispatch() {
+    let mut args = std::env::args_os().skip(1);
+    let flag = args.next();
+    let ended = if flag.as_deref() == Some(OsStr::new(DRAW)) {
+        child()
+    } else {
+        // Every other start may launch the child later, from this same file.
+        plugins::note_program();
+        if flag.as_deref() != Some(OsStr::new(PROOF)) {
+            return;
+        }
+        match (args.next(), args.next()) {
+            (Some(file), None) => proof(&file),
+            _ => Err("Expected the script's file.".into()),
+        }
+    };
+    if let Err(why) = ended {
+        eprintln!("footplate: {why}");
+        std::process::exit(1);
+    }
+    std::process::exit(0);
+}
+
+fn child() -> plugins::Result<()> {
+    let held = hold()?;
+    serve(held, &mut io::stdin().lock(), &mut io::stdout().lock())
+}
+
+/// Reads the script, a JSON string on a line of its own, then answers each
+/// request after it until the input ends.
+fn serve(held: Held, input: &mut impl BufRead, out: &mut impl Write) -> plugins::Result<()> {
+    let mut line = vec![];
+    if !next(input, &mut line)? {
+        return Ok(());
+    }
+    let source: String =
+        serde_json::from_slice(&line).map_err(|_| "The first line is not a script.")?;
+    let mut view = View::new(held, NAME, &source, Box::new(Instant::now))?;
+    while next(input, &mut line)? {
+        view.answer(&line, out)?;
+    }
+    Ok(())
+}
+
+/// Reads one line, or says that there is none left. One cut short, by its
+/// length or by the end of the input, is an error.
+fn next(input: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<bool> {
+    line.clear();
+    input.take(MAX_LINE).read_until(b'\n', line)?;
+    match line.last() {
+        None => Ok(false),
+        Some(b'\n') => Ok(true),
+        Some(_) => Err(io::ErrorKind::InvalidData.into()),
+    }
+}
+
+/// The host as the window will be it, for the proofs: starts the child for the
+/// script in `file`, passes this process's input on as the requests, and
+/// writes the answers out.
+fn proof(file: &OsStr) -> plugins::Result<()> {
+    let script = Json::from(std::fs::read_to_string(file)?);
+    let mut view = plugins::launch_draw()?;
+    let mut requests = view.child.stdin.take().unwrap();
+    let mut answers = view.child.stdout.take().unwrap();
+    // A child that ends early breaks this pipe. How it ended says why.
+    std::thread::spawn(move || {
+        writeln!(requests, "{script}")?;
+        io::copy(&mut io::stdin(), &mut requests)
+    });
+    // Not through `io::stdout`, which would keep the end of a frame until a
+    // line of it is whole.
+    let mut out = File::from(io::stdout().as_fd().try_clone_to_owned()?);
+    io::copy(&mut answers, &mut out)?;
+    let exit = view.child.wait()?;
+    if !exit.success() {
+        return Err(format!("The view stopped with {exit}.").into());
+    }
+    Ok(())
+}
 
 /// Where the time `draw` is told comes from, so that no test waits for it.
 pub(crate) type Clock = Box<dyn Fn() -> Instant>;
@@ -685,6 +859,81 @@ mod tests {
         let reply = first(source);
         assert_eq!(reply.0.error, None);
         reply.0.stations[0].0.clone()
+    }
+
+    #[test]
+    fn only_the_cage_s_own_place_is_held() {
+        let caged = ["dev", "home", "lib", "lib64", "proc", "tmp", "usr", "view"];
+        fn owned(names: &[&str]) -> Vec<String> {
+            names.iter().map(|name| name.to_string()).collect()
+        }
+        // `own` is what /home/view holds, none where it cannot be read.
+        fn place_with(
+            interfaces: &[&str],
+            root: &[&str],
+            home: &[&str],
+            own: Option<&[&str]>,
+        ) -> Result<(), String> {
+            look(&owned(interfaces), |dir| match dir {
+                "/" => Ok(owned(root)),
+                "/home" => Ok(owned(home)),
+                "/home/view" => own.map(owned).ok_or(io::ErrorKind::PermissionDenied.into()),
+                _ => panic!("{dir}"),
+            })
+        }
+        fn place(interfaces: &[&str], root: &[&str], home: &[&str]) -> Result<(), String> {
+            place_with(interfaces, root, home, Some(&[]))
+        }
+        assert_eq!(place(&["lo"], &caged, &["view"]), Ok(()));
+        // A system with no lib64 has one mount fewer.
+        let arm: Vec<&str> = caged.into_iter().filter(|n| *n != "lib64").collect();
+        assert_eq!(place(&["lo"], &arm, &["view"]), Ok(()));
+        for interfaces in [&[] as &[_], &["eth0"], &["lo", "eth0"]] {
+            assert!(place(interfaces, &caged, &["view"]).is_err());
+        }
+        for more in ["etc", "root", "bin", ".dockerenv"] {
+            let root = [&caged[..], &[more]].concat();
+            let refused = place(&["lo"], &root, &["view"]).unwrap_err();
+            assert!(refused.contains(more), "{refused}");
+        }
+        for home in [&[] as &[_], &["me"], &["me", "view"]] {
+            assert!(place(&["lo"], &caged, home).is_err());
+        }
+        assert!(place_with(&["lo"], &caged, &["view"], Some(&[".ssh"])).is_err());
+        assert!(place_with(&["lo"], &caged, &["view"], None).is_err());
+    }
+
+    #[test]
+    fn the_first_line_is_the_script_and_requests_follow() {
+        let serve = |input: &[u8]| {
+            let mut out = vec![];
+            serve(Held(()), &mut &input[..], &mut out).map(|()| out)
+        };
+        let script = r##"function draw({ dark }) {
+            return { shapes: [{ label: `dark ${dark}`, at: [1, 2] }] }; }"##;
+        let job = job([10., 10., 1.], &[]);
+        let mut input = Json::from(script).to_string().into_bytes();
+        input.push(b'\n');
+        for (id, last) in [(7, None), (8, Some(job.generation))] {
+            write_request(&mut input, id, &job, last, Grant::Pipe).unwrap();
+        }
+        let answers = serve(&input).unwrap();
+        let mut left = &answers[..];
+        for id in [7, 8] {
+            let header = read_header(&mut left, id, &job).unwrap();
+            assert_eq!(header.stations, [("dark false".to_string(), [1., 2.])]);
+            left = &left[10 * 10 * 4..];
+        }
+        assert!(left.is_empty());
+        // Nothing sent is nothing to do; a line cut short is no line.
+        assert!(serve(b"").unwrap().is_empty());
+        for bad in [
+            &b"function draw() {}\n"[..],
+            b"\"\"",
+            &input[..input.len() - 1],
+        ] {
+            assert!(serve(bad).is_err());
+        }
     }
 
     #[test]

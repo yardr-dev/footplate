@@ -2,9 +2,142 @@
 # Run from the candidate checkout on the Linux desktop. Only the probe
 # listener uses a network socket. Packages go straight to --view-install.
 set -eu
+if [ "$#" -eq 2 ] && [ "$1" = --own ]; then
+    exec python3 -I - "$(dirname "$0")" "$2" <<'PY'
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+scripts, program = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+sys.path.insert(0, str(scripts))
+sys.dont_write_bytecode = True
+import view_draw_proof as own
+
+CAGED = {"dev", "home", "lib", "lib64", "proc", "tmp", "usr", "view"}
+host = [program, "--view-draw-proof", own.OFFICE]
+hand = [program, "--view-draw"]
+everything = own.script() + own.request()
+
+
+def parent(pid):
+    # The name in brackets can hold anything, so read from its end.
+    return int(Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[1])
+
+
+def child_of(pid):
+    """The engine below this host, past bubblewrap's own processes."""
+    found = []
+    for entry in Path("/proc").glob("[0-9]*"):
+        try:
+            if (entry / "cmdline").read_bytes() != b"/view/render\0--view-draw\0":
+                continue
+            up = int(entry.name)
+            while up not in (0, pid):
+                up = parent(up)
+            if up == pid:
+                found.append(entry)
+        except FileNotFoundError:
+            pass
+    assert len(found) == 1, found
+    return found[0]
+
+
+def interfaces(net):
+    return [line.split(":")[0].strip() for line in (net / "dev").read_text().splitlines()[2:]]
+
+
+def outside(child):
+    """What the child can reach, read from outside it."""
+    root = child / "root"
+    listed = {name: sorted(os.listdir(root / name)) for name in ("", "usr", "home", "home/view", "view")}
+    assert set(listed[""]) <= CAGED, listed
+    assert set(listed["usr"]) <= {"lib", "lib64", "share"}, listed
+    assert listed["home"] == ["view"] and listed["home/view"] == [] and listed["view"] == ["render"], listed
+    home = Path.home()
+    assert home.is_dir() and not (root / home.relative_to("/")).exists(), home
+    print("  / there:", *listed[""], "| /usr:", *listed["usr"], "| /home/view: empty |", home, "is not there")
+    assert interfaces(child / "net") == ["lo"], interfaces(child / "net")
+    routes = (child / "net/route").read_text().splitlines()[1:]
+    assert not routes, routes
+    for kind in ("net", "mnt", "pid", "user"):
+        assert os.readlink(child / "ns" / kind) != os.readlink(f"/proc/self/ns/{kind}"), kind
+    status = dict(line.split(":", 1) for line in (child / "status").read_text().splitlines())
+    assert int(status["CapEff"], 16) == 0 and status["NoNewPrivs"].strip() == "1", status
+    files = sorted(os.listdir(child / "fd"), key=int)
+    assert files == ["0", "1", "2"], files
+    print("  network: lo alone, no route (outside:", " ".join(interfaces(Path("/proc/self/net"))) + ");",
+          "own net, mount, pid and user namespaces; no capability; open files 0, 1, 2")
+
+
+def inside(setup, command):
+    """The command in a user and mount namespace of its own, after `setup`."""
+    return ["unshare", "-Urm", "sh", "-euc", setup + '; exec "$@"', "sh", *command]
+
+
+print(os.uname().machine, os.uname().release, "|",
+      subprocess.check_output(["/usr/bin/bwrap", "--version"], text=True).strip())
+with own.started(host) as process:
+    process.stdin.write(own.request())
+    process.stdin.flush()
+    print("started by the host:", own.frame(process))
+    outside(child_of(process.pid))
+
+with own.started(hand) as process:
+    # Its input stays open and empty, so it can end for no other reason.
+    code = process.wait(timeout=own.WAIT)
+    said = process.stderr.read().decode().strip()
+    assert code == 1 and "Not in a cage" in said and not process.stdout.read(), (code, said)
+    print(f"by hand, nothing sent: exit {code}: {said}")
+print("by hand, all of it waiting:", own.refused(hand, "Not in a cage", everything))
+# With lo alone the second look decides.
+print("by hand with no network:",
+      own.refused(["unshare", "-Urn", *hand], "Not in a cage: / has", everything))
+
+print("no bubblewrap:", own.refused(
+    inside("mount --bind /dev/null /usr/bin/bwrap", host), "Install bubblewrap", b""))
+print("no namespaces:", own.refused(
+    inside("echo 0 > /proc/sys/user/max_user_namespaces", host), "permission to create user namespaces", b""))
+
+with tempfile.TemporaryDirectory() as directory:
+    base = Path(directory).resolve()
+    # A bubblewrap that builds no cage: it starts the engine as it is, and
+    # keeps what the engine left of its input.
+    fake, left, said = base / "bwrap", base / "left", base / "said"
+    fake.write_text(f"""#!/bin/sh
+case "$*" in *" /bin/true") exit 0 ;; esac
+"{program}" --view-draw 2>"{said}"
+code=$?
+cat >"{left}"
+exit $code
+""")
+    fake.chmod(0o755)
+    result = subprocess.run(inside(f"mount --bind {fake} /usr/bin/bwrap", host), input=own.request(),
+                            capture_output=True, timeout=own.WAIT)
+    words = result.stderr.decode().strip()
+    assert result.returncode == 1 and "exit status: 1" in words and not result.stdout, (result, words)
+    assert "Not in a cage" in said.read_text() and left.read_bytes() == everything
+    print(f"a bubblewrap that builds no cage: {len(everything)} of {len(everything)} bytes unread:",
+          said.read_text().strip(), "|", words)
+    copy = base / "footplate"
+    copy.write_bytes(program.read_bytes())
+    copy.chmod(0o755)
+    own.replaced(copy, base)
+print("PASS")
+PY
+fi
 if [ "$#" -ne 5 ]; then
     cat >&2 <<'USAGE'
 usage: scripts/proof-view-linux.sh <footplate> <signed.fpview> <test.pub> <request.json> <out>
+       scripts/proof-view-linux.sh --own <footplate>
+
+The second takes the program alone and proves the cage of footplate's own
+engine for a person's script (--view-draw). Pass the release build. It needs
+bubblewrap, python3 and unshare, and runs as a plain user: no GPU, package,
+desktop or root. .github/workflows/linux.yml (view_draw) runs it on x86_64.
+
+The first:
 
 Build the candidate Footplate source with Rust from rust-toolchain.toml
 (cargo build --locked). Use target/debug/footplate for the missing-bwrap

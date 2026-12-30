@@ -656,10 +656,10 @@ mod proof {
         for launch in 1..=plan.launches {
             let begin = Instant::now();
             let mut view = start()?;
-            let stage = view.stage().to_owned();
-            if !stage.is_dir() {
+            let stage = view.stage().map(Path::to_owned);
+            let Some(stage) = stage.filter(|stage| stage.is_dir()) else {
                 return Err("The view has no stage.".into());
-            }
+            };
             let mut input = view.child.stdin.take().unwrap();
             input.write_all(&plan.request)?;
             if !plan.request.ends_with(b"\n") {

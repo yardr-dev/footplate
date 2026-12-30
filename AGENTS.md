@@ -26,7 +26,8 @@ in `security_paths`, the paths whose change always has the security review,
 and `.github/` the Windows jobs (build and test, of which the gate does only
 the type check for Windows, `scripts/check-windows.sh`: nothing linked, no
 test run there; and the release's Windows zip), the Linux job (build and test,
-which the gate does not try, or the Linux page cage proof where a run asks)
+which the gate does not try, or the Linux page cage proof or the `--view-draw`
+cage proof where a run asks)
 and the AUR's (`aur.yml`), `packaging/arch/` the Arch
 packages (`footplate-bin` from a release, `footplate-git` from the newest
 commit; its `README.md` says how they are bumped and published), `spikes/`
@@ -1757,16 +1758,34 @@ Platform surface:
   one colour (the row "Signalbox picture"), and names the Vulkan devices
   the GPU cage offers (the row "Vulkan devices in the cage").
   `scripts/test-view-linux.sh` drives the script with stand-ins in the gate.
-- `src/view_draw.rs` (Mac and Linux, compiled in tests alone until the cage
-  runs it) is a person's own Lines view (design footplate-0xz4): their
+- `src/view_draw.rs` (Mac and Linux) is a person's own Lines view (design
+  footplate-0xz4): their
   JavaScript file's `draw` says what stands in the pane, as rects, sprites
   and labels, and `View::answer` paints it under the camera and answers one
   lines-v1 request: wagons from a shape's `bead`, chips from labels, `fps` as
   `motion` over the pane, or `error` in words with no pixels. The engine is
-  QuickJS in `rquickjs` (a dev-dependency), given no loader, `std`, `os` or
+  QuickJS in `rquickjs`, given no loader, `std`, `os` or
   timers, with 64 MB and one second for the file and for each `draw`, and is
   made only from a `Held`, which says the process is in a cage. Its tests run
-  the design's `office.js` against `read_header`.
+  the design's `office.js` against `read_header`. `footplate --view-draw` is
+  the child that draws, answered first in `main` (`dispatch`): whoever started
+  it, `hold` makes sure of the cage before a byte is read, and nothing else in
+  the program makes a `Held`. On a Mac that is `view_cage::hold` (every open
+  file closed but its pipes, then `(version 1)(deny default)`, and no exec
+  after); on Linux `look`, which refuses any place but the one bubblewrap
+  builds (`lo` alone, and no more at `/` than its mounts). Then come the
+  script, a JSON string on the first line, and lines-v1 requests (`serve`).
+  No variable or flag turns that off. The host's side is
+  `plugins::launch_draw`: this same program file, refused where it was
+  replaced since `main` noted it (`note_program`), started by
+  `view_cage::launch_draw`, which asks the kernel about the child before it
+  can be sent anything, or in the signed views' bubblewrap call
+  (`linux::cage`). Nothing in the window calls it yet;
+  `--view-draw-proof <file.js>` runs it for the proofs, which take the release
+  program alone: `scripts/test-view-cage-mac.py --own` and
+  `scripts/proof-view-linux.sh --own` (`linux.yml`'s `view-draw` job, on
+  x86_64), over `scripts/view_draw_proof.py`. A change to any of these runs
+  both.
 - `src/cage_proof.rs` (debug builds on a Mac and Windows, every Linux
   build): the page cage's proof, on a Mac and Windows
   run by `scripts/test-page-cage.sh` through `FOOTPLATE_PAGE_CAGE` from

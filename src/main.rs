@@ -83,10 +83,10 @@ mod update;
 #[cfg(any(target_os = "macos", test))]
 mod view_cage;
 // A person's own Lines view: a script's `draw`, painted and answered in
-// lines-v1. Nothing a person can start contains it until the child that runs
-// it is caged (design footplate-0xz4), so it is compiled in tests alone, and
-// not on Windows, which has no cage for a view and no engine.
-#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+// lines-v1 by `footplate --view-draw`, a child that makes sure of its cage
+// before it reads (design footplate-0xz4). Windows has no cage for a view,
+// and so neither the mode nor the engine.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod view_draw;
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
 mod view_install;
@@ -206,6 +206,10 @@ impl gpui::AssetSource for AppAssets {
 }
 
 fn main() {
+    // The child that draws a person's own view comes before everything else:
+    // it is held before any thread starts and before it reads a byte.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    view_draw::dispatch();
     // The view trampoline must run before any thread starts.
     #[cfg(target_os = "macos")]
     view_cage::dispatch();

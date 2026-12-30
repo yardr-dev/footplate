@@ -144,6 +144,13 @@ getrandom04 = { package = "getrandom", version = "0.4", features = ["sys_rng"] }
 # and the program libasound.so.2 at run time (Debian 13: libasound2t64).
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 cpal = "=0.18.2"
+# The JavaScript engine of a person's own Lines view, QuickJS in C inside the
+# crate (view_draw.rs, design footplate-0xz4). It runs only in the child that
+# `footplate --view-draw` puts in a cage first, and Windows has no cage for a
+# view, so its tree gains nothing. Pinned exactly, since the engine reads a
+# file somebody wrote. Default features off but `std`, for the file's name in
+# an error. Its release build is for size (below).
+rquickjs = { version = "=0.15.0", default-features = false, features = ["std"] }
 
 # build.rs names cc on a Mac host alone, so other hosts would report it unused.
 # For build dependencies cargo reads this condition against the host, where
@@ -254,16 +261,6 @@ pakery-spake2 = { version = "=0.6.2", default-features = false, features = ["std
 # The keepalive the client sets is read back from its socket, which only
 # socket2's "all" calls do. Nothing of it is in the built footplate.
 socket2 = { version = "0.6", features = ["all"] }
-
-# The JavaScript engine of a person's own Lines view, QuickJS in C inside the
-# crate (view_draw.rs, design footplate-0xz4). Tests alone have it until the
-# child that runs a script is caged: the engine never runs outside a cage in
-# a program footplate ships, and Windows has no cage for a view. Pinned
-# exactly, since the engine reads a file somebody wrote. Default features off
-# but `std`, for the file's name in an error. Its release build is for size
-# (below).
-[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dev-dependencies]
-rquickjs = { version = "=0.15.0", default-features = false, features = ["std"] }
 
 # The root guards use geteuid in tests on macOS too; Windows has no
 # geteuid, and the tests that need one are unix-only.

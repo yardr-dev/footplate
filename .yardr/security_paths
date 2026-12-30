@@ -71,6 +71,7 @@ scripts/proof-view-linux.sh
 scripts/view-cage-linux.c
 scripts/test-view-linux.sh
 scripts/test-view-cage-mac.py
+scripts/view_draw_proof.py
 src/cage_proof/**
 src/fixtures/page-cage.html
 src/window/pages.rs

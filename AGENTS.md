@@ -1732,7 +1732,9 @@ Platform surface:
   from installing. On Linux `Plugin::launch` calls `Plugin::command` to
   check the package again and unpack it for this launch. `linux::command`
   builds the bubblewrap arguments from the manifest, stage and device
-  names. Only the worker runs `linux::check`'s namespace probe. The pane
+  names. Every bubblewrap command is made by `linux::bubblewrap`, which has
+  it start with stdio and no other open file (`stdio_alone`). Only the
+  worker runs `linux::check`'s namespace probe. The pane
   and Settings read its cached result through `supported`. The watchdog's
   `View` holds the stage until it reaps the child.
   On Apple silicon `Plugin::launch` takes the view's

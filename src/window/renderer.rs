@@ -36,6 +36,7 @@ pub(super) struct Request {
     pub screen: Screen,
     pub dark: bool,
     pub camera: [f32; 3],
+    pub tour: Option<f32>,
 }
 
 #[derive(Clone, Copy)]
@@ -95,6 +96,11 @@ fn write_request(
         "camera": job.camera, "dark": job.dark,
         "data": changed.then_some(&job.snapshot.data)
     });
+    // A view can opt in to a timed camera tour in its reply. Older views
+    // never receive this field. The host retains the user's camera.
+    if let Some(seconds) = job.tour {
+        request["tour"] = seconds.into();
+    }
     grant.write(&mut request);
     let bytes = serde_json::to_vec(&request)?;
     if bytes.len() >= 8 * 1024 * 1024 {
@@ -134,6 +140,8 @@ impl Picture {
 }
 
 pub(super) struct Painted {
+    pub tour: Option<bool>,
+    pub landing_areas: Vec<(usize, Bounds<Pixels>)>,
     pub image: Picture,
     pub motion: Vec<[f32; 4]>,
     pub started: Instant,
@@ -145,6 +153,7 @@ pub(super) struct Painted {
 
 #[derive(serde::Deserialize)]
 struct Header {
+    tour: Option<bool>,
     api: String,
     id: u64,
     size: [u32; 2],
@@ -154,6 +163,10 @@ struct Header {
     surface: Option<usize>,
     #[serde(default)]
     motion: Vec<[f32; 4]>,
+    // Optional hit regions use the zero-based flow index in this request.
+    // Names, times and bead actions are resolved inside Footplate.
+    #[serde(default)]
+    landing_areas: Vec<(usize, [f32; 4])>,
     wagons: Vec<(String, [f32; 4])>,
     overflow: Vec<(usize, [f32; 2])>,
     stations: Vec<(String, [f32; 2])>,
@@ -185,6 +198,15 @@ fn read_header(input: &mut impl Read, id: u64, job: &Request) -> io::Result<Head
         || h.size != [w, height]
         || h.wagons.len() + h.lines.len() + h.stations.len() + h.overflow.len() + h.motion.len()
             > 8192
+        || h.landing_areas.len() > 8192
+        || h.landing_areas.iter().any(|(flow, b)| {
+            !job.snapshot.data["depots"][0]["flows"]
+                .as_array()
+                .is_some_and(|flows| *flow < flows.len())
+                || !b.iter().copied().all(coord)
+                || b[2] <= 0.
+                || b[3] <= 0.
+        })
         || h.motion
             .iter()
             .any(|b| !b.iter().copied().all(coord) || b[2] <= 0. || b[3] <= 0.)
@@ -218,6 +240,12 @@ fn pipe(input: &mut impl Read, h: Header, started: Instant) -> io::Result<Painte
 fn painted(h: Header, image: Picture, started: Instant) -> Painted {
     let pos = |[x, y]: [f32; 2]| point(px(x), px(y));
     Painted {
+        tour: h.tour,
+        landing_areas: h
+            .landing_areas
+            .into_iter()
+            .map(|(i, [x, y, w, h])| (i, Bounds::new(pos([x, y]), size(px(w), px(h)))))
+            .collect(),
         motion: h.motion,
         started,
         image,
@@ -435,6 +463,7 @@ mod tests {
                 k: 2.,
             },
             camera: [1., 0., 0.],
+            tour: None,
             dark: true,
             snapshot: Arc::new(Snapshot {
                 data: serde_json::json!({"depots": []}),
@@ -535,6 +564,29 @@ mod tests {
             data.extend([0; 32]);
             data
         };
+        let landing = |index: usize, width: f32| {
+            let mut job = Request {
+                generation: 1,
+                screen: req.screen,
+                camera: req.camera,
+                dark: true,
+                tour: None,
+                snapshot: req.snapshot.clone(),
+            };
+            job.snapshot = Arc::new(Snapshot {
+                data: json!({"depots":[{"flows":[{}]}]}),
+                beads: HashSet::new(),
+            });
+            let block = serde_json::to_vec(&json!({"api":"lines-v1","id":1,"size":[4,2],
+                "wagons":[],"overflow":[],"lines":[],"stations":[],
+                "landing_areas":[[index,[0.,0.,width,4.]]]}))
+            .unwrap();
+            let bytes = [&(block.len() as u32).to_le_bytes()[..], &block].concat();
+            read_header(&mut &bytes[..], 1, &job).is_ok()
+        };
+        assert!(landing(0, 4.));
+        assert!(!landing(1, 4.));
+        assert!(!landing(0, 0.));
         let read = |b: &[u8]| {
             Exchange::default()
                 .draw(&mut Vec::new(), &mut &b[..], &req, Instant::now())

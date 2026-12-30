@@ -4655,8 +4655,9 @@ fn delivery_shot(yard: &Yard) {
 
 fn crew_shot(yard: &Yard) {
     // Chat with the sidebar's groups full: the yardmaster
-    // working, brakeman idle and assembly stopped, north's clerk
-    // and warden with rue, jo and ada for people, and three
+    // working, brakeman and lampman idle, the first with unread mail,
+    // and assembly stopped, north's clerk, warden and yardmaster, whose
+    // role is the name again, with rue, jo and ada for people, and three
     // unread notices. The unread mail is elsewhere than the open
     // conversation, so Chat carries its badge, as Decide does for
     // the open ask and Lines for one of jo's beads added past
@@ -4665,13 +4666,15 @@ fn crew_shot(yard: &Yard) {
         "Crew",
         r#"{"result": [{"name": "assembly", "enabled": true, "state": "stopped"},
                                {"name": "yardmaster", "enabled": true, "state": "running", "status": "working"},
-                               {"name": "brakeman", "enabled": true, "state": "running", "status": "idle"}]}"#,
+                               {"name": "brakeman", "enabled": true, "state": "running", "status": "idle"},
+                               {"name": "lampman", "enabled": true, "state": "running", "status": "idle"}]}"#,
     );
     yard.answer(
         "Peers",
         r#"{"result": [{"name": "north", "send": ["mail"], "receive": ["mail"],
                     "said": {"roster": [{"name": "clerk", "kind": "crew", "role": "Keeps the books", "mail": true},
                                         {"name": "warden", "kind": "crew", "role": "Watches the north gate", "mail": true},
+                                        {"name": "yardmaster", "kind": "crew", "role": "Yardmaster", "mail": true},
                                         {"name": "rue", "kind": "user", "role": "Operates the north link", "mail": true}],
                              "at": "2026-10-08T09:30:00Z"}}]}"#,
     );
@@ -10021,8 +10024,8 @@ mod tests {
                     assert!(providers.kinds[0].efforts.is_some(), "{state}");
                 }
                 "crew" => {
-                    // The sidebar's groups full: three crew with their
-                    // states, three of the linked yard, two people, three
+                    // The sidebar's groups full: four crew with their
+                    // states, four of the linked yard, two people, three
                     // unread notices, one open ask, and one of jo's beads
                     // added past the head.
                     assert_eq!(loaded.asks.open.len(), 1, "{state}");
@@ -10037,6 +10040,7 @@ mod tests {
                             ("assembly", "stopped", ""),
                             ("yardmaster", "running", "working"),
                             ("brakeman", "running", "idle"),
+                            ("lampman", "running", "idle"),
                         ],
                         "{state}"
                     );
@@ -10048,7 +10052,7 @@ mod tests {
                         .iter()
                         .map(|e| e.name.as_str())
                         .collect();
-                    assert_eq!(roster, ["clerk", "warden", "rue"], "{state}");
+                    assert_eq!(roster, ["clerk", "warden", "yardmaster", "rue"], "{state}");
                     let users: Vec<&str> = loaded.users.iter().map(|u| u.name.as_str()).collect();
                     assert_eq!(users, ["jo", "ada"], "{state}");
                     assert_eq!(

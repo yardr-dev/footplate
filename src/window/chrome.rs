@@ -8880,8 +8880,9 @@ impl Footplate {
             .py_1()
     }
 
-    /// Chat's list: this yard's crew, the linked yards' people, this
-    /// yard's people, each under its head, then the yard row under its.
+    /// Chat's list: this yard's crew, this yard's people, the linked
+    /// yards' people, each under its head, in the order [`Model::rows`] has
+    /// them and the keys step; then the yard row at the column's foot.
     /// A group with no rows stands without its head. The yard's
     /// notifications row lives here because notifications are mail the
     /// yard wrote to the person, and chat is where the person reads mail.
@@ -8895,8 +8896,8 @@ impl Footplate {
     ) -> impl IntoElement {
         let groups = [
             ("This yard's crew", model.crew_rows()),
-            ("Linked yards", model.linked_rows()),
             ("People", model.people_rows()),
+            ("Linked yards", model.linked_rows()),
         ];
         let mut body = self.list_body();
         if groups.iter().all(|(_, rows)| rows.is_empty()) {
@@ -9053,8 +9054,12 @@ impl Footplate {
 
     /// One conversation's row, or the yard's: the name with its state
     /// as a lamp before it where it has one (every row keeps the lamp's
-    /// room), the words under it, the unread at the right. A linked name's peer suffix stands in its
-    /// own colour, past a name that still ends in an ellipsis before it.
+    /// room), the words under it where it has any, the unread at the
+    /// right. A crew member's state word stands at the right too, where no
+    /// unread does, and never under the name: it comes and goes with the
+    /// work, and the rows below must not move with it. A linked name's peer
+    /// suffix stands in its own colour, past a name that still ends in an
+    /// ellipsis before it.
     /// The yard's notices are FYI, not waiting, so their count is a grey
     /// badge; every other count is quiet words, never a numeral badge.
     /// The open row keeps its fill, and a row under the pointer a
@@ -9075,6 +9080,13 @@ impl Footplate {
         };
         let is_yard = matches!(sel, Selected::Yard);
         let name = row.name.clone();
+        // The one row with a dot is a crew member's, whose words are its
+        // state's.
+        let words = Some(row.line).filter(|line| !line.is_empty());
+        let (state, under) = match row.dot.is_some() {
+            true => (words.filter(|_| row.unread == 0), None),
+            false => (None, words),
+        };
         // A linked name's peer suffix, past the name: `@airy` in its own
         // colour, always shown whole, while the name ends in an ellipsis
         // before it.
@@ -9107,7 +9119,7 @@ impl Footplate {
             .items_center()
             .children(dot);
         row_shell(id, row.selected, palette)
-            .items_start()
+            .when(under.is_some(), |el| el.items_start())
             .on_click(cx.listener(move |this, _, window, cx| this.select(sel.clone(), window, cx)))
             .child(lamp)
             .child(
@@ -9141,14 +9153,23 @@ impl Footplate {
                                     })),
                             ),
                     )
-                    .child(
+                    .children(under.map(|line| {
                         div()
+                            .debug_selector(|| format!("row line {}", name))
                             .text_xs()
                             .text_color(palette.faint)
                             .truncate()
-                            .child(row.line),
-                    ),
+                            .child(line)
+                    })),
             )
+            .children(state.map(|word| {
+                div()
+                    .flex_none()
+                    .debug_selector(|| format!("row state {}", name))
+                    .text_size(rems(TYPE_META))
+                    .text_color(palette.faint)
+                    .child(word)
+            }))
             .when(row.unread > 0, |el| match is_yard {
                 true => el.child(
                     div()

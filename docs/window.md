@@ -208,10 +208,13 @@ off loopback, has the pairing alone, connected or not. A `hook_public_url` is
 none: a proxy in front of the hooks need not let a phone through.
 Disconnecting, another edge and another name for the yard there are the
 terminal's. Then
-the crew with what each one's session does (`working`,
-`idle`, `blocked`, `not logged in`, `running`, `not running`, `failed to start`), then those
-the linked yards expose, each with what they are there (a crew member or a
-person) and their role line, then the other users of this yard, each group
+the crew, each with a lamp for what its session does and, at the right end of
+the name's line, the word for it (`working`, `blocked`, `not logged in`,
+`running`, `not running`, `failed to start`; none while it is idle, and the
+unread mail in its place where there is any), then the other users of this
+yard, then those the linked yards expose, each with what they are there (a
+crew member or a person) and their role line, or the name alone where the role
+is only the name again, each group
 under a head with its count that a press folds to the head and opens again
 (the open row stands under a folded head), and on every row the number of
 mails from it you have not seen. Your own row, Your notes (`notes to self`),
@@ -257,7 +260,7 @@ the seconds. While it is blocked a
 still line says that instead, in the colour of its dot in the list (`mayor is
 blocked`). No other state has a line, and the dots hold still where the system
 asks for reduced motion. Under your last mail alone a line says where it stands
-(`read`, `sent; reads mail when idle`, `sent; yardmaster is idle`, `queued for north:
+(`read`, `sent`, `sent; reads mail when idle`, `queued for north:
 …`, or the yard's words for a crew member at its harness's login screen: it
 cannot read mail, and where the yard leads the login it waits for the
 operator at the asks) and the line to write in; the notices, oldest first, with a hook

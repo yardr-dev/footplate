@@ -429,9 +429,10 @@ pub fn dot_of(member: &CrewMember) -> Dot {
 pub struct Row {
     /// A crew member's name, a user's, or `<name>@<peer>`.
     pub name: String,
-    /// Under the name: a crew member's state, that a user is a person or
-    /// the window's own, or what one of a linked yard is there and their
-    /// role line.
+    /// At the end of the name's line, a crew member's state; under the name,
+    /// that a user is a person or the window's own, or what one of a linked
+    /// yard is there and their role line. Empty where there is nothing to
+    /// add to the name.
     pub line: String,
     pub unread: usize,
     pub selected: bool,
@@ -3821,19 +3822,20 @@ impl Model {
         })
     }
 
-    /// The names of the conversations, in order: the crew, the addresses
-    /// of those the linked yards expose, then the users of this yard.
+    /// The names of the conversations, in order: the crew, the other users
+    /// of this yard, the addresses of those the linked yards expose, then
+    /// the window's own.
     fn conversation_names(&self) -> Vec<String> {
         self.crew
             .iter()
             .map(|r| r.name.clone())
+            .chain(self.people().filter(|u| **u != self.me).cloned())
             .chain(
                 self.parties
                     .iter()
                     .map(Party::address)
                     .filter(|a| self.folded(a).is_none()),
             )
-            .chain(self.people().filter(|u| **u != self.me).cloned())
             // The window's own, the notes to self, last: it stands at the
             // column's foot with the yard's log, which follows it.
             .chain(self.people().filter(|u| **u == self.me).cloned())
@@ -4204,46 +4206,56 @@ impl Model {
             .count()
     }
 
-    /// The conversations of the list on the left: the crew, the linked
-    /// yards' people, and this yard's people, in that order.
+    /// The conversations of the list on the left: the crew, this yard's
+    /// people, the linked yards' people, and the notes to self, in that
+    /// order.
     pub fn rows(&self) -> Vec<Row> {
         let mut rows = self.crew_rows();
-        rows.extend(self.linked_rows());
         rows.extend(self.people_rows());
+        rows.extend(self.linked_rows());
         rows.extend(self.notes_row());
         rows
     }
 
     /// This yard's crew, with their states and dots, for the sidebar's
-    /// first group.
+    /// first group. An idle member has no word: the dot says it, and idle
+    /// is how most of them stand.
     pub fn crew_rows(&self) -> Vec<Row> {
         self.crew
             .iter()
             .map(|r| {
-                self.conversation_row(r.name.clone(), state_of(r).to_string(), Some(dot_of(r)))
+                let word = match state_of(r) {
+                    "idle" => "",
+                    word => word,
+                };
+                self.conversation_row(r.name.clone(), word.to_string(), Some(dot_of(r)))
             })
             .collect()
     }
 
-    /// Those a linked yard exposes, for the sidebar's second group. One
-    /// folded into a user's row stands there, not here.
+    /// Those a linked yard exposes, for the sidebar's third group. One
+    /// folded into a user's row stands there, not here. A role that is the
+    /// name again adds nothing to it, so that row has no line.
     pub fn linked_rows(&self) -> Vec<Row> {
         self.parties
             .iter()
             .filter(|p| self.folded(&p.address()).is_none())
             .map(|p| {
                 let is = if p.person { "person" } else { "crew member" };
-                let line = if p.role.is_empty() {
+                let role = plain(&p.role);
+                let line = if role.is_empty() {
                     is.to_string()
+                } else if role.trim().to_lowercase() == p.name.to_lowercase() {
+                    String::new()
                 } else {
-                    format!("{is}: {}", plain(&p.role))
+                    format!("{is}: {role}")
                 };
                 self.conversation_row(p.address(), line, None)
             })
             .collect()
     }
 
-    /// This yard's users who are no crew member, for the sidebar's third
+    /// This yard's users who are no crew member, for the sidebar's second
     /// group: the window's own is not among them ([`Model::notes_row`]).
     pub fn people_rows(&self) -> Vec<Row> {
         self.people()
@@ -10728,7 +10740,7 @@ impl Model {
         let name = &l.to;
         let member = self.member(name);
         match member.map(state_of) {
-            Some("idle") => format!("sent; {name} is idle"),
+            Some("idle") => "sent".to_string(),
             Some("working") => "sent; reads mail when idle".to_string(),
             Some("blocked") => format!("{name} {AT_A_PROMPT} and cannot read mail"),
             // Where the yard leads the login, the person answers it at the
@@ -19948,14 +19960,30 @@ mod tests {
             ]
         );
         let rows = m.rows();
-        assert_eq!(rows[0].line, "idle");
+        // Idle has no word: the dot says it.
+        assert_eq!(rows[0].line, "");
         assert_eq!(rows[1].line, "working");
         assert_eq!(rows[2].line, "crew member: Keeps the books");
         assert_eq!(rows[3].line, "person");
+
+        // A role that is the name again is no line, in whatever case; one
+        // that only holds the name still says something.
+        for (role, line) in [
+            ("Clerk", ""),
+            (" clerk ", ""),
+            ("Clerk of works", "crew member: Clerk of works"),
+            ("", "crew member"),
+        ] {
+            let mut state = yard(&[]);
+            let said = state.peers[0].said.as_mut().unwrap();
+            said.roster[0].role = role.into();
+            let (m, _) = Model::new(state, Mode::Chat, None);
+            assert_eq!(m.linked_rows()[0].line, line, "{role:?}");
+        }
     }
 
     /// The sidebar's groups are the rows split three ways: the crew with
-    /// their dots, the linked yards' people, and this yard's people. Only
+    /// their dots, this yard's people, and the linked yards' people. Only
     /// the crew carries dots; the yard row carries none either.
     #[test]
     fn the_sidebar_s_groups_are_the_rows_split_three_ways() {
@@ -20896,7 +20924,7 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].from.as_str(), "mckean@yardr");
         assert!(entries[0].mine);
-        assert_eq!(entries[0].standing.as_deref(), Some("sent; mayor is idle"));
+        assert_eq!(entries[0].standing.as_deref(), Some("sent"));
         assert_eq!(m.unread("mayor"), 0);
         // A mail from a name trusted as someone else is dropped, as
         // before.
@@ -21691,10 +21719,15 @@ mod tests {
             ],
         );
         let standing: Vec<Option<String>> = m.entries().into_iter().map(|e| e.standing).collect();
-        assert_eq!(
-            standing,
-            [None, None, Some("sent; assembly is idle".to_string())]
-        );
+        assert_eq!(standing, [None, None, Some("sent".to_string())]);
+        // The idle member reads them.
+        m.event(&event(
+            21,
+            "mail_read",
+            "assembly",
+            json!({"reader": "assembly", "through": 14}),
+        ));
+        assert_eq!(m.entries()[2].standing.as_deref(), Some("read"));
     }
 
     #[test]
@@ -25117,7 +25150,7 @@ mod tests {
                 member("yardmaster", "running", "working"),
             ],
         );
-        assert_eq!(m.rows()[0].line, "idle");
+        assert_eq!(m.rows()[0].line, "");
     }
 
     #[test]
@@ -25203,7 +25236,7 @@ mod tests {
     }
 
     #[test]
-    fn the_users_of_the_yard_have_rows_after_the_linked_yards_and_the_window_s_own_is_theirs() {
+    fn the_users_of_the_yard_have_rows_after_the_crew_and_the_window_s_own_is_last() {
         let mut state = yard(&[(6, "ada"), (7, "jo")]);
         state.users = vec![user("ada"), user("jo")];
         let (mut m, _) = Model::new(state, Mode::Chat, None);
@@ -25212,14 +25245,21 @@ mod tests {
             [
                 "assembly",
                 "yardmaster",
+                "ada",
                 "clerk@north",
                 "mckean@north",
-                "ada",
                 "jo"
             ]
         );
+        // The keys step in the order the rows stand in.
+        let stepped: Vec<Selected> = names(&m)
+            .into_iter()
+            .map(Selected::Conversation)
+            .chain([Selected::Yard])
+            .collect();
+        assert_eq!(m.order_in(Mode::Chat), stepped);
         let rows = m.rows();
-        assert_eq!((rows[4].line.as_str(), rows[4].unread), ("person", 1));
+        assert_eq!((rows[2].line.as_str(), rows[2].unread), ("person", 1));
         assert_eq!(
             (rows[5].line.as_str(), rows[5].unread),
             ("notes to self", 1)
@@ -25589,10 +25629,7 @@ mod tests {
                 .iter()
                 .map(|e| (e.from.as_str(), e.mine, e.standing.as_deref()))
                 .collect::<Vec<_>>(),
-            [
-                ("mayor", false, None),
-                ("mckean@yardr", true, Some("sent; mayor is idle"))
-            ]
+            [("mayor", false, None), ("mckean@yardr", true, Some("sent"))]
         );
 
         // In their own row the same name is the other end: mail to them,

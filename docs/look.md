@@ -321,6 +321,10 @@ ellipsis; under it, past the lamp's room, a line for each further fact
 in the meta role and quiet; and at the end of the last line a short id
 in the mono face at the code size, or a count in quiet words.
 
+- A crew member's row in Chat is one line, so that the rows under it never
+  move as it starts and stops work: the lamp, the name, and at the right end
+  its state's word in the meta role, `faint`, or the unread words in its
+  place. An idle member has the lamp alone.
 - An open ask's row is its bead: the rust lamp and the bead's title,
   semibold, then a line for each open ask (what it wants and its number
   in the text colour, `run 1`, `pick 2`, `words 4`, then the question's

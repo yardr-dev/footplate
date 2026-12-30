@@ -4070,18 +4070,18 @@ mod tests {
         assert_eq!(counts(cx), (vec![("jo".to_string(), 2)], 0));
         assert_eq!(yard.asked("AckUserInbox"), Vec::<serde_json::Value>::new());
 
-        // Past the linked yard's row and ada's to the user's own: it shows
+        // Past ada's row and the linked yard's to the user's own: it shows
         // both, and all the mail there is is acknowledged.
         let read_with = |with: &str| {
             yard.asked("Conversation").last() == Some(&json!({"a": "jo", "b": with, "limit": 50}))
         };
         yard.answer("Conversation", r#"{"result": []}"#);
         cx.simulate_keystrokes("tab");
+        wait(cx, "ada's conversation read", |_| read_with("ada"));
+        cx.simulate_keystrokes("tab");
         wait(cx, "the linked yard's conversation read", |_| {
             read_with("clerk@north")
         });
-        cx.simulate_keystrokes("tab");
-        wait(cx, "ada's conversation read", |_| read_with("ada"));
         yard.answer("Conversation", &json!({"result": own}).to_string());
         cx.simulate_keystrokes("tab");
         wait(cx, "the user's own row", |cx| {
@@ -4116,7 +4116,7 @@ mod tests {
         wait(cx, "ada's mail counted", |cx| {
             counts(cx) == (vec![("ada".to_string(), 1)], 0)
         });
-        cx.simulate_keystrokes("shift-tab");
+        cx.simulate_keystrokes("shift-tab shift-tab");
         wait(cx, "ada's mail shown", |cx| {
             texts(&view, cx) == ["Hello jo."]
         });
@@ -5467,7 +5467,7 @@ mod tests {
             stands(&view, cx)
                 == (
                     Some("idle"),
-                    Some("sent; yardmaster is idle".to_string()),
+                    Some("sent".to_string()),
                     Some(model::Dot::Idle),
                 )
         });
@@ -25849,15 +25849,29 @@ yardr.dev
     }
 
     /// Chat's groups hold their rows in order, each under its head: the
-    /// crew with their states as dots beside their names, the linked
-    /// yards' people with their peer suffixes drawn apart, this yard's
-    /// people; and the yard's log at the column's foot, under no head.
+    /// crew with their states as dots beside their names, this yard's
+    /// people, the linked yards' people with their peer suffixes drawn
+    /// apart; and the yard's log at the column's foot, under no head.
     /// Only the crew carries dots. The yard's
-    /// count is a badge; the rows' counts stay quiet words.
+    /// count is a badge; the rows' counts stay quiet words. A crew
+    /// member's state and unread come and go at the end of the name's line
+    /// and move no row under it.
     #[gpui::test]
     fn the_chat_groups_hold_their_rows_with_dots_and_peers(cx: &mut TestAppContext) {
         let yard = Yard::start();
         a_yard_of_jo(&yard);
+        yard.answer(
+            "Users",
+            r#"{"result": [{"name": "ada", "cursor": 0, "notification_cursor": 0},
+                           {"name": "jo", "cursor": 5, "notification_cursor": 0}]}"#,
+        );
+        yard.answer(
+            "Peers",
+            r#"{"result": [{"name": "north", "send": ["mail"], "receive": ["mail"],
+                "said": {"roster": [{"name": "clerk", "kind": "crew", "role": "Keeps the books", "mail": true},
+                                    {"name": "yardmaster", "kind": "crew", "role": "Yardmaster", "mail": true}],
+                         "at": "2026-10-08T09:30:00Z"}}]}"#,
+        );
         yard.answer("UserNotifications", &notices_many(2));
         let (view, cx) = opened(&yard, &["Shall I land it?"], cx);
         wait(cx, "the notices", |cx| {
@@ -25871,9 +25885,10 @@ yardr.dev
         let master = bounds_of(cx, "row name yardmaster");
         let linked = bounds_of(cx, "group Linked yards");
         let clerk = bounds_of(cx, "row name clerk@north");
-        // jo is the window's own: no one of the people, so no People head
-        // stands, and the row is the notes to self at the foot.
-        assert!(!drawn(cx, "group People"));
+        let people = bounds_of(cx, "group People");
+        let ada = bounds_of(cx, "row name ada");
+        // jo is the window's own: no one of the people, and the row is the
+        // notes to self at the foot.
         let jo = bounds_of(cx, "row name jo");
         let foot = bounds_of(cx, "yard log foot");
         let yard_row = bounds_of(cx, "row yard");
@@ -25882,6 +25897,8 @@ yardr.dev
             ("crew head", &crew),
             ("assembly", &assembly),
             ("yardmaster", &master),
+            ("people head", &people),
+            ("ada", &ada),
             ("linked head", &linked),
             ("clerk", &clerk),
             ("yard log", &foot),
@@ -25929,6 +25946,42 @@ yardr.dev
             peer.right() <= clerk.right() + px(1.) && peer.left() >= clerk.left(),
             "the peer stands off its name: {peer:?} {clerk:?}"
         );
+        // A linked name whose role is that name again has one line.
+        assert!(drawn(cx, "row line clerk@north"));
+        assert!(drawn(cx, "row name yardmaster@north"));
+        assert!(!drawn(cx, "row line yardmaster@north"));
+        // An idle member's row is the lamp and the name; the others' word
+        // stands at the end of the name's line, none under it.
+        assert!(!drawn(cx, "row state yardmaster"));
+        let word = bounds_of(cx, "row state assembly");
+        assert!(
+            word.left() >= assembly.right()
+                && word.top() < assembly.bottom()
+                && assembly.top() < word.bottom(),
+            "the state stands off the name's line: {word:?} {assembly:?}"
+        );
+        assert!(!drawn(cx, "row line assembly"));
+        // The yardmaster starts work and assembly writes: the word and the
+        // unread words stand at the end of their lines, the unread in the
+        // state's place, and no row moves.
+        let rows = [
+            "row assembly",
+            "row yardmaster",
+            "row ada",
+            "row clerk@north",
+        ];
+        let stood = rows.map(|row| bounds_of(cx, row));
+        yard.emit(r#"{"seq": 21, "kind": "crew_status", "actor": "yard", "at": "2026-10-08T09:31:00Z", "data": {"crew": "yardmaster", "status": "working", "was": "idle"}}"#);
+        wait(cx, "the yardmaster's word", |cx| {
+            drawn(cx, "row state yardmaster")
+        });
+        assert_eq!(rows.map(|row| bounds_of(cx, row)), stood);
+        yard.emit(r#"{"seq": 22, "kind": "mail", "actor": "assembly", "data": {"to": "jo", "to_user": true, "text": "Built."}, "at": "2026-10-08T09:32:00Z"}"#);
+        wait(cx, "assembly's unread", |cx| {
+            drawn(cx, "row unread assembly")
+        });
+        assert!(!drawn(cx, "row state assembly"));
+        assert_eq!(rows.map(|row| bounds_of(cx, row)), stood);
         // The yard's count is a badge sixteen high, not words.
         let badge = bounds_of(cx, "row unread yard");
         assert!(

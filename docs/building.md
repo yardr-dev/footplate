@@ -581,8 +581,8 @@ from the scratchpad is shot as `<out>-shown.png`:
     SHOT_TRAY=with scripts/shot-linux.sh yardmaster "$shot"
 
 The states are `yardmaster` (the conversation with the yardmaster, with a
-few mails), `crew` (chat with the sidebar's groups full: crew working
-and stopped, a linked yard's people, this yard's people, and unread
+few mails), `crew` (chat with the sidebar's groups full: crew working,
+idle and stopped, this yard's people, a linked yard's people, and unread
 notices), `crew-run` (that conversation with what the yardmaster runs on
 at the right of its line, `claude-opus-5-6` and `high`), `crew-run-menu` (the
 menu it opens), `crew-run-harness` (that menu with its list of harnesses

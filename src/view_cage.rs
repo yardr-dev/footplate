@@ -1,5 +1,8 @@
 //! The Mac Lines view launcher and its proof. The child applies Seatbelt to itself before
 //! exec. The host keeps the request until the kernel answers for that pid.
+//! footplate's own engine for a person's script (view_draw.rs) is held here
+//! too, under a profile that allows nothing, and never turns into another
+//! program.
 
 use std::{
     fs::File,
@@ -8,7 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Only the trampoline can write this pipe. A successful exec closes it.
+/// Only the child can write this pipe. A successful exec closes it, and so
+/// does footplate's own engine once it is held.
 /// A refusal fits in a single small write and must never become success
 /// through an empty or unreadable diagnostic.
 fn launcher_status(reader: &mut impl Read) -> io::Result<()> {
@@ -59,7 +63,7 @@ fn exclusive(path: &Path, wait: Duration) -> io::Result<File> {
 #[cfg(target_os = "macos")]
 pub use mac::dispatch;
 #[cfg(target_os = "macos")]
-pub(crate) use mac::{View, empty, launch, lease};
+pub(crate) use mac::{View, empty, hold, launch, launch_draw, lease};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Profile {
@@ -219,7 +223,8 @@ struct Checks {
     outbound: i32,
     home: i32,
     library: i32,
-    scratch: i32,
+    // None where the child has no scratch directory.
+    scratch: Option<i32>,
 }
 
 impl Checks {
@@ -230,7 +235,7 @@ impl Checks {
             Err("Could not confirm the view is blocked from the network.")
         } else if self.home != 1 || self.library != 1 {
             Err("Could not confirm the view is blocked from your home and Library.")
-        } else if self.scratch != 0 {
+        } else if self.scratch.is_some_and(|scratch| scratch != 0) {
             Err("Could not confirm the view can read its scratch directory.")
         } else {
             Ok(())
@@ -414,7 +419,7 @@ mod mac {
         Ok(unsafe { std::mem::transmute::<*mut libc::c_void, Check>(symbol(c"sandbox_check")?) })
     }
 
-    fn verify(check: Check, child: &Child, home: &Path, scratch: &Path) -> Result<()> {
+    fn verify(check: Check, child: &Child, home: &Path, scratch: Option<&Path>) -> Result<()> {
         // The variadic argument for SANDBOX_FILTER_PATH is the path's
         // C string. SANDBOX_FILTER_NONE takes no argument.
         let pid = child.id() as libc::pid_t;
@@ -426,12 +431,12 @@ mod mac {
             outbound: unsafe { check(pid, c"network-outbound".as_ptr(), 0) },
             home: read(home)?,
             library: read(&home.join("Library"))?,
-            scratch: read(scratch)?,
+            scratch: scratch.map(read).transpose()?,
         };
         eprintln!(
             "pid {pid} before request, pw_dir {}, scratch {}, {checks:?}",
             home.display(),
-            scratch.display()
+            scratch.unwrap_or(Path::new("none")).display()
         );
         Ok(checks.verify()?)
     }
@@ -439,7 +444,7 @@ mod mac {
     pub(crate) struct View {
         pub(crate) child: Child,
         pub(crate) service: Option<Service>,
-        _scratch: tempfile::TempDir,
+        _scratch: Option<tempfile::TempDir>,
         _cache: Option<Cache>,
         // Fields drop in order, after Drop has reaped the child.
         _lease: Option<Lease>,
@@ -478,6 +483,45 @@ mod mac {
         }
     }
 
+    // The writer must survive just the first exec. Change its flag
+    // only in the forked child so another spawn cannot inherit it.
+    fn keep_status(command: &mut Command, fd: RawFd) {
+        unsafe {
+            command.pre_exec(move || {
+                if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
+
+    // Gives the view back once its child has said that it is held and the
+    // kernel says so too. On any refusal the view drops, which ends the
+    // child with nothing sent to it. The caller has closed the writer.
+    fn held(
+        mut view: View,
+        mut status: io::PipeReader,
+        check: Check,
+        home: &Path,
+        scratch: Option<&Path>,
+    ) -> Result<View> {
+        let mut poll = libc::pollfd {
+            fd: status.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        if unsafe { libc::poll(&mut poll, 1, 10000) } != 1 {
+            return Err("No answer from the view launcher.".into());
+        }
+        launcher_status(&mut status)?;
+        verify(check, &view.child, home, scratch)?;
+        if view.child.try_wait()?.is_some() {
+            return Err("The view stopped before the first request.".into());
+        }
+        Ok(view)
+    }
+
     /// A GPU view with a lease gets its own Metal cache. The cage proof
     /// has no catalog id and gets no cache.
     pub(crate) fn launch(
@@ -507,7 +551,7 @@ mod mac {
             _ => None,
         };
 
-        let (mut reader, writer) = io::pipe()?;
+        let (reader, writer) = io::pipe()?;
         let fd = writer.as_raw_fd();
         let mut command = Command::new(env::current_exe()?);
         command
@@ -529,49 +573,58 @@ mod mac {
             fd,
             service.as_ref().map(|s| s.name.as_str()),
         );
-        // The writer must survive just the first exec. Change its flag
-        // only in the forked child so another spawn cannot inherit it.
-        unsafe {
-            command.pre_exec(move || {
-                if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
-                    return Err(io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-        let mut view = View {
+        keep_status(&mut command, fd);
+        let view = View {
             child: command.spawn()?,
             service,
-            _scratch: scratch,
+            _scratch: Some(scratch),
             _cache: cache,
             _lease: lease,
         };
         drop(writer);
-        let mut poll = libc::pollfd {
-            fd: reader.as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
+        held(view, reader, check, &home, Some(&dir))
+    }
+
+    /// Starts footplate's own engine (`program`, this very program) for a
+    /// person's script. It has no directory of its own and is told nothing
+    /// but where to answer.
+    pub(crate) fn launch_draw(program: &Path) -> Result<View> {
+        let check = checker()?;
+        let home = home()?.canonicalize()?;
+        let (reader, writer) = io::pipe()?;
+        let fd = writer.as_raw_fd();
+        let mut command = Command::new(program);
+        command
+            .arg(crate::view_draw::DRAW)
+            .env_clear()
+            .env(STATUS, fd.to_string())
+            .current_dir("/")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        keep_status(&mut command, fd);
+        let view = View {
+            child: command.spawn()?,
+            service: None,
+            _scratch: None,
+            _cache: None,
+            _lease: None,
         };
-        if unsafe { libc::poll(&mut poll, 1, 10000) } != 1 {
-            return Err("No answer from the view launcher.".into());
-        }
-        launcher_status(&mut reader)?;
-        verify(check, &view.child, &home, &dir)?;
-        if view.child.try_wait()?.is_some() {
-            return Err("The view stopped before the first request.".into());
-        }
-        Ok(view)
+        drop(writer);
+        held(view, reader, check, &home, None)
     }
 
     const RENDER: &str = "Render.app/Contents/MacOS/render";
     const BUNDLE: &str = "Render.app";
     const SERVICE: &str = "FOOTPLATE_CAGE_SERVICE";
     const STATUS: &str = "FOOTPLATE_CAGE_STATUS";
+    /// The whole profile of footplate's own engine.
+    const NOTHING: &CStr = c"(version 1)(deny default)";
 
     // The descriptor limit can be lowered after opening a file. Inspect
     // the actual table in the single-threaded trampoline and refuse a
-    // truncated list. Only stdio and the close-on-exec writer may stay.
-    fn close_others(status: RawFd) -> Result<()> {
+    // truncated list. Only stdio and the status writer may stay.
+    fn close_others(status: Option<RawFd>) -> Result<()> {
         let mut files = [libc::proc_fdinfo {
             proc_fd: 0,
             proc_fdtype: 0,
@@ -591,11 +644,62 @@ mod mac {
         }
         for file in &files[..(bytes / libc::PROC_PIDLISTFD_SIZE) as usize] {
             let fd = file.proc_fd;
-            if fd > 2 && fd != status && unsafe { libc::close(fd) } != 0 {
+            if fd > 2 && Some(fd) != status && unsafe { libc::close(fd) } != 0 {
                 return Err(io::Error::last_os_error().into());
             }
         }
         Ok(())
+    }
+
+    // The pipe a host waits on, where one started this child.
+    fn status() -> Option<RawFd> {
+        env::var(STATUS)
+            .ok()
+            .and_then(|s| s.parse::<RawFd>().ok())
+            .filter(|&fd| fd > 2)
+    }
+
+    // Tells the host why the child is not held. An empty reason would read
+    // as success.
+    fn refuse(fd: RawFd, why: &str) {
+        let bytes = if why.is_empty() {
+            b"Unknown failure".as_slice()
+        } else {
+            why.as_bytes()
+        };
+        unsafe {
+            libc::write(fd, bytes.as_ptr().cast(), bytes.len().min(512));
+        }
+    }
+
+    /// Puts this process under a profile that allows nothing, whoever started
+    /// it, for good: what is open is closed first, but for stdio, and no
+    /// program can be started afterwards. A host learns of it as it learns of
+    /// an exec, by the end of the status pipe. It must run before any thread
+    /// starts.
+    pub(crate) fn hold() -> Result<()> {
+        let status = status();
+        let held = close_others(status).and_then(|()| {
+            let init = unsafe {
+                std::mem::transmute::<*mut libc::c_void, Init>(symbol(
+                    c"sandbox_init_with_parameters",
+                )?)
+            };
+            let params = [ptr::null()];
+            if unsafe { init(NOTHING.as_ptr(), 0, params.as_ptr(), ptr::null_mut()) } != 0 {
+                return Err("Seatbelt refused the view profile.".into());
+            }
+            Ok(())
+        });
+        if let Some(fd) = status {
+            if let Err(why) = &held {
+                refuse(fd, &why.to_string());
+            }
+            if unsafe { libc::close(fd) } != 0 {
+                return Err(io::Error::last_os_error().into());
+            }
+        }
+        held
     }
 
     fn trampoline(fd: RawFd, args: &[String]) -> Result<()> {
@@ -677,7 +781,7 @@ mod mac {
         ];
         let argv = [render.as_ptr(), ptr::null()];
 
-        close_others(fd)?;
+        close_others(Some(fd))?;
         unsafe {
             if init(rules.as_ptr(), 0, params.as_ptr(), ptr::null_mut()) != 0 {
                 return Err("Seatbelt refused the view profile.".into());
@@ -725,25 +829,14 @@ mod mac {
             })
             .collect::<Result<Vec<_>>>();
         let result = if cage {
-            let fd = env::var(STATUS)
-                .ok()
-                .and_then(|s| s.parse::<RawFd>().ok())
-                .filter(|&fd| fd > 2);
-            match fd {
+            match status() {
                 Some(fd) => {
                     let result = args.and_then(|args| trampoline(fd, &args));
                     let message = match &result {
                         Err(why) => why.to_string(),
                         Ok(()) => "The view did not start.".to_owned(),
                     };
-                    let bytes = if message.is_empty() {
-                        b"Unknown failure".as_slice()
-                    } else {
-                        message.as_bytes()
-                    };
-                    unsafe {
-                        libc::write(fd, bytes.as_ptr().cast(), bytes.len().min(512));
-                    }
+                    refuse(fd, &message);
                     result
                 }
                 None => Err("Missing view status pipe.".into()),
@@ -770,17 +863,20 @@ mod mac {
             assert_eq!(lookup, service.map(OsStr::new));
         }
         let mut child = command.env_clear().stdin(Stdio::piped()).spawn().unwrap();
-        let result = verify(
-            checker().unwrap(),
-            &child,
-            &home().unwrap(),
-            &temp().unwrap(),
-        );
+        // With a scratch directory, and as footplate's own engine without one.
+        for scratch in [Some(temp().unwrap()), None] {
+            let result = verify(
+                checker().unwrap(),
+                &child,
+                &home().unwrap(),
+                scratch.as_deref(),
+            );
+            assert_eq!(
+                result.unwrap_err().to_string(),
+                "The view did not start in a sandbox."
+            );
+        }
         child.wait().unwrap();
-        assert_eq!(
-            result.unwrap_err().to_string(),
-            "The view did not start in a sandbox."
-        );
     }
 
     #[test]
@@ -812,7 +908,7 @@ mod mac {
             let mut view = View {
                 child,
                 service: None,
-                _scratch: tempfile::tempdir().unwrap(),
+                _scratch: Some(tempfile::tempdir().unwrap()),
                 _cache: Some(Cache { dir: cache.clone() }),
                 _lease: None,
             };
@@ -977,9 +1073,14 @@ mod tests {
             outbound: 1,
             home: 1,
             library: 1,
-            scratch: 0,
+            scratch: Some(0),
         };
         assert!(good.verify().is_ok());
+        let without = Checks {
+            scratch: None,
+            ..good
+        };
+        assert!(without.verify().is_ok());
         for bad in [-1, 0, 2] {
             for failed in [
                 Checks {
@@ -1001,7 +1102,7 @@ mod tests {
         }
         for bad in [-1, 1, 2] {
             let failed = Checks {
-                scratch: bad,
+                scratch: Some(bad),
                 ..good
             };
             assert!(failed.verify().is_err());

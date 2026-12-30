@@ -52,8 +52,9 @@ use crate::view_cage::View;
 #[cfg(not(target_os = "macos"))]
 pub(crate) struct View {
     pub child: std::process::Child,
+    // None where the child draws a person's script: it has no package.
     #[cfg(target_os = "linux")]
-    _stage: Stage,
+    _stage: Option<Stage>,
 }
 
 #[cfg(target_os = "linux")]
@@ -548,8 +549,79 @@ pub(crate) fn proof_install<'a>(
 
 #[cfg(target_os = "linux")]
 impl View {
-    pub(crate) fn stage(&self) -> &Path {
-        self._stage._dir.path()
+    pub(crate) fn stage(&self) -> Option<&Path> {
+        Some(self._stage.as_ref()?._dir.path())
+    }
+}
+
+/// The program file footplate runs from, as it was when it started. An
+/// update puts another in its place, and a child started from that would be
+/// another footplate than the one that sends it requests.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+static PROGRAM: std::sync::OnceLock<Option<Program>> = std::sync::OnceLock::new();
+
+/// Notes the program file, as `main` starts.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) fn note_program() {
+    PROGRAM.get_or_init(|| env::current_exe().and_then(Program::at).ok());
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+struct Program {
+    path: PathBuf,
+    mark: [i128; 5],
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+impl Program {
+    fn at(path: PathBuf) -> io::Result<Program> {
+        use std::os::unix::fs::MetadataExt;
+        let file = fs::metadata(&path)?;
+        // The file a program runs from keeps its inode while it runs, so no
+        // other can have the same. The rest tells of one written over.
+        let mark = [
+            file.dev().into(),
+            file.ino().into(),
+            file.size().into(),
+            file.mtime().into(),
+            file.mtime_nsec().into(),
+        ];
+        Ok(Program { path, mark })
+    }
+
+    fn unchanged(&self) -> Result<&Path> {
+        if Program::at(self.path.clone()).is_ok_and(|now| now.mark == self.mark) {
+            Ok(&self.path)
+        } else {
+            Err("The footplate program was replaced since it started. Restart footplate.".into())
+        }
+    }
+}
+
+/// Starts footplate's own engine for a person's script (view_draw.rs) in a
+/// cage: the script is the first line to send it, lines-v1 requests follow.
+/// It is this same program, and it makes sure of its cage itself before it
+/// reads. The host's part is the system's: on a Mac the kernel is asked about
+/// the child here, before anything can be sent; on Linux bubblewrap starts
+/// nothing where it cannot build the cage.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) fn launch_draw() -> Result<View> {
+    supported()?;
+    let program = PROGRAM
+        .get()
+        .and_then(Option::as_ref)
+        .ok_or("Could not find the footplate program. Restart footplate.")?
+        .unchanged()?;
+    #[cfg(target_os = "macos")]
+    return crate::view_cage::launch_draw(program);
+    #[cfg(target_os = "linux")]
+    {
+        linux::check()?;
+        let child = linux::draw_command(program, |path| fs::read_link(path).ok()).spawn()?;
+        Ok(View {
+            child,
+            _stage: None,
+        })
     }
 }
 
@@ -662,7 +734,7 @@ impl Plugin {
             }
             Ok(View {
                 child: command.spawn()?,
-                _stage: stage,
+                _stage: Some(stage),
             })
         }
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
@@ -682,6 +754,8 @@ mod linux {
     };
 
     const BWRAP: &str = "/usr/bin/bwrap";
+    // As view_draw::DRAW, which a Windows build of the tests does not have.
+    const DRAW: &str = "--view-draw";
 
     pub(super) enum Probe {
         Ready,
@@ -840,12 +914,8 @@ mod linux {
             .collect()
     }
 
-    pub(super) fn command(
-        view: &Manifest,
-        stage: &Path,
-        nodes: &[RenderNode],
-        read_link: impl Fn(&str) -> Option<PathBuf>,
-    ) -> Result<Command, &'static str> {
+    // The cage without its /view: what every child is held to and can read.
+    fn cage(read_link: impl Fn(&str) -> Option<PathBuf>) -> Command {
         let mut cmd = bubblewrap();
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -867,6 +937,30 @@ mod linux {
             .args(["--dir", "/home/view"])
             .args(["--setenv", "HOME", "/home/view"])
             .args(["--setenv", "XDG_RUNTIME_DIR", "/tmp"]);
+        cmd
+    }
+
+    /// footplate's own engine for a person's script: this program alone, and
+    /// no GPU. The mode looks for exactly these mounts (view_draw.rs).
+    pub(super) fn draw_command(
+        program: &Path,
+        read_link: impl Fn(&str) -> Option<PathBuf>,
+    ) -> Command {
+        let mut cmd = cage(read_link);
+        cmd.arg("--ro-bind")
+            .arg(program)
+            .args(["/view/render", "--chdir", "/view", "--", "/view/render"])
+            .arg(DRAW);
+        cmd
+    }
+
+    pub(super) fn command(
+        view: &Manifest,
+        stage: &Path,
+        nodes: &[RenderNode],
+        read_link: impl Fn(&str) -> Option<PathBuf>,
+    ) -> Result<Command, &'static str> {
+        let mut cmd = cage(read_link);
         if view.allows("gpu") {
             if nodes.is_empty() {
                 return Err(
@@ -1205,7 +1299,37 @@ pub(crate) mod tests {
             linux::command(&view, stage, &[], |_| None).unwrap_err(),
             "This view needs a GPU render node in /dev/dri with a matching sysfs entry"
         );
+        // footplate's own engine has the same cage, with this program alone.
+        let own = linux::draw_command(Path::new("/opt/footplate"), |_| None);
+        assert_eq!(own.get_program(), "/usr/bin/bwrap");
+        assert_eq!(own.get_envs().count(), 0);
+        let run = "--ro-bind /opt/footplate /view/render --chdir /view
+            -- /view/render --view-draw";
+        assert!(
+            own.get_args().eq([common, split, private, run]
+                .into_iter()
+                .flat_map(str::split_whitespace))
+        );
     }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn a_program_that_was_replaced_starts_no_child() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("footplate");
+        fs::write(&path, "one").unwrap();
+        let program = Program::at(path.clone()).unwrap();
+        assert_eq!(program.unchanged().unwrap(), path);
+        // An update writes the new file aside and moves it into place.
+        let new = dir.path().join("new");
+        fs::write(&new, "two").unwrap();
+        fs::rename(&new, &path).unwrap();
+        let refused = program.unchanged().unwrap_err().to_string();
+        assert!(refused.contains("Restart footplate"), "{refused}");
+        fs::remove_file(&path).unwrap();
+        assert!(program.unchanged().is_err());
+    }
+
     #[test]
     fn staging_survives_another_launch_and_is_reclaimed_after_a_crash() {
         let root = tempfile::tempdir().unwrap();

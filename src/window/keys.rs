@@ -61,7 +61,6 @@ pub(super) fn run_keys() -> [(String, String); 2] {
 pub(super) enum InlineAction {
     Pick(u64),
     Words,
-    Number,
     Open,
     Answer,
     Approve,
@@ -79,7 +78,7 @@ pub(super) fn inline_keys() -> [(String, String); 6] {
             format!("{SECONDARY}+enter"),
             "approve the focused run".into(),
         ),
-        ("i · t".into(), "type words or the card's number".into()),
+        ("i".into(), "type words".into()),
         ("o".into(), "open the whole card in Decide".into()),
         (
             "esc".into(),
@@ -103,12 +102,6 @@ pub(crate) const IMAGE_CONTEXT: &str = "FootplateImage";
 /// Beside the window's own context while a film fills the window: space plays
 /// and pauses it. The window holds the focus then too.
 pub(crate) const FILM_CONTEXT: &str = "FootplateFilm";
-
-/// Where the number of a weighty card with no gate is typed back: its
-/// approval's key approves from the field too, with what the field holds.
-/// Only that key is bound here: a decline's words must not approve, and
-/// no other card's field approves anything.
-pub(crate) const APPROVE_FIELD_CONTEXT: &str = "FootplateApproveField";
 
 /// Where the Yard view's operator pages stand: no field takes text there,
 /// so space, `.` and Copy are the Agent groups and Providers pages' (space
@@ -347,7 +340,7 @@ pub(crate) fn keys_for(view: KeysView, drawer: bool) -> Vec<(String, String)> {
             ),
             (
                 format!("{SECONDARY}+enter"),
-                "on a run ask's card, approves it, after unlocking where the card is weighty, or after its number is typed where no unlock is offered"
+                "on a run ask's card, approves it, after unlocking where the card is weighty, or held down for a moment where no unlock is offered"
                     .into(),
             ),
             (

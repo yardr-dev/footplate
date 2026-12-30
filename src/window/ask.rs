@@ -415,8 +415,8 @@ pub(crate) fn secret_goes(secret: &api::Secret) -> &'static str {
 
 /// The keys of a secret ask's card, with the way for a person without the
 /// field: the same answer in a terminal on the yard's machine. Where the
-/// Mac's unlock stands in front, Enter opens it first; where the card
-/// takes its number back, `i` types the number before the value.
+/// Mac's unlock stands in front, Enter opens it first; where no unlock is
+/// offered, Enter is held.
 /// `about` is what its Ask button reads, where it has one.
 pub(crate) fn secret_keys(bead: &str, ask: u64, approval: Approval, about: Option<&str>) -> String {
     let keys = match approval {
@@ -426,8 +426,8 @@ pub(crate) fn secret_keys(bead: &str, ask: u64, approval: Approval, about: Optio
         Approval::Unlock => format!(
             "i types it · enter sends it to the yard after unlocking · esc leaves, and nothing is sent · or in a terminal: yardr bead answer {bead} {ask} --secret"
         ),
-        Approval::TypeBack => format!(
-            "i types the number, then it · enter sends it to the yard with its number · esc leaves, and nothing is sent · or in a terminal: yardr bead answer {bead} {ask} --secret"
+        Approval::Hold => format!(
+            "i types it · enter held down sends it to the yard · esc leaves, and nothing is sent · or in a terminal: yardr bead answer {bead} {ask} --secret"
         ),
         Approval::Nowhere => format!("in a terminal: yardr bead answer {bead} {ask} --secret"),
     };
@@ -482,26 +482,26 @@ pub(crate) fn approve_unlock_label(yard: &str) -> String {
 }
 
 /// How the card's approval goes: straight to the yard, through the Mac's
-/// unlock first, after the ask's number is typed back where no unlock is
-/// offered, or nowhere from this window, where the card shows where to
+/// unlock first, by holding its button where no unlock is offered
+/// (`hold.rs`), or nowhere from this window, where the card shows where to
 /// approve instead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Approval {
     Direct,
     Unlock,
-    TypeBack,
+    Hold,
     Nowhere,
 }
 
 /// How the ask's card approves: nowhere where the yard takes no approval
 /// from this window; through the Mac's unlock where a weighty card has
-/// one; after the ask's number is typed back where it has none, as a
-/// terminal asks it back; straight to the yard otherwise.
+/// one; by holding its button where it has none; straight to the yard
+/// otherwise.
 pub(crate) fn approval(weighty: bool, gate: bool, elsewhere: bool) -> Approval {
     match (weighty, gate, elsewhere) {
         (_, _, true) => Approval::Nowhere,
         (true, true, false) => Approval::Unlock,
-        (true, false, false) => Approval::TypeBack,
+        (true, false, false) => Approval::Hold,
         (false, _, false) => Approval::Direct,
     }
 }
@@ -543,33 +543,15 @@ pub(crate) const RUN_PROPOSED: &str = "the command this ask proposed:";
 pub(crate) const APPROVE_ELSEWHERE: &str =
     "this yard takes no approval from footplate. Approve in a terminal on the yard's machine:";
 
-/// What a weighty card says over its number field where this window has
-/// no gate: what to type and why, in the terminal's words. `verb` is what
-/// the number lets through: approving a run ask, giving a secret.
-pub(crate) fn typeback_line(ask: u64, verb: &str) -> String {
-    format!("type the ask's number, {ask}, to {verb} this weighty card")
-}
-
-/// What the window says where the number field holds anything but the
-/// ask's number: nothing went, and the card stays as it is, in the
-/// terminal's words.
-pub(crate) fn typeback_mismatch(ask: u64) -> String {
-    format!("ask {ask}'s number was not typed back, so nothing was done")
-}
-
 /// The keys of a run ask's card, beside what its buttons say: the
 /// approval and ask-about-this stand on their buttons' chips, so the
 /// line names only what no button does. Enter is named because it does
-/// nothing here; where the card takes its number back, `i` types it.
+/// nothing here.
 pub(crate) fn run_keys(approval: Approval) -> String {
-    let mut keys: Vec<String> = Vec::new();
-    if !matches!(approval, Approval::Nowhere) {
-        keys.push("enter alone approves nothing".to_string());
+    match approval {
+        Approval::Nowhere => String::new(),
+        _ => "enter alone approves nothing".to_string(),
     }
-    if matches!(approval, Approval::TypeBack) {
-        keys.push("i types the number".to_string());
-    }
-    keys.join(" · ")
 }
 
 /// A command as a text that is drawn as one code block: whole, wrapped
@@ -776,12 +758,6 @@ pub(crate) fn decided_keys(detail: &DecidedDetail) -> String {
     format!("1-{} change your pick", detail.options.len())
 }
 
-/// The button that sends a card, exactly as Enter does: `Give NAME` on a
-/// secret ask, `Answer ↵` or `Send ↵` where words alone go, `Answer: 1 ·
-/// Move them now ↵` with an option (`Change to: 2 · …` on a dealt with).
-/// Disabled while its field is empty: drawn faint, and no click. A pick
-/// button is never disabled: a pick alone sends. The option is the pick,
-/// else the recommendation, which stands preselected.
 /// A card button that stays out of tab order so clicks that leave the card
 /// open keep focus where it stood.
 pub(crate) fn card_kit_button(id: String, enabled: bool) -> Button {
@@ -801,39 +777,6 @@ fn labelled(button: Button, id: &str, text: String) -> Button {
             .text_ellipsis()
             .child(text_measured(id, text)),
     )
-}
-
-pub(crate) fn send_button(
-    id: String,
-    text: String,
-    enabled: bool,
-    cx: &mut Context<Footplate>,
-) -> Button {
-    labelled(card_kit_button(id.clone(), enabled), &id, text)
-        .primary()
-        .on_click(cx.listener(|this, _, window, cx| this.decide(window, cx)))
-}
-
-/// The button that approves a run ask, exactly as its key does, which it
-/// names with the yard that runs the command: `Approve in plantime (⌘↵)`.
-/// Where the Mac's unlock stands in front, it says so instead:
-/// `Approve in plantime after unlocking`. Disabled while an approval is
-/// with the yard.
-pub(crate) fn approve_button(
-    id: String,
-    yard: &str,
-    unlock: bool,
-    enabled: bool,
-    cx: &mut Context<Footplate>,
-) -> Button {
-    let label = match unlock {
-        true => approve_unlock_label(yard),
-        false => approve_label(yard),
-    };
-    card_kit_button(id, enabled)
-        .primary()
-        .label(label)
-        .on_click(cx.listener(|this, _, _, cx| this.approve(cx)))
 }
 
 /// What a run card's Approve move reads beside its key chip:
@@ -859,10 +802,16 @@ pub(crate) fn move_button(
     click: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
 ) -> Button {
     let enabled = click.is_some();
-    labelled(card_kit_button(id.clone(), enabled), &id, label)
+    still_button(&id, label, Some(key), enabled)
         .map(|el| if filled { el.primary() } else { el.outline() })
-        .child(Kbd::label(key))
         .when_some(click, |el, click| el.on_click(click))
+}
+
+/// A card's button with its key, where it shows one, and no click: a
+/// weighty card's is held instead (`hold.rs`).
+pub(crate) fn still_button(id: &str, label: String, key: Option<String>, enabled: bool) -> Button {
+    labelled(card_kit_button(id.to_string(), enabled), id, label)
+        .when_some(key, |el, key| el.child(Kbd::label(key)))
 }
 
 /// A parked bead's move in Decide's answer row, as the held frame draws

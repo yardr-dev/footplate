@@ -88,7 +88,7 @@ fingerprint, in front of a weighty approval (a run ask, under
 [The window](docs/window.md#the-window)). It is the one file that needs root,
 and it is optional:
 `sudo cp footplate.policy /usr/share/polkit-1/actions/dev.yardr.footplate.policy`.
-Without it a weighty approval asks for the ask's number typed back instead.
+Without it you hold a weighty approval's button for a second and a half instead.
 
 To update, copy the new `footplate` over the old one. To remove it, delete
 `footplate` from `.local/bin`, `footplate.desktop` from

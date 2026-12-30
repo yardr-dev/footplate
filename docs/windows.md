@@ -84,7 +84,7 @@ for those it attributes to you. If the page stays blank after either
 limit, reopen it to see it again.
 
 **Left out of Windows for now.** The system's unlock before a weighty
-approval: the card asks for the ask's number typed back, as it does where a
+approval: the card's button is held for a second and a half, as it is where a
 system offers none, and a save of a stage file, a flow or a repository flow's copy asks
 for the stage's, the flow's or the depot's name typed back. System notifications, which the settings say there are
 none of; the item in the tray, whose settings are not shown; the number on

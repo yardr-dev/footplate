@@ -45,6 +45,7 @@ mod feedback;
 mod film;
 mod firstrun;
 mod harnesses;
+mod hold;
 pub(crate) mod home;
 mod inspector;
 mod invite;
@@ -82,8 +83,8 @@ use feedback::Feedback;
 use firstrun::{FirstRun, Means};
 pub(crate) use keys::key;
 use keys::{
-    AGENTS_CONTEXT, APPROVE_FIELD_CONTEXT, APPROVE_KEY, CONTEXT, DECIDE_HISTORY_CONTEXT,
-    NO_LINE_CONTEXT, PAGE_WEB_CONTEXT, PAGES_CONTEXT, SWITCH_CONTEXT, TYPING_CONTEXT,
+    AGENTS_CONTEXT, APPROVE_KEY, CONTEXT, DECIDE_HISTORY_CONTEXT, NO_LINE_CONTEXT,
+    PAGE_WEB_CONTEXT, PAGES_CONTEXT, SWITCH_CONTEXT, TYPING_CONTEXT,
 };
 use metrics::{MAIL_OVERDRAW, READING_WIDTH};
 use yard::YardEntry;
@@ -268,7 +269,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("f6", NextInline, Some(keys::THREAD_CONTEXT)),
         KeyBinding::new("shift-f6", PreviousInline, Some(keys::THREAD_CONTEXT)),
         KeyBinding::new("i", InlineAction::Words, card),
-        KeyBinding::new("t", InlineAction::Number, card),
         KeyBinding::new("o", InlineAction::Open, card),
         KeyBinding::new("?", ShowKeys, card),
         KeyBinding::new("enter", InlineAction::Answer, card),
@@ -320,7 +320,6 @@ pub fn bind_keys(cx: &mut App) {
         // never with Enter alone: the habit of answering picks must not
         // run a command.
         key("secondary-enter", Approve, Some(NO_LINE_CONTEXT), cx),
-        key("secondary-enter", Approve, Some(APPROVE_FIELD_CONTEXT), cx),
         KeyBinding::new("d", Decline, Some(NO_LINE_CONTEXT)),
         KeyBinding::new("a", AskAbout, Some(NO_LINE_CONTEXT)),
         KeyBinding::new("e", Expand, Some(NO_LINE_CONTEXT)),
@@ -793,14 +792,13 @@ pub struct Footplate {
     /// The field draws the secret as typed, for a look: its toggle's
     /// state, for the ask the field is for, and kept for no other.
     secret_shown: bool,
-    /// The field of a weighty card's typed-back number, where no unlock
-    /// is offered: the ask's number, drawn as typed. It is another than
-    /// the secret field: a secret ask's value and its number are typed
-    /// apart, and the number never carries the value.
-    typeback: Entity<InputState>,
-    /// The session and ask the number field is for: bead IDs and ask
-    /// numbers can be the same in different yards.
-    typeback_for: Option<(u64, String, u64)>,
+    /// The weighty card that is held to be sent, where no unlock is
+    /// offered: one at a time.
+    hold: Option<hold::Hold>,
+    /// The button a press is being made on, while that press is made: what
+    /// begins a hold takes it from here.
+    hold_press: Option<String>,
+    enter_key: hold::EnterKey,
     /// Each conversation card has its own fields, separate from Decide
     /// and the mail draft. Drop them when leaving this conversation.
     inline_cards: HashMap<(String, u64), asks::InlineCard>,
@@ -1246,23 +1244,6 @@ impl Footplate {
             },
         )
         .detach();
-        // A weighty card's typed-back number, where no unlock is offered:
-        // drawn as typed, as a terminal echoes it. Enter in it submits
-        // nothing: the approval or the give reads it, and Enter alone
-        // approves nothing still; cmd/ctrl+Enter approves.
-        let typeback = cx.new(|cx| InputState::new(window, cx));
-        cx.subscribe_in(&typeback, window, |this, _, event: &InputEvent, _, cx| {
-            if matches!(
-                event,
-                InputEvent::PressEnter {
-                    secondary: true,
-                    ..
-                }
-            ) {
-                this.approve(cx);
-            }
-        })
-        .detach();
         // The filter of Decide's column: what is typed is the model's, as it is
         // typed, and the window draws the rows again only when it changed.
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter ( / )"));
@@ -1466,9 +1447,22 @@ impl Footplate {
         // and the system tells of the rest.
         cx.observe_window_activation(window, |this, window, cx| {
             this.front = window.is_window_active();
+            // A key or button let go over another window is not told here.
+            if !this.front {
+                this.end_hold(false, cx);
+            }
             // A pane typed into says whether the window has the keys.
             if this.home_open || this.panel.plugin.is_some() || this.typing_on() {
                 cx.notify();
+            }
+        })
+        .detach();
+        // A hold needs to know of Enter and Esc before their bindings do.
+        let (this, here) = (cx.weak_entity(), window.window_handle());
+        cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle() == here {
+                // A view that is gone holds nothing.
+                let _ = this.update(cx, |this, cx| this.hold_key(event, cx));
             }
         })
         .detach();
@@ -1680,8 +1674,9 @@ impl Footplate {
             secret_for: None,
             secret_left: 0,
             secret_shown: false,
-            typeback,
-            typeback_for: None,
+            hold: None,
+            hold_press: None,
+            enter_key: Default::default(),
             inline_cards: HashMap::new(),
             inline_thread: None,
             approving: None,
@@ -1961,6 +1956,7 @@ impl Render for Footplate {
         self.sync_updates(cx);
         self.reconcile_scroll(window, cx);
         self.sync_inline_fields(window, cx);
+        self.sync_hold(window, cx);
         // The one place the text size is set: every size that goes with the
         // text is in rems, and the text itself is seven eighths of one.
         window.set_rem_size(self.settings.rem());
@@ -2108,8 +2104,7 @@ impl Render for Footplate {
             | Some(Selected::Waiting(_))
             | Some(Selected::Decided(_, _))
                 if self.line.focus_handle(cx).is_focused(window)
-                    || self.secret.focus_handle(cx).is_focused(window)
-                    || self.typeback.focus_handle(cx).is_focused(window) =>
+                    || self.secret.focus_handle(cx).is_focused(window) =>
             {
                 CONTEXT
             }
@@ -2153,6 +2148,14 @@ impl Render for Footplate {
             // A press anywhere gpui draws takes the keys back from a page's
             // web view, which a press in the page gave them to.
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.page_keys_back()))
+            // What ends a weighty card's hold, wherever it is let go.
+            .capture_key_up(cx.listener(Self::hold_key_up))
+            .on_modifiers_changed(cx.listener(Self::hold_modifiers))
+            .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.hold_pointer_up(cx)))
+            .on_mouse_up_out(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.hold_pointer_up(cx)),
+            )
             .on_action(cx.listener(|this, _: &ImagePrevious, _, cx| this.step_image(false, cx)))
             .on_action(cx.listener(|this, _: &ImageNext, _, cx| this.step_image(true, cx)))
             .on_action(cx.listener(film::play_pause))
@@ -2514,7 +2517,7 @@ mod tests {
         approve_move_label, approve_unlock_label, ask_about_label, asked_age, card_head,
         decided_keys, description_line, fenced, give_label, give_unlock_label, lever_plate,
         lever_words, recommended_line, run_keys, run_runs, run_texts, secret_keys, texts_label,
-        typeback_line, typeback_mismatch, words_send,
+        words_send,
     };
     use super::asks::{dir_url, file_url};
     use super::bead::{Button, ROWS_BEFORE_MAIL};
@@ -2723,14 +2726,14 @@ mod tests {
         );
         assert_eq!(secret_keys("bead-s", 7, Approval::Direct, None), ordinary);
         // Where the Mac's unlock stands in front, Enter opens it first;
-        // where no unlock is offered, `i` types the number before the value.
+        // where no unlock is offered, Enter is held.
         assert_eq!(
             secret_keys("bead-s", 7, Approval::Unlock, Some(ASK_ABOUT)),
             "i types it · enter sends it to the yard after unlocking · esc leaves, and nothing is sent · or in a terminal: yardr bead answer bead-s 7 --secret · a ask about this"
         );
         assert_eq!(
-            secret_keys("bead-s", 7, Approval::TypeBack, Some(ASK_ABOUT)),
-            "i types the number, then it · enter sends it to the yard with its number · esc leaves, and nothing is sent · or in a terminal: yardr bead answer bead-s 7 --secret · a ask about this"
+            secret_keys("bead-s", 7, Approval::Hold, Some(ASK_ABOUT)),
+            "i types it · enter held down sends it to the yard · esc leaves, and nothing is sent · or in a terminal: yardr bead answer bead-s 7 --secret · a ask about this"
         );
         assert_eq!(
             secret_keys("bead-s", 7, Approval::Nowhere, Some(ASK_ABOUT)),
@@ -2755,7 +2758,7 @@ mod tests {
         assert_eq!(approval(false, true, false), Approval::Direct);
         assert_eq!(approval(false, false, false), Approval::Direct);
         assert_eq!(approval(true, true, false), Approval::Unlock);
-        assert_eq!(approval(true, false, false), Approval::TypeBack);
+        assert_eq!(approval(true, false, false), Approval::Hold);
         assert_eq!(approval(false, true, true), Approval::Nowhere);
         assert_eq!(approval(true, true, true), Approval::Nowhere);
         assert_eq!(approval(true, false, true), Approval::Nowhere);
@@ -2763,31 +2766,12 @@ mod tests {
             approve_unlock_label("plantime"),
             "Approve in plantime after unlocking"
         );
-        assert_eq!(
-            typeback_line(7, "approve"),
-            "type the ask's number, 7, to approve this weighty card"
-        );
-        assert_eq!(
-            typeback_line(7, "give"),
-            "type the ask's number, 7, to give this weighty card"
-        );
-        assert_eq!(
-            typeback_line(7, "pick"),
-            "type the ask's number, 7, to pick this weighty card"
-        );
-        assert_eq!(
-            typeback_mismatch(7),
-            "ask 7's number was not typed back, so nothing was done"
-        );
         // A run card's keys line names only what no button
         // does: the approval and ask-about-this stand on their buttons'
         // chips.
         assert_eq!(run_keys(Approval::Direct), "enter alone approves nothing");
         assert_eq!(run_keys(Approval::Unlock), "enter alone approves nothing");
-        assert_eq!(
-            run_keys(Approval::TypeBack),
-            "enter alone approves nothing · i types the number"
-        );
+        assert_eq!(run_keys(Approval::Hold), "enter alone approves nothing");
         assert_eq!(run_keys(Approval::Nowhere), "");
     }
 
@@ -3268,9 +3252,37 @@ mod tests {
         view.read_with(cx, |v, cx| v.line.read(cx).value().to_string())
     }
 
-    /// What a weighty card's number field holds.
-    fn typeback_text(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> String {
-        view.read_with(cx, |v, cx| v.typeback.read(cx).value().to_string())
+    /// Enter comes up: `simulate_keystrokes` tells of keys going down alone.
+    fn enter_up(cx: &mut VisualTestContext) {
+        let keystroke = gpui::Keystroke::parse("enter").unwrap();
+        cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    }
+
+    /// Presses `key`, which is Enter with or without a modifier, and lets it
+    /// go once a weighty card has been held for long enough.
+    fn hold_key(cx: &mut VisualTestContext, key: &str) {
+        cx.simulate_keystrokes(key);
+        cx.executor().advance_clock(hold::HOLD);
+        cx.run_until_parked();
+        enter_up(cx);
+    }
+
+    /// Presses the left button where `selector` is drawn, and keeps it down.
+    fn press_on(cx: &mut VisualTestContext, selector: &str) -> gpui::Point<gpui::Pixels> {
+        frames(cx);
+        let at = bounds_of(cx, selector).center();
+        cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
+        cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::default());
+        at
+    }
+
+    /// Approves the open card by a hold that is complete at once, with no
+    /// turn of the executor.
+    fn approve_held(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
+        view.update_in(cx, |v, window, cx| {
+            v.approve(cx);
+            v.hold_complete(window, cx);
+        });
     }
 
     fn placeholder(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> String {
@@ -7097,7 +7109,6 @@ mod tests {
             "words bead-push 23",
             "follow command bead-fol 26 1",
             "weight bead-wt 27 0",
-            "typeback bead-wt 27",
             "words bead-words 28",
         ] {
             assert!(drawn(cx, selector), "{selector}");
@@ -7129,16 +7140,26 @@ mod tests {
         cx.simulate_keystrokes("escape");
         cx.simulate_keystrokes("enter secondary-enter");
         assert!(yard.asked("ApproveAsk").is_empty());
-        // Even the right number in another card's field grants nothing.
-        cx.simulate_keystrokes("t");
-        cx.simulate_input("27");
+        enter_up(cx);
         cx.simulate_keystrokes("shift-f6 shift-f6");
         focused(cx, "bead-wt", 27);
-        cx.simulate_keystrokes("1 enter");
-        assert!(yard.asked("AnswerAsk").is_empty());
-        cx.simulate_keystrokes("t");
-        cx.simulate_input("27");
+        // A weighty card is held here as it is in Decide, by its key or its
+        // button, and a press lets nothing go.
+        assert!(said(cx, "approve bead-run 21").starts_with("Hold to approve in"));
+        cx.simulate_keystrokes("1");
+        assert!(said(cx, "send bead-wt 27").starts_with("Hold to answer 1"));
         cx.simulate_keystrokes("enter");
+        enter_up(cx);
+        assert_eq!(notice(&view, cx), hold::LET_GO);
+        click_on(cx, "send bead-wt 27");
+        assert!(yard.asked("AnswerAsk").is_empty());
+        cx.update(|window, cx| {
+            let focus = view.read(cx).inline_cards[&("bead-wt".into(), 27)]
+                .focus
+                .clone();
+            window.focus(&focus, cx);
+        });
+        hold_key(cx, "enter");
         wait(cx, "weighed pick", |cx| drawn(cx, "refused bead-wt 27"));
         cx.simulate_keystrokes("shift-f6 shift-f6");
         focused(cx, "bead-fol", 26);
@@ -7201,11 +7222,11 @@ mod tests {
         );
         cx.simulate_keystrokes("escape escape");
         assert!(line_focused(&view, cx));
-        cx.simulate_keystrokes("f6 t secondary-a");
-        cx.simulate_input("21");
-        cx.simulate_keystrokes("enter");
+        cx.simulate_keystrokes("f6 enter");
+        enter_up(cx);
         assert!(yard.asked("ApproveAsk").is_empty());
-        cx.simulate_keystrokes("escape secondary-enter");
+        press_on(cx, "approve bead-run 21");
+        cx.executor().advance_clock(hold::HOLD);
         wait(cx, "approve elsewhere", |cx| {
             drawn(cx, "approve elsewhere bead-run 21")
         });
@@ -56623,9 +56644,8 @@ yardr.dev
 
     /// A run ask's card: under the asker's lines the yard's one block, with
     /// the command whole and wrapped, the yard's sentence and the command
-    /// that takes it back. A weighty card without a gate takes its number
-    /// back, and anything else leaves the card; its button opens the gate
-    /// before approving.
+    /// that takes it back. A weighty card without a gate is held, and a
+    /// press leaves the card; its button opens the gate before approving.
     /// Enter approves nothing, with words or without; the card's own key
     /// calls `ApproveAsk` with the ask and nothing of the command. While
     /// the call is with the yard the card says so, and takes no second
@@ -56645,15 +56665,15 @@ yardr.dev
         let command = weighty_long_command();
 
         // The card draws no line for words, and the window has the keys.
-        // With no gate it takes the ask's number back above its control.
+        // With no gate its control says that it is held.
         let in_line = view.update_in(cx, |v, window, cx| {
             v.line.focus_handle(cx).is_focused(window)
         });
         assert!(!in_line);
         assert!(drawn(cx, "run bead-s 7"));
         assert!(drawn(cx, "weight bead-s 7 0"));
-        assert!(drawn(cx, "typeback bead-s 7"));
-        assert!(drawn(cx, "approve bead-s 7"));
+        let label = "Hold to approve in this machine";
+        assert_eq!(said(cx, "approve bead-s 7"), label);
         assert!(!drawn(cx, "words bead-s 7"));
         assert!(!drawn(cx, "send bead-s 7"));
 
@@ -56697,29 +56717,20 @@ yardr.dev
         click_on(cx, "run copy bead-s 7");
         assert_eq!(clipboard(cx).as_deref(), Some(command.as_str()));
 
-        // Enter alone approves nothing, and nothing typed goes with it:
-        // `i` types the card's number, and the picking keys no option.
-        cx.simulate_keystrokes("enter");
-        cx.simulate_keystrokes("i");
-        cx.simulate_input("yes");
-        cx.simulate_keystrokes("enter 1 enter up enter");
-        cx.run_until_parked();
+        // Enter alone approves nothing, however long it is down, and the
+        // picking keys pick no option.
+        hold_key(cx, "enter i enter 1 enter up enter");
         assert_eq!(typed(&view, cx), "");
-        assert_eq!(typeback_text(&view, cx), "yes1");
         assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
         assert_eq!(answered_otherwise(&yard), Vec::<String>::new());
 
-        // The approval's key with anything but the ask's number sends
-        // nothing and leaves the card, saying so. A cancelled unlock does
-        // nothing too; the control is available to try again.
+        // The approval's key let go at once sends nothing and leaves the
+        // card, saying so. A cancelled unlock does nothing too; the control
+        // is available to try again.
         cx.simulate_keystrokes("secondary-enter");
-        cx.run_until_parked();
+        enter_up(cx);
         assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
-        assert_eq!(
-            notice(&view, cx),
-            "ask 7's number was not typed back, so nothing was done"
-        );
-        assert!(drawn(cx, "typeback bead-s 7"));
+        assert_eq!(notice(&view, cx), hold::LET_GO);
         assert!(drawn(cx, "approve bead-s 7"));
         unlock_as(&view, cx, true, false);
         assert!(drawn(cx, "approve bead-s 7"));
@@ -56786,17 +56797,13 @@ yardr.dev
                 "argv": weighty_run_of()["argv"], "result": WEIGHTY_RUN_RESULT}})
             .to_string(),
         );
-        // The number, not an unlock, passes this card's gate on the final
+        // A hold, not an unlock, passes this card's gate on the final
         // approval; the earlier attempts still cover the offered unlock.
         // The yard is slow to answer: the card says the approval is with
         // it, and no word of failure stands, until the call is let go.
         unlock_as(&view, cx, false, false);
-        view.update_in(cx, |v, window, cx| {
-            v.typeback
-                .update(cx, |field, cx| field.set_value("7", window, cx))
-        });
         yard.hold_calls("ApproveAsk");
-        view.update_in(cx, |v, _, cx| v.approve(cx));
+        approve_held(&view, cx);
         assert!(drawn_untick(cx, "approval out bead-s 7"));
         assert_eq!(refused_of(&view, cx, "bead-s", 7), "");
         assert_eq!(notice(&view, cx), "");
@@ -56810,7 +56817,6 @@ yardr.dev
             None
         );
         assert_eq!(yard.asked("ApproveAsk").len(), 3);
-        assert_eq!(typeback_text(&view, cx), "");
         assert_eq!(answered_otherwise(&yard), Vec::<String>::new());
         let detail = decided_detail_of(&view, cx, "bead-s", 7);
         assert_eq!(detail.state_line, format!("approved, ran: {command}"));
@@ -56895,11 +56901,7 @@ yardr.dev
         yard.answer("UserAsks", &queue_after_the_weighty_run_ran());
         yard.answer_nothing("ApproveAsk");
         unlock_as(&view, cx, false, false);
-        view.update_in(cx, |v, window, cx| {
-            v.typeback
-                .update(cx, |field, cx| field.set_value("7", window, cx))
-        });
-        cx.simulate_keystrokes("secondary-enter");
+        hold_key(cx, "secondary-enter");
 
         // The queue says the yard approved it: the card ends as approved,
         // with what ran, as an answered call would have said it.
@@ -56943,12 +56945,8 @@ yardr.dev
         // The yard goes away as the approval is pressed: the window has
         // not been told yet, so the call goes, and its answer is lost.
         unlock_as(&view, cx, false, false);
-        view.update_in(cx, |v, window, cx| {
-            v.typeback
-                .update(cx, |field, cx| field.set_value("7", window, cx))
-        });
         yard.stop();
-        view.update_in(cx, |v, _, cx| v.approve(cx));
+        approve_held(&view, cx);
         wait(cx, "that the yard is away", |cx| {
             view.read_with(cx, |v, _| v.reconnecting())
         });
@@ -57017,14 +57015,10 @@ yardr.dev
         };
         assert_eq!(selected(&view, cx).as_deref(), Some(wanted));
 
-        // The weighty gate: the ask's number typed back, no unlock
+        // The weighty gate: the button is held, no unlock
         // offered. The approval answers the transient beside the safe
         // sentence, and the queue reads the ask decided.
         unlock_as(&view, cx, false, false);
-        view.update_in(cx, |v, window, cx| {
-            v.typeback
-                .update(cx, |field, cx| field.set_value("7", window, cx))
-        });
         let ends =
             (chrono::Utc::now() + chrono::TimeDelta::minutes(9) + chrono::TimeDelta::seconds(30))
                 .to_rfc3339();
@@ -57034,7 +57028,7 @@ yardr.dev
                 .to_string(),
         );
         yard.answer("ApproveAsk", &pairing_approval(&ends));
-        cx.simulate_keystrokes("secondary-enter");
+        hold_key(cx, "secondary-enter");
         wait(cx, "the QR screen", |cx| {
             view.read_with(cx, |v, _| v.approval_pairing.is_some())
         });
@@ -57128,10 +57122,6 @@ yardr.dev
         let yard = Yard::start();
         let (view, cx) = opened_on_a_pair_ask(&yard, &file, cx);
         unlock_as(&view, cx, false, false);
-        view.update_in(cx, |v, window, cx| {
-            v.typeback
-                .update(cx, |field, cx| field.set_value("7", window, cx))
-        });
         let ends = (chrono::Utc::now() + chrono::TimeDelta::minutes(10)).to_rfc3339();
         yard.answer(
             "UserAsks",
@@ -57139,7 +57129,7 @@ yardr.dev
                 .to_string(),
         );
         yard.answer("ApproveAsk", &pairing_approval(&ends));
-        cx.simulate_keystrokes("secondary-enter");
+        hold_key(cx, "secondary-enter");
         wait(cx, "the QR screen", |cx| {
             view.read_with(cx, |v, _| v.approval_pairing.is_some())
         });
@@ -57230,10 +57220,6 @@ yardr.dev
         let yard = Yard::start();
         let (view, cx) = opened_on_a_pair_ask(&yard, &file, cx);
         unlock_as(&view, cx, false, false);
-        view.update_in(cx, |v, window, cx| {
-            v.typeback
-                .update(cx, |field, cx| field.set_value("7", window, cx))
-        });
         let ends = (chrono::Utc::now() + chrono::TimeDelta::minutes(10)).to_rfc3339();
         yard.answer(
             "UserAsks",
@@ -57241,7 +57227,7 @@ yardr.dev
                 .to_string(),
         );
         yard.answer("ApproveAsk", &pairing_approval(&ends));
-        cx.simulate_keystrokes("secondary-enter");
+        hold_key(cx, "secondary-enter");
         wait(cx, "the QR screen", |cx| {
             view.read_with(cx, |v, _| v.approval_pairing.is_some())
         });
@@ -58064,12 +58050,6 @@ yardr.dev
         assert_eq!(notice(&view, cx), "");
         assert_eq!(approvals(cx), [1, 0, 0]);
 
-        // A number belongs to this yard's ask. Another yard may have the
-        // same bead and ask IDs, but must ask for its own number.
-        view.update_in(cx, |v, window, cx| {
-            v.typeback
-                .update(cx, |field, cx| field.set_value("7", window, cx))
-        });
         // After a switch the card names the other yard, and its key and
         // its button approve there. A yard not opened before opens in
         // chat; the card is read in decisions.
@@ -58082,9 +58062,6 @@ yardr.dev
                 to_decisions(&view, cx);
                 names(&view, cx, name)
             });
-            if name == "second home" {
-                assert_eq!(typeback_text(&view, cx), "");
-            }
             cx.simulate_keystrokes("secondary-enter");
             wait(cx, "that yard's refusal", |cx| {
                 refused_of(&view, cx, "bead-s", 7) == format!("not approved: {name} refuses")
@@ -58249,14 +58226,14 @@ yardr.dev
         wait(cx, "put aside", |_| yard.asked("DeferAsk").len() == 1);
         open_decided(&view, cx, "bead-s", 7);
         wait(cx, "the card among the decided", |cx| {
-            drawn(cx, "weight bead-s 7 0") && drawn(cx, "typeback bead-s 7")
+            drawn(cx, "weight bead-s 7 0") && drawn(cx, "approve bead-s 7")
         });
         assert!(drawn(cx, "run bead-s 7"));
         assert!(drawn(cx, "follows bead-s 7"));
         assert!(drawn(cx, "follow bead-s 7 1"));
         assert!(drawn(cx, "follow command bead-s 7 1"));
         assert!(bounds_of(cx, "run bead-s 7").bottom() <= bounds_of(cx, "follows bead-s 7").top());
-        assert!(drawn(cx, "approve bead-s 7"));
+        assert!(said(cx, "approve bead-s 7").starts_with("Hold to approve in this machine"));
 
         // A put-aside run ask's decline asks for words in its card, as an
         // open run ask does; leaving the field cancels it without a write.
@@ -58278,16 +58255,14 @@ yardr.dev
         cx.run_until_parked();
         assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
 
-        // A put-aside weighty ask keeps its weight. Its card takes its
-        // number back without a gate; cancel sends nothing, and passing
-        // the gate sends `weighed` with the approval.
+        // A put-aside weighty ask keeps its weight. Its card is held
+        // without a gate; cancel sends nothing, and passing the gate sends
+        // `weighed` with the approval.
+        enter_up(cx);
         cx.simulate_keystrokes("secondary-enter");
-        cx.run_until_parked();
+        enter_up(cx);
         assert_eq!(yard.asked("ApproveAsk"), Vec::<Value>::new());
-        assert_eq!(
-            notice(&view, cx),
-            "ask 7's number was not typed back, so nothing was done"
-        );
+        assert_eq!(notice(&view, cx), hold::LET_GO);
         unlock_as(&view, cx, true, false);
         assert!(drawn(cx, "approve bead-s 7"));
         click_on(cx, "approve bead-s 7");
@@ -58304,8 +58279,10 @@ yardr.dev
         );
         // The yard is slow to answer: the card among the decided says the
         // approval is with it, as an open card does, and takes no second.
+        // It is held here as an open one is.
+        unlock_as(&view, cx, false, false);
         yard.hold_calls("ApproveAsk");
-        view.update_in(cx, |v, _, cx| v.approve(cx));
+        approve_held(&view, cx);
         assert!(drawn_untick(cx, "approval out bead-s 7"));
         view.update_in(cx, |v, _, cx| v.approve(cx));
         yard.release_calls("ApproveAsk");
@@ -58713,8 +58690,8 @@ yardr.dev
 
     /// A mapping pick writes a user's identity, so it passes the weighty
     /// gate like any other weighty approval: the Mac's unlock where one is
-    /// offered, the ask's number typed back where none is, and `weighed`
-    /// with the pick. Anything else keeps the card and sends nothing.
+    /// offered, its button held where none is, and `weighed` with the
+    /// pick. Anything else keeps the card and sends nothing.
     /// Words alone, later and decline stay ungated.
     #[gpui::test]
     fn a_mapping_pick_passes_the_weighty_gate_and_sends_weighed(cx: &mut TestAppContext) {
@@ -58724,48 +58701,36 @@ yardr.dev
         let (view, cx) = opened_on_a_weighty_mapping_ask(&yard, &file, cx);
 
         // The card shows its weight first, in rust, with the options, the
-        // line for words and the number field where no gate is offered.
+        // line for words and a button that sends them alone, which none holds.
         assert!(drawn(cx, "weight bead-s 7 0"));
-        assert!(drawn(cx, "typeback bead-s 7"));
         assert!(drawn(cx, "pick bead-s 7 1"));
         assert!(drawn(cx, "words bead-s 7"));
         assert!(drawn(cx, "send bead-s 7"));
-        // `i` types the number first.
-        cx.simulate_keystrokes("i");
-        cx.run_until_parked();
-        let in_typeback = view.update_in(cx, |v, window, cx| {
-            v.typeback.focus_handle(cx).is_focused(window)
-        });
-        assert!(in_typeback);
-        cx.simulate_keystrokes("escape");
-        cx.run_until_parked();
+        assert!(!said(cx, "send bead-s 7").starts_with("Hold"));
 
-        // A pick with anything but the ask's number sends nothing and
-        // leaves the card, saying so.
-        cx.simulate_keystrokes("escape");
+        // A pick is held: its key let go at once sends nothing and leaves
+        // the card, saying so.
         cx.simulate_keystrokes("1");
+        assert_eq!(said(cx, "send bead-s 7"), "Hold to answer 1 · ada");
         cx.simulate_keystrokes("enter");
-        cx.run_until_parked();
+        enter_up(cx);
         assert_eq!(yard.asked("AnswerAsk"), Vec::<Value>::new());
-        assert_eq!(
-            notice(&view, cx),
-            "ask 7's number was not typed back, so nothing was done"
-        );
-        assert!(drawn(cx, "typeback bead-s 7"));
-        view.update_in(cx, |v, window, cx| {
-            v.typeback
-                .update(cx, |field, cx| field.set_value("8", window, cx))
-        });
-        cx.simulate_keystrokes("enter");
-        cx.run_until_parked();
-        assert_eq!(yard.asked("AnswerAsk"), Vec::<Value>::new());
-        assert_eq!(
-            notice(&view, cx),
-            "ask 7's number was not typed back, so nothing was done"
-        );
+        assert_eq!(notice(&view, cx), hold::LET_GO);
 
-        // The number typed back sends the pick with weighed, and the
-        // number is used up.
+        // A hold is for this pick. Changing it underneath the key ends the
+        // hold, and time after that sends neither choice.
+        cx.simulate_keystrokes("1 enter");
+        assert!(view.read_with(cx, |v, _| v.hold.is_some()));
+        view.update(cx, |v, cx| v.choose_for("bead-s".into(), 7, 2, cx));
+        frames(cx);
+        assert!(view.read_with(cx, |v, _| v.hold.is_none()));
+        cx.executor().advance_clock(hold::HOLD);
+        cx.run_until_parked();
+        assert!(yard.asked("AnswerAsk").is_empty());
+        enter_up(cx);
+        view.update(cx, |v, cx| v.choose_for("bead-s".into(), 7, 1, cx));
+
+        // Held, it sends the pick with weighed.
         let mut answered = queued_mapping(7);
         answered["state"] = json!("answered");
         answered["option"] = json!(1);
@@ -58775,26 +58740,22 @@ yardr.dev
             &json!({"result": {"open": [queued_mapping(8), queued_mapping(9)], "decided": [answered]}})
                 .to_string(),
         );
-        view.update_in(cx, |v, window, cx| {
-            v.typeback
-                .update(cx, |field, cx| field.set_value("7", window, cx))
-        });
-        cx.simulate_keystrokes("enter");
+        hold_key(cx, "enter");
         wait(cx, "the weighed pick", |_| {
             yard.asked("AnswerAsk")
                 == [
                     json!({"bead": "bead-s", "ask": 7, "option": 1, "actor": "jo", "weighed": true}),
                 ]
         });
-        assert_eq!(typeback_text(&view, cx), "");
         cx.run_until_parked();
 
         // A later pick from Decided passes the gate too: a cancelled
         // unlock sends nothing, and the words stay for another try.
         open_decided(&view, cx, "bead-s", 7);
-        wait(cx, "the decided card", |cx| drawn(cx, "typeback bead-s 7"));
-        unlock_as(&view, cx, true, false);
+        wait(cx, "the decided card", |cx| drawn(cx, "weight bead-s 7 0"));
         view.update(cx, |v, cx| v.pick(2, cx));
+        assert!(said(cx, "send bead-s 7").starts_with("Hold to change to 2 · "));
+        unlock_as(&view, cx, true, false);
         cx.simulate_keystrokes("i");
         cx.simulate_input("hal");
         cx.simulate_keystrokes("enter");
@@ -58814,17 +58775,14 @@ yardr.dev
         assert_eq!(typed(&view, cx), "");
         cx.run_until_parked();
 
-        // Words alone, later and decline stay ungated: no number needed.
-        // The number field stands empty throughout.
+        // Words alone, later and decline stay ungated: one press sends.
         unlock_as(&view, cx, false, false);
         view.update(cx, |v, cx| {
             v.change(cx, |m| m.select(Selected::Decision("bead-s".into())));
             v.select_ask("bead-s".into(), 8, cx);
         });
-        wait(cx, "the second card", |cx| drawn(cx, "typeback bead-s 8"));
-        assert_eq!(typeback_text(&view, cx), "");
-        // Words alone go as a note with no option chosen: the line is set
-        // straight, since `i` takes the empty number field first.
+        wait(cx, "the second card", |cx| drawn(cx, "weight bead-s 8 0"));
+        // Words alone go as a note with no option chosen.
         view.update_in(cx, |v, window, cx| {
             v.set_line_in_window("is this the same sender?".to_string(), Some(window), cx)
         });
@@ -58834,8 +58792,7 @@ yardr.dev
             yard.asked("AddNote")
                 == [json!({"bead": "bead-s", "text": "is this the same sender?", "actor": "jo"})]
         });
-        assert_eq!(typeback_text(&view, cx), "");
-        // Decline takes words and no number.
+        // Decline takes words and no hold.
         cx.simulate_keystrokes("escape");
         cx.simulate_keystrokes("d");
         cx.simulate_input("not now");
@@ -58844,15 +58801,235 @@ yardr.dev
             yard.asked("DeclineAsk")
                 == [json!({"bead": "bead-s", "ask": 8, "words": "not now", "actor": "jo"})]
         });
-        // Later takes no words and no number.
+        // Later takes no words and no hold.
         view.update(cx, |v, cx| v.select_ask("bead-s".into(), 9, cx));
-        wait(cx, "the third card", |cx| drawn(cx, "typeback bead-s 9"));
-        assert_eq!(typeback_text(&view, cx), "");
+        wait(cx, "the third card", |cx| drawn(cx, "weight bead-s 9 0"));
         cx.simulate_keystrokes("escape");
         cx.simulate_keystrokes("x");
         wait(cx, "put aside", |_| {
             yard.asked("DeferAsk") == [json!({"bead": "bead-s", "ask": 9, "actor": "jo"})]
         });
+    }
+
+    /// Where no unlock is offered a weighty card is sent by its button held
+    /// for a second and a half, and at that moment, not as it is let go. A
+    /// click, a press let go and a pointer that leaves the button send
+    /// nothing and say so; nor does what changes the card, takes it away or
+    /// takes the keys from the window.
+    #[gpui::test]
+    fn a_weighty_card_is_sent_by_a_whole_hold_and_by_nothing_less(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("footplate/settings.json");
+        let yard = Yard::start();
+        let follow = json!([{"command": "yardr crew list", "does": ["lists the crew."]}]);
+        let (view, cx) =
+            opened_on_a_weighty_run_ask_with_follows(&yard, &file, Some(follow.clone()), cx);
+        let button = "approve bead-s 7";
+        let plain = gpui::Modifiers::default();
+        let ends = |cx: &mut VisualTestContext, why: &str, says: &str| {
+            assert!(view.read_with(cx, |v, _| v.hold.is_none()), "{why}");
+            assert_eq!(notice(&view, cx), says, "{why}");
+            cx.executor().advance_clock(hold::HOLD * 2);
+            cx.run_until_parked();
+            assert!(yard.asked("ApproveAsk").is_empty(), "{why}");
+        };
+        let begins = |cx: &mut VisualTestContext, key: bool| {
+            match key {
+                true => cx.simulate_keystrokes("secondary-enter"),
+                false => drop(press_on(cx, button)),
+            }
+            cx.executor().advance_clock(Duration::from_millis(1400));
+            frames(cx);
+            assert!(view.read_with(cx, |v, _| v.hold.is_some()), "{key}");
+            assert!(drawn(cx, "approve bead-s 7 fill"));
+            assert_eq!(notice(&view, cx), "");
+        };
+
+        // Let go: a click, the button, the pointer off it, the key, and the
+        // key's modifier alone.
+        let rest = (bounds_of(cx, button), said(cx, button));
+        click_on(cx, button);
+        ends(cx, "a click", hold::LET_GO);
+        begins(cx, false);
+        // It fills behind the label, and moves nothing.
+        assert_eq!((bounds_of(cx, button), said(cx, button)), rest);
+        let fill = bounds_of(cx, "approve bead-s 7 fill");
+        assert_eq!(fill.origin, rest.0.origin);
+        let part = fill.size.width / rest.0.size.width;
+        // The test's system asks for less motion: three of the four steps.
+        let steps = cx.update(|_, cx| cx.reduce_motion());
+        let wanted = if steps { 0.75 } else { 1400. / 1500. };
+        assert!((part - wanted).abs() < 0.01, "{part}");
+        cx.simulate_mouse_up(rest.0.center(), gpui::MouseButton::Left, plain);
+        ends(cx, "the button let go", hold::LET_GO);
+        begins(cx, false);
+        let off = rest.0.bottom_right() + gpui::point(px(9.), px(9.));
+        cx.simulate_mouse_move(off, gpui::MouseButton::Left, plain);
+        ends(cx, "the pointer off the button", hold::LET_GO);
+        cx.simulate_mouse_up(off, gpui::MouseButton::Left, plain);
+        begins(cx, true);
+        enter_up(cx);
+        ends(cx, "the key let go", hold::LET_GO);
+        begins(cx, true);
+        cx.simulate_modifiers_change(plain);
+        ends(cx, "the modifier let go", hold::LET_GO);
+        enter_up(cx);
+
+        // Esc ends it and leaves the card where it is.
+        for key in [true, false] {
+            begins(cx, key);
+            cx.simulate_keystrokes("escape");
+            ends(cx, "esc", "");
+            enter_up(cx);
+            cx.simulate_mouse_up(rest.0.center(), gpui::MouseButton::Left, plain);
+            assert!(drawn(cx, button));
+        }
+        // Another window in front.
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        begins(cx, true);
+        cx.deactivate_window();
+        ends(cx, "the window behind", "");
+        cx.update(|window, _| window.activate_window());
+        enter_up(cx);
+        // The card left, for another mode and for the settings over it.
+        begins(cx, true);
+        cx.simulate_keystrokes("secondary-[");
+        frames(cx);
+        assert_eq!(rail_mode(&view, cx), Mode::Chat);
+        ends(cx, "the card left", "");
+        enter_up(cx);
+        to_decisions(&view, cx);
+        wait(cx, "the card again", |cx| drawn(cx, button));
+        begins(cx, true);
+        cx.simulate_keystrokes("secondary-,");
+        frames(cx);
+        ends(cx, "the settings over it", "");
+        enter_up(cx);
+        cx.simulate_keystrokes("escape");
+        // Another yard's ask of the same bead and number.
+        begins(cx, true);
+        let session = view.update(cx, |v, cx| {
+            cx.notify();
+            std::mem::replace(&mut v.session, u64::MAX)
+        });
+        frames(cx);
+        assert!(view.read_with(cx, |v, _| v.hold.is_none()));
+        view.update(cx, |v, _| v.session = session);
+        enter_up(cx);
+
+        // The command, the weight or the follow-ons change under it: what is
+        // held for is what the card showed at the press.
+        let queue = |command: &str, line: &str, follows: &Value| {
+            let mut queued = queued_run("", false);
+            queued["run"] = weighty_run_of();
+            queued["run"]["command"] = json!(command);
+            queued["weight"] = weighed("outside", line);
+            queued["follows"] = follows.clone();
+            json!({"result": {"open": [queued], "decided": []}}).to_string()
+        };
+        let mut two = follow.clone();
+        two.as_array_mut().unwrap().push(follow[0].clone());
+        let whole = weighty_long_command();
+        for (why, changed) in [
+            (
+                "the command",
+                queue("yardr stop", WEIGHTY_RUN_LINE, &follow),
+            ),
+            ("the weight", queue("yardr stop", "stops the yard", &follow)),
+            (
+                "the follow-ons",
+                queue("yardr stop", "stops the yard", &two),
+            ),
+        ] {
+            begins(cx, true);
+            yard.answer("UserAsks", &changed);
+            view.update(cx, |v, cx| {
+                v.change(cx, |_| {
+                    vec![crate::model::Effect::Asks(crate::model::Width::Open)]
+                })
+            });
+            wait(cx, why, |cx| view.read_with(cx, |v, _| v.hold.is_none()));
+            ends(cx, why, "");
+            enter_up(cx);
+        }
+        let shown = |v: &Footplate| v.model.as_ref().unwrap().run("bead-s", 7).cloned();
+        assert_ne!(view.read_with(cx, |v, _| shown(v).unwrap().command), whole);
+
+        // Whole: it goes at the moment it is complete, the button still
+        // down, and once.
+        press_on(cx, button);
+        cx.executor()
+            .advance_clock(hold::HOLD - Duration::from_millis(1));
+        cx.run_until_parked();
+        assert!(yard.asked("ApproveAsk").is_empty());
+        cx.executor().advance_clock(Duration::from_millis(1));
+        wait(cx, "the approval", |_| !yard.asked("ApproveAsk").is_empty());
+        let approval = match yard.at_listener() {
+            true => json!({"bead": "bead-s", "ask": 7, "actor": "jo",
+                "weighed": true, "shown": 2}),
+            false => json!(["bead-s", 7, "jo", true, null, 2]),
+        };
+        assert_eq!(yard.asked("ApproveAsk"), [approval]);
+    }
+
+    /// One press sends one card: Enter kept down past a card's hold sends
+    /// neither the next weighty card nor a routine one after it, until it
+    /// has come up.
+    #[gpui::test]
+    fn enter_kept_down_past_a_hold_sends_no_other_card(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("footplate/settings.json");
+        let yard = Yard::start();
+        let (view, cx) = opened_on_a_weighty_mapping_ask(&yard, &file, cx);
+        // Ask 9 is routine: one press answers it.
+        let mut routine = queued_mapping(9);
+        routine["weight"] = json!([]);
+        let queue = |open: Vec<Value>| json!({"result": {"open": open, "decided": []}}).to_string();
+        yard.answer("UserAsks", &queue(vec![queued_mapping(8), routine.clone()]));
+        view.update(cx, |v, cx| {
+            for ask in 7..=9 {
+                v.choose_for("bead-s".into(), ask, 1, cx);
+            }
+        });
+        let kept_down = |cx: &mut VisualTestContext| {
+            for _ in 0..40 {
+                cx.executor().advance_clock(Duration::from_millis(100));
+                cx.simulate_keystrokes("enter");
+            }
+            cx.run_until_parked();
+        };
+        let answered = || -> Vec<u64> {
+            let asked = yard.asked("AnswerAsk");
+            asked.iter().map(|a| a["ask"].as_u64().unwrap()).collect()
+        };
+        cx.simulate_keystrokes("enter");
+        kept_down(cx);
+        assert_eq!(answered(), [7]);
+        for ask in [8, 9] {
+            view.update(cx, |v, cx| v.select_ask("bead-s".into(), ask, cx));
+            wait(cx, "the next card", |cx| {
+                view.read_with(cx, |v, _| v.card() == Some(("bead-s".into(), ask)))
+                    && drawn(cx, &format!("send bead-s {ask}"))
+            });
+            kept_down(cx);
+            assert_eq!(answered(), [7], "{ask}");
+        }
+        assert_eq!(said(cx, "send bead-s 9"), "Answer: 1 · ada");
+        enter_up(cx);
+        cx.simulate_keystrokes("enter");
+        wait(cx, "the routine pick", |_| answered() == [7, 9]);
+
+        // The button held by the pointer sends the weighty pick as its key
+        // does.
+        view.update(cx, |v, cx| v.select_ask("bead-s".into(), 8, cx));
+        wait(cx, "the weighty card", |cx| drawn(cx, "send bead-s 8"));
+        press_on(cx, "send bead-s 8");
+        assert_eq!(answered(), [7, 9]);
+        cx.executor().advance_clock(hold::HOLD);
+        wait(cx, "the held pick", |_| answered() == [7, 9, 8]);
+        let weighed = yard.asked("AnswerAsk")[2]["weighed"].clone();
+        assert_eq!(weighed, json!(true));
     }
 
     /// The sign-in code a test's fake login gives: made up for the test, and
@@ -60281,7 +60458,7 @@ yardr.dev
     }
 
     /// A weighty give sent again after the card says the yard has not
-    /// recorded it passes its gate again: the number is typed back again,
+    /// recorded it passes its gate again: its button is held again,
     /// weighed is the send's alone, and the value is the one kept in the
     /// field, in no other place.
     #[gpui::test]
@@ -60292,63 +60469,59 @@ yardr.dev
         let (view, cx) = opened_on_a_weighty_secret_ask(&yard, &file, cx);
         unlock_as(&view, cx, false, false);
 
-        // The number typed back, the value given, and the answer lost; the
-        // queue still lists the ask open.
-        yard.answer_nothing("GiveSecret");
-        view.update_in(cx, |v, window, cx| {
-            v.typeback
-                .update(cx, |field, cx| field.set_value("7", window, cx))
-        });
+        // Enter let go early leaves the value in its field, and in no other
+        // place.
         cx.simulate_keystrokes("i");
         cx.simulate_input(VALUE);
         cx.simulate_keystrokes("enter");
+        assert!(view.read_with(cx, |v, _| v.hold.is_some() && v.secret_typed.is_empty()));
+        enter_up(cx);
+        assert_eq!(notice(&view, cx), hold::LET_GO);
+        assert_eq!(secret_field(&view, cx).0, VALUE);
+        assert_eq!(yard.asked("GiveSecret"), Vec::<Value>::new());
+
+        // Held, the value is given, and the answer lost; the queue still
+        // lists the ask open.
+        yard.answer_nothing("GiveSecret");
+        hold_key(cx, "enter");
         wait(cx, "that the yard has not recorded it", |cx| {
             refused_of(&view, cx, "bead-s", 7) == model::GIVE_NOT_TAKEN
         });
-        // The value is kept in the field, and the number was used up.
+        // The value is kept in the field, and the hold was used up.
         assert_eq!(secret_field(&view, cx).0, VALUE);
-        assert_eq!(typeback_text(&view, cx), "");
         assert_eq!(typed(&view, cx), "");
         assert_eq!(yard.asked("GiveSecret").len(), 1);
 
-        // Sent again with no number typed back: nothing goes, as for any
-        // give of a weighty card, and the value stays.
+        // Sent again by a press: nothing goes, as for any give of a weighty
+        // card, and the value stays.
         cx.simulate_keystrokes("enter");
-        cx.run_until_parked();
+        enter_up(cx);
         assert_eq!(yard.asked("GiveSecret").len(), 1);
-        assert_eq!(
-            notice(&view, cx),
-            "ask 7's number was not typed back, so nothing was done"
-        );
+        assert_eq!(notice(&view, cx), hold::LET_GO);
         assert_eq!(secret_field(&view, cx).0, VALUE);
 
-        // With the number typed back it passes the gate again, weighed, and
+        // Held again it passes the gate again, weighed, and
         // gives the same value.
         yard.answer(
             "GiveSecret",
             r#"{"result": {"given": ["BOOKS_TOKEN"], "file": "/home/jo/.yardr/sources/books.env",
                 "credential": "BOOKS_TOKEN is set in /home/jo/.yardr/sources/books.env"}}"#,
         );
-        view.update_in(cx, |v, window, cx| {
-            v.typeback
-                .update(cx, |field, cx| field.set_value("7", window, cx))
-        });
-        cx.simulate_keystrokes("enter");
+        hold_key(cx, "enter");
         wait(cx, "the give sent again", |_| {
             yard.asked("GiveSecret").len() == 2
         });
         let call = json!({"bead": "bead-s", "ask": 7, "values": {"BOOKS_TOKEN": VALUE},
                           "actor": "jo", "weighed": true});
         assert_eq!(yard.asked("GiveSecret"), [call.clone(), call]);
-        assert_eq!(typeback_text(&view, cx), "");
         assert_eq!(secret_field(&view, cx).0, "");
     }
 
     /// The Give button beside a secret's field gives the typed value by the
     /// same path as Enter: `GiveSecret`, the field empty whatever is
     /// answered, the yard's line shown. A weighty card passes the Mac's
-    /// unlock first, and asks for its number again when the decided card
-    /// gives again without an unlock. It is disabled while the field is
+    /// unlock first, and is held when the decided card gives again
+    /// without an unlock. It is disabled while the field is
     /// empty: a click then sends nothing. The value is in no label, no
     /// notice and nothing kept; the footer still names Enter. The look is
     /// untried.
@@ -60372,26 +60545,11 @@ yardr.dev
             assert!(!kept.contains(VALUE), "{when}: {kept}");
         };
 
-        // With no gate, the weighty secret takes its number back above
-        // its value field and Give. `i` types the number first.
+        // With no gate, the weighty secret's Give is held.
         assert!(drawn(cx, "weight bead-s 7 0"));
-        assert!(drawn(cx, "typeback bead-s 7"));
-        assert!(drawn(cx, "give bead-s 7"));
+        assert_eq!(said(cx, "give bead-s 7"), "Hold to give BOOKS_TOKEN");
         assert!(drawn(cx, "secret bead-s 7"));
-        cx.simulate_keystrokes("i");
-        cx.run_until_parked();
-        let (in_secret, in_typeback) = view.update_in(cx, |v, window, cx| {
-            (
-                v.secret.focus_handle(cx).is_focused(window),
-                v.typeback.focus_handle(cx).is_focused(window),
-            )
-        });
-        assert!(!in_secret && in_typeback);
         unlock_as(&view, cx, true, false);
-        // The test moved the gate under the card: esc leaves the number
-        // field it stood in, as after any card that approved.
-        cx.simulate_keystrokes("escape");
-        cx.run_until_parked();
 
         // The button stands by the field, and the footer still names Enter.
         assert!(drawn(cx, "give bead-s 7"));
@@ -60460,26 +60618,15 @@ yardr.dev
         assert!(drawn(cx, "give bead-s 7"));
         assert!(drawn(cx, "secret bead-s 7"));
         unlock_as(&view, cx, false, false);
-        cx.simulate_keystrokes("escape");
-        cx.simulate_keystrokes("i");
-        cx.simulate_input("8");
-        cx.simulate_keystrokes("escape");
         click_on(cx, "secret bead-s 7");
         cx.simulate_input(VALUE);
         click_on(cx, "give bead-s 7");
         cx.run_until_parked();
         assert_eq!(yard.asked("GiveSecret").len(), 1);
-        assert_eq!(
-            notice(&view, cx),
-            "ask 7's number was not typed back, so nothing was done"
-        );
-        assert!(!notice(&view, cx).contains(VALUE));
+        assert_eq!(notice(&view, cx), hold::LET_GO);
         assert_eq!(secret_field(&view, cx).0, VALUE);
-        view.update_in(cx, |v, window, cx| {
-            v.typeback
-                .update(cx, |field, cx| field.set_value("7", window, cx))
-        });
-        click_on(cx, "give bead-s 7");
+        press_on(cx, "give bead-s 7");
+        cx.executor().advance_clock(hold::HOLD);
         wait(cx, "given again by the button", |_| {
             yard.asked("GiveSecret").len() == 2
         });

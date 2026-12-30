@@ -604,8 +604,9 @@ teammate invite), `teammates-list` (the teammates view open on its row:
 every user with their role, a paired, an invited and an unmapped one),
 `teammates-invite` (that view with the Invite form open, eve typed, and
 the card's sentences the preview answered), `weighty` (a weighty run ask's
-card beside a routine one's), `weighty-mapping` (a weighty mapping ask's
-card beside a routine one's), `held-message` (a mapping card that holds a
+card beside a routine one's), `weighty-held` (that card with its button
+held half way, where no unlock is offered), `weighty-mapping` (a weighty
+mapping ask's card beside a routine one's), `held-message` (a mapping card that holds a
 stranger's mail, which the operator reads on the card, above its options,
 before a pick), `delivered-message` (that card dealt with by "Let in,
 once", the mail its pick released read whole under it, as `Read message`

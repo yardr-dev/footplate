@@ -82,6 +82,7 @@ pub const STATES: &[&str] = &[
     "teammates-list",
     "teammates-invite",
     "weighty",
+    "weighty-held",
     "weighty-mapping",
     "held-message",
     "delivered-message",
@@ -3753,7 +3754,7 @@ fn populate_state(yard: &Yard, state: &str) {
         "lines-first-stage" => lines_first_stage_shot(yard),
         "lines-asked" => lines_asked_shot(yard),
         "waiting-many" | "waiting-many-open" => waiting_many_shot(yard),
-        "weighty" => weighty_shot(yard),
+        "weighty" | "weighty-held" => weighty_shot(yard),
         "weighty-mapping" => weighty_mapping_shot(yard),
         "decide-several" | "decide-several-decided" => decide_several_shot(yard, state),
         "decide-aside" | "decide-aside-decline" | "decide-aside-gone" => {
@@ -6080,8 +6081,8 @@ fn waiting_many_shot(yard: &Yard) {
 fn weighty_shot(yard: &Yard) {
     // A weighty run ask's card beside a routine one's: the
     // weighty card shows its classes' lines first, and where
-    // the window has no gate the typed-back number above the
-    // control, against the routine card's approval.
+    // the window has no gate a control that is held, against the
+    // routine card's approval.
     yard.answer(
         "UserInbox",
         r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
@@ -6136,8 +6137,8 @@ fn weighty_shot(yard: &Yard) {
 fn weighty_mapping_shot(yard: &Yard) {
     // A weighty mapping ask's card beside a routine one's: the
     // mapping card shows its class's line first, and where the
-    // window has no gate the typed-back number above its pick,
-    // against the routine card's answer.
+    // window has no gate an answer that is held, against the
+    // routine card's answer.
     yard.answer(
         "UserInbox",
         r#"{"result": {"mail": [{"seq": 12, "from": "yardmaster", "to": "jo", "text": "Shall I land it?", "read": false}], "unread": 1, "last": 12, "from": ["yardmaster"]}}"#,
@@ -8393,7 +8394,7 @@ fn crew_role_text() -> String {
         "",
         "## Asks",
         "",
-        "An ask you file carries its question, what you tried, and what you recommend. Weighty cards go through the operator's unlock; the window takes the ask's number typed back where no unlock is offered.",
+        "An ask you file carries its question, what you tried, and what you recommend. Weighty cards go through the operator's unlock; the window has their button held where no unlock is offered.",
         "",
         "Decide in the open: the bead's history shows every move, and your notes say why. A question too small for a bead goes by mail.",
         "",
@@ -10273,7 +10274,7 @@ mod tests {
                     assert_eq!(bead.asks.len(), 1, "{state}");
                     assert!(bead.asks[0].run.is_some(), "{state}");
                 }
-                "weighty" => {
+                "weighty" | "weighty-held" => {
                     // The weighty run ask beside the routine one: the
                     // first carries its classes, the second none.
                     assert_eq!(loaded.asks.open.len(), 2, "{state}");

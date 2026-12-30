@@ -20,8 +20,8 @@ does nothing when already current. Check the result with `makepkg -si`.
 
 The polkit action is a member of the signed Linux archive (as
 `footplate.policy`) from the release after v0.11.0 on, and `footplate-bin`
-installs it from there; before that it installs none and footplate asks for the
-ask's number typed back. yardr.dev's `scripts/sync-release` checks the Linux
+installs it from there; before that it installs none and a weighty card's
+button is held instead. yardr.dev's `scripts/sync-release` checks the Linux
 archive's members against its own list, which needs `footplate.policy` before
 the next release is cut (`docs/building.md`, "Building").
 

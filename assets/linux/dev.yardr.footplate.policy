@@ -3,9 +3,9 @@
  "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <!-- footplate's unlock in front of a weighty approval (src/unlock.rs).
-     Installed at /usr/share/polkit-1/actions/; without it a weighty card
-     asks for the ask's number instead. The person's own password, asked
-     each time, in an active session only. -->
+     Installed at /usr/share/polkit-1/actions/; without it a weighty card's
+     button is held instead. The person's own password, asked each time, in
+     an active session only. -->
 <policyconfig>
   <vendor>yardr</vendor>
   <vendor_url>https://yardr.dev</vendor_url>

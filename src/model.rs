@@ -1597,7 +1597,7 @@ pub struct DecisionAsk {
     pub depot_push: Option<DepotPush>,
     /// The card's weight, one entry a class; empty on a routine card. A
     /// card with any passes the Mac's unlock before its approval goes, or
-    /// takes the ask's number typed back where this window has no gate.
+    /// has its button held where this window has no gate.
     pub weight: Vec<AskWeight>,
     /// The commands the yard runs after this card's, in order: drawn under
     /// its own, and how many goes with its approval or pick. Empty on a

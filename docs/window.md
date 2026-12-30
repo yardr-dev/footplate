@@ -498,16 +498,16 @@ shows its state without live picks.
 Pick an option, answer in the card's own words field, or approve a run
 there. The mail draft stays in its own line. Depot pushes, commands and
 follow-ons have the same controls as in Decide. A weighty approval asks
-for the system unlock or for the card's number. **In Decide** opens the
-whole card for other moves. Secret, sign-in code and identity mapping
+for the system unlock, or its button is held where there is none.
+**In Decide** opens the whole card for other moves. Secret, sign-in code and identity mapping
 cards have **Open card** instead. Handle those in Decide.
 
 From the mail draft, `F6` goes to the first card you can answer and
 `shift+F6` to the last. Press again to move through the cards. The card
 with the rust outline takes the keys. Use the number beside an option to
 pick it and Enter to answer. For a run, use `cmd+enter` (`ctrl+enter` on
-Linux and Windows). Use `t` to type back the card's number or `i` to
-write an answer. Esc leaves the field, then returns to your mail draft.
+Linux and Windows). Use `i` to write an answer.
+Esc leaves the field, then returns to your mail draft.
 Press `o` on the card to open it in Decide with all its options.
 
 A mail that answers another that is not the mail just above it quotes that
@@ -817,8 +817,8 @@ the card ends as given and the value is forgotten; where the queue does not
 show this give (the ask is still open, put aside, or answered with other
 names), the card says so and Give is on again. The yard may have written the
 value to its file without recording the ask, so Enter gives the value kept
-in the field again, through the same gate: the number typed back again, or
-the unlock again. The yard allows a value given again, and a give sent again
+in the field again, through the same gate: held again, or the
+unlock again. The yard allows a value given again, and a give sent again
 writes the same bytes.
 Leaving the card forgets what was kept, and it does not come back with the
 card. A yard that does not serve the call to this window
@@ -915,10 +915,15 @@ from the repository, or from a Linux release archive, which carries it as
 `sudo cp footplate.policy /usr/share/polkit-1/actions/dev.yardr.footplate.policy`.
 The prompt says the action's own words, not the command: polkit takes
 none from a program that is not root's, so the card is what to read.
-Where no system unlock is offered, the card asks for the
-ask's number in a separate field and approves only when it matches;
-anything else leaves the card and sends nothing. The number is used up
-after each approval. `x` puts a run
+Where no system unlock is offered, you hold the card's button instead,
+which reads "Hold to approve in plantime", or keep its key down, for a
+second and a half while the button fills. The approval goes when it is
+full. A secret and a weighty pick are held the same way ("Hold to give",
+"Hold to answer"). Let go early and nothing is sent, and the window says to
+hold for a moment longer; what you typed stays. The pointer leaving the
+button, Esc, another window in front, and a card that changes while you
+hold it end the hold too. Each card is held by itself: a key kept down
+sends nothing more until it comes up. `x` puts a run
 ask aside and `d` declines it with words, as on any card; one put aside can
 be approved from its card under "Decided". An approved one reads `approved,
 ran:` there, with the command and, under it, what it printed; one the yard
@@ -939,7 +944,7 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | `enter`, `d`, `tab`, `esc`, on the [first screens](yards.md#what-it-talks-to) | the filled button, or what the open fields are for; the details, where it asks where your yard runs; the next control; back one screen, and at the first nothing |
 | `tab`, `shift+tab` | the next, the previous row; none while Build is open, which draws no list to step. While [the yard's Config](#config) shows they move between the entries it lists, to the next and the previous, around the ends, and do not shut it |
 | a click on a row | opens it |
-| `F6`, `shift+F6` in a conversation | focus the next or previous card you can answer. On that card, `1`–`4` pick a visible option, `i` enters the words field and `t` enters the number field |
+| `F6`, `shift+F6` in a conversation | focus the next or previous card you can answer. On that card, `1`–`4` pick a visible option, and `i` enters the words field |
 | a click on the arrow at a scrolled-up conversation's bottom right, `cmd+end` (`ctrl+end` on Linux) | jumps to the newest message; the arrow carries how many mails arrived below |
 | `pageup`, `pagedown` | scroll the open conversation, card or yard row by a page, with the focus anywhere; in Build, the yardmaster's conversation where its line has the focus, else the pane |
 | `cmd+home` (`ctrl+home` on Linux) | the oldest loaded message; the newest is `cmd+end`, on a card or the yard row too |
@@ -950,8 +955,8 @@ carrying out failed reads `approved, failed:` with the failure under it.
 | `1`–`9`, on a card | chooses an option, or on a parked bead's card or the details of one in Lines a move |
 | `up`, `down` | in Decide, open the card before, the card after, from anywhere in a long card, and never scroll inside it; on a bead's details in Lines, choose a move; they act even while words are typed, from the first row of the words up and from the last down |
 | `cmd+z` (`ctrl+z` on Linux), in Decide | opens the last ask this window answered, read-only in Answered, where it can be picked again |
-| `i`, on a card | on a weighty card without a system unlock, types the ask's number first, then a secret or words; otherwise types words or the secret in its field; on a parked bead's card or its details in Lines, the note for its move. The window holds the card's keys |
-| `cmd+enter` (`ctrl+enter` on Linux), on a run ask's card | approves it: the yard runs the command the card shows. On a weighty card it opens the offered system unlock first; where none is offered, the typed number must match the ask. No other card answers to it, and Enter alone approves nothing |
+| `i`, on a card | types words or the secret in its field; on a parked bead's card or its details in Lines, the note for its move. The window holds the card's keys |
+| `cmd+enter` (`ctrl+enter` on Linux), on a run ask's card | approves it: the yard runs the command the card shows. On a weighty card it opens the offered system unlock first; where none is offered, the keys are held for a second and a half. No other card answers to it, and Enter alone approves nothing |
 | `x`, on the open `yard` row | marks one notice read; a notice never needs more than one key |
 | shift-`x`, on the open `yard` row | marks every notice read, as the button in the row's head does, shown with their count while one is unread |
 | `x`, on an open card | puts the ask aside |

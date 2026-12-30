@@ -15,8 +15,8 @@ url="https://github.com/yardr-dev/footplate"
 license=('LicenseRef-FSL-1.1-ALv2')
 # What the program links to: gpui draws through Vulkan on X11 or Wayland,
 # a voice session goes through ALSA, and the icon stands in the hicolor
-# theme. The polkit action is optional: without it a weighty card asks for
-# the ask's number instead of the password.
+# theme. The polkit action is optional: without it a weighty card's button
+# is held for a moment, and no password is asked.
 depends=(gcc-libs glibc fontconfig freetype2 libxkbcommon libxkbcommon-x11
          libx11 libxcb wayland vulkan-icd-loader vulkan-driver alsa-lib
          hicolor-icon-theme)

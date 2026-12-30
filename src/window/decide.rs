@@ -760,13 +760,9 @@ impl Footplate {
         let undrawn = match open {
             Some(_) => !noting && self.line.focus_handle(cx).is_focused(window),
             None => {
-                [
-                    self.line.focus_handle(cx),
-                    self.secret.focus_handle(cx),
-                    self.typeback.focus_handle(cx),
-                ]
-                .iter()
-                .any(|field| field.is_focused(window))
+                [self.line.focus_handle(cx), self.secret.focus_handle(cx)]
+                    .iter()
+                    .any(|field| field.is_focused(window))
                     || (!model.decide_filterable()
                         && self.filter.focus_handle(cx).is_focused(window))
             }

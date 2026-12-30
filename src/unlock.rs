@@ -10,8 +10,8 @@
 //! tested on any system. Whether the system offers the gate
 //! ([`available`]) and asking it ([`evaluate`]) are the system's: macOS
 //! and Linux, and nowhere else (Windows has none yet). Where there is no
-//! gate the card asks the ask's number back instead, as a terminal does,
-//! and sends `weighed` where the number matches.
+//! gate the card's button is held for a moment instead
+//! (`src/window/hold.rs`), and the card goes with `weighed` after it.
 
 /// What the system shows with its prompt for a run ask's approval: what
 /// is approved, and in which yard. Never empty: the call throws on an

@@ -948,6 +948,19 @@ The window, its state and the yard:
     one for each list that differs, headed by its accounts (`Part::heading`). Enter is `harness_enter`, from
     `edit_walked`, and `.` is `walked_harness_end`. The rows and words are
     plain functions, tested with no screen.
+  - `src/window/hold.rs`: a weighty card held to be sent where no unlock is
+    offered: `Footplate::hold` (a `Hold`), one at a time, for its session,
+    bead and ask, begun by the card's button or its key and complete after
+    `HOLD`, when its timer makes the same press again. The three sends of
+    `asks.rs` (`give_for`, `approve_for`, `send_answer`) ask `held`, which
+    uses a complete hold up or begins one, before anything typed leaves its
+    field. `sync_hold`, at each frame's start, ends one whose card shows
+    something else than at the press (`Showing`), is covered or was left;
+    `hold_key_up`, `hold_modifiers`, `hold_pointer_up` and `hold_watch` one
+    let go early, which says `LET_GO`. `hold_key` sees every keystroke before
+    its binding: Enter kept down after a hold does nothing more (`EnterKey`),
+    and Esc ends the hold alone. `sending_button` is a card's filled button,
+    clicked or held; the fill's width is the plain function `filled`.
   - `src/window/inspector.rs`: a bead's sidebar and the bead expanded from it.
     Its bar, head and three tabs (`inspector_toolbar`, `inspector_head`,
     `Tabs`) serve both. `open_line_bead` expands every sidebar's bead but
@@ -1539,9 +1552,9 @@ Platform surface:
   (the Mac's LocalAuthentication, Linux's polkit with the action in
   `assets/linux/`), with the reasons as plain functions (an ask's
   approval or giving, a stage file's change, a line's, a file's in a repository, a prompt's);
-  where no unlock is offered, the card takes the ask's number typed
-  back instead (`Approval::TypeBack`), and a stage file's, a flow's or a
-  prompt's review the stage's, the flow's, or the group's or crew member's
+  where no unlock is offered, the card's button is held instead
+  (`Approval::Hold`, `src/window/hold.rs`), and a stage file's, a flow's or a
+  prompt's review takes the stage's, the flow's, or the group's or crew member's
   name.
 - `src/titlebar.rs`: the window's title bar options per platform, and on
   macOS, where the content reaches up into it, the drag and double-click on

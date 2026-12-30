@@ -241,11 +241,17 @@ scale above.
 
 ## How controls behave
 
+- **A weighty card with no system unlock is held.** Its filled button reads
+  `Hold to approve in <yard>` (`Hold to give`, `Hold to answer`). While it or
+  its key is down a fill of the pressed rust (`button_pressed`) grows from the
+  left over the button's own ground, behind the label, and the card is sent
+  when it is full, after 1.5 s. Its size and its words do not change. With
+  reduced motion the fill grows in four steps. Let go early, it says
+  `Hold for a moment longer: nothing was sent` (`src/window/hold.rs`).
 - **A plain or masked one-line field is the kit's Input.** Every plain
   one-line field and every secret field (`secret`, `password`, `voice_key`,
   first run's `code`) draws through `ui::input` over `InputState` (Enter
-  submits as before, shift+Enter does nothing, Esc leaves as before;
-  cmd/ctrl+Enter still approves from a card's typeback field). Secret
+  submits as before, shift+Enter does nothing, Esc leaves as before). Secret
   fields run in the kit's masked mode (the kit's own
   mask toggle stays off; a card's Show/Hide switches `set_masked` while
   still blocking Copy and Cut on the wrapper). Routing's wrapping condition

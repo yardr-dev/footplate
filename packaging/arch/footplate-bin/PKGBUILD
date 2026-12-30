@@ -50,8 +50,8 @@ package() {
     # v0.11.0 on, so the signed checksum covers it. The archive names it
     # footplate.policy (a member naming yardr is refused at release time);
     # the action id inside is what polkit goes by. Older archives have none,
-    # and the package then ships without it: footplate falls back to the
-    # ask's number typed back (src/unlock.rs), which is safe.
+    # and the package then ships without it: a weighty card's button
+    # is held instead (src/unlock.rs), which is safe.
     if [ -f footplate.policy ]; then
         install -Dm644 footplate.policy \
             "$pkgdir/usr/share/polkit-1/actions/dev.yardr.footplate.policy"

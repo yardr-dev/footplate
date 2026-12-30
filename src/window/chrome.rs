@@ -5898,12 +5898,6 @@ impl Footplate {
             window.focus(&self.focus.clone(), cx);
             return;
         }
-        // Esc in a weighty card's number field leaves it, and what is
-        // typed stays: the number is no secret.
-        if self.typeback.focus_handle(cx).is_focused(window) {
-            window.focus(&self.focus.clone(), cx);
-            return;
-        }
         if self.line.focus_handle(cx).is_focused(window) {
             window.focus(&self.focus.clone(), cx);
             return;
@@ -9502,6 +9496,7 @@ fn shot_selected() -> Option<Selected> {
         | Ok("run-texts")
         | Ok("teammates")
         | Ok("weighty")
+        | Ok("weighty-held")
         | Ok("weighty-mapping")
         | Ok("weighty-trojan")
         | Ok("secret")

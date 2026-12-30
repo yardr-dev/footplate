@@ -31,18 +31,19 @@ use super::ask::{
     CODE_HEAD, CODE_READING, DECLINE_IS_NO_PICK, DECLINE_KEYS, DECLINE_WORDS, DEFAULT_MARK,
     FOLLOWS_HEAD, INLINE_FOLD_OPTIONS, OutsideKind, PICK_SEVERAL, RECOMMENDED, RUN_PROPOSED,
     RunText, SEND_WORDS, TEAMMATE_CORRECTION, Teammate, answer_label, approval, approval_words,
-    approve_button, approve_move_label, ask_about_label, ask_file_name, ask_line, card_head,
-    decided_keys, description_line, fenced, fold_head, fold_label, follow_head, give_label,
-    give_unlock_label, inline_fold_label, is_device_pair_run, lever_plate, lever_words,
-    move_button, needs_words, pair_door, read_label, recommended_line, run_keys, run_runs,
-    run_texts, secret_goes, secret_keys, send_button, several_label, show_button, teammate_email,
-    teammate_kind, teammate_of, teammate_role, teammate_user, texts_label, typeback_line,
-    typeback_mismatch, words_send, words_wanted,
+    approve_label, approve_move_label, approve_unlock_label, ask_about_label, ask_file_name,
+    ask_line, card_head, decided_keys, description_line, fenced, fold_head, fold_label,
+    follow_head, give_label, give_unlock_label, inline_fold_label, is_device_pair_run, lever_plate,
+    lever_words, move_button, needs_words, pair_door, read_label, recommended_line, run_keys,
+    run_runs, run_texts, secret_goes, secret_keys, several_label, show_button, teammate_email,
+    teammate_kind, teammate_of, teammate_role, teammate_user, texts_label, words_send,
+    words_wanted,
 };
 use super::bead::{Thread, bead_unread, composer_words};
 use super::expanded_text_key;
 use super::film::play_button;
-use super::keys::{APPROVE_FIELD_CONTEXT, APPROVE_KEY};
+use super::hold::HeldSend;
+use super::keys::APPROVE_KEY;
 use super::metrics::{
     ASK_FILM_SHAPE, ASK_FILM_SHARE, ASK_PIC_H, ASK_QUESTION_MIN, ASK_TEXT_H, ASK_TILE_MIN,
     LAMP_LINE_OFFSET, LEVER_H, LINE_MARK, RADIUS_CARD, RADIUS_CONTROL, ROW_LAMP, ROW_LAMP_GAP,
@@ -101,7 +102,6 @@ const YARD_GROUP: &str = "Yard";
 pub(crate) struct InlineCard {
     pub(super) focus: gpui::FocusHandle,
     reveal: Rc<Cell<bool>>,
-    number: Option<Entity<InputState>>,
     words: Option<Entity<TextareaState>>,
 }
 
@@ -188,35 +188,8 @@ impl Footplate {
             let mut card = previous.remove(&at).unwrap_or_else(|| InlineCard {
                 focus: cx.focus_handle(),
                 reveal: Rc::default(),
-                number: None,
                 words: None,
             });
-            if !a.weight.is_empty() && self.card_approval(&at.0, at.1) == Approval::TypeBack {
-                card.number.get_or_insert_with(|| {
-                    let field = cx.new(|cx| InputState::new(window, cx));
-                    let (bead, ask) = at.clone();
-                    let pick = a.run.is_none()
-                        && model
-                            .bead_ask(&at.0, at.1)
-                            .is_some_and(|full| !full.options.is_empty());
-                    cx.subscribe_in(&field, window, move |this, _, event: &InputEvent, _, cx| {
-                        match event {
-                            InputEvent::PressEnter {
-                                secondary: true, ..
-                            } => this.approve_for(bead.clone(), ask, cx),
-                            InputEvent::PressEnter {
-                                secondary: false,
-                                shift: false,
-                            } if pick => this.answer_inline(bead.clone(), ask, cx),
-                            _ => {}
-                        }
-                    })
-                    .detach();
-                    field
-                });
-            } else {
-                card.number = None;
-            }
             if words {
                 card.words.get_or_insert_with(|| {
                     let field = cx.new(|cx| {
@@ -357,15 +330,6 @@ impl Footplate {
                 );
             }
         }
-        // A bead ID and ask number can recur in another yard. Keep the
-        // typed number only for the session and ask it was typed on.
-        let typeback_for = ask
-            .as_ref()
-            .map(|(bead, ask)| (self.session, bead.clone(), *ask));
-        if typeback_for != self.typeback_for {
-            set_input_value(self.handle, &self.typeback, String::new(), cx);
-            self.typeback_for = typeback_for;
-        }
         // A pairing approval's sitting is for the card it was approved
         // on, and is kept for no other and for no return to this one:
         // leaving the screen drops the transient, and the ended state
@@ -401,30 +365,6 @@ impl Footplate {
                 // A window that is closed has no focus to move.
                 let _ = handle.update(cx, |_, window, cx| {
                     if line.is_focused(window) {
-                        window.focus(&focus, cx);
-                    }
-                });
-            });
-        }
-        // The number field stands on a weighty card with no gate alone. A
-        // focus left in it by a card that approved since, or by another
-        // card, would hold the keys where nothing is drawn to take them:
-        // the window has them.
-        let typebacked = !self.sheet_open()
-            && ask.as_ref().is_some_and(|(bead, ask)| {
-                matches!(self.card_approval(bead, *ask), Approval::TypeBack)
-            });
-        if !typebacked {
-            let (handle, typeback, focus) = (
-                self.handle,
-                self.typeback.focus_handle(cx),
-                self.focus.clone(),
-            );
-            // Afterwards, as above.
-            cx.defer(move |cx| {
-                // A window that is closed has no focus to move.
-                let _ = handle.update(cx, |_, window, cx| {
-                    if typeback.is_focused(window) {
                         window.focus(&focus, cx);
                     }
                 });
@@ -710,7 +650,7 @@ impl Footplate {
     }
 
     /// How the ask's card approves: straight to the yard, through the
-    /// system unlock first, after the ask's number is typed back, or
+    /// system unlock first, by a button that is held, or
     /// nowhere from this window.
     pub(crate) fn card_approval(&self, bead: &str, ask: u64) -> Approval {
         let weighty = self
@@ -742,36 +682,6 @@ impl Footplate {
                 .text_color(palette.faint)
                 .child(write.words(sending)),
         )
-    }
-
-    /// Only the field belonging to this card can pass its gate. Two
-    /// different beads can have the same ask number.
-    fn number_field(&self, bead: &str, ask: u64) -> Option<&Entity<InputState>> {
-        if self
-            .typeback_for
-            .as_ref()
-            .is_some_and(|(session, b, n)| *session == self.session && b == bead && *n == ask)
-        {
-            Some(&self.typeback)
-        } else {
-            self.inline_cards
-                .get(&(bead.to_string(), ask))?
-                .number
-                .as_ref()
-        }
-    }
-
-    fn typeback_ok(&self, bead: &str, ask: u64, cx: &gpui::App) -> bool {
-        self.number_field(bead, ask)
-            .is_some_and(|f| f.read(cx).value().trim() == ask.to_string())
-    }
-
-    /// The typed-back number is used up: each weighty card asks again, as
-    /// the system unlock does.
-    fn clear_typeback(&self, bead: &str, ask: u64, cx: &mut Context<Self>) {
-        if let Some(field) = self.number_field(bead, ask) {
-            set_input_value(self.handle, field, String::new(), cx);
-        }
     }
 
     /// The approval of the following `session` is no longer with the
@@ -834,7 +744,13 @@ impl Footplate {
         self.give_for(bead, ask, window, cx);
     }
 
-    fn give_for(&mut self, bead: String, ask: u64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn give_for(
+        &mut self,
+        bead: String,
+        ask: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // A secret ask's names go in their own call.
         let Some(secret) = self
             .model
@@ -851,13 +767,13 @@ impl Footplate {
             return;
         }
         let names = secret.env.clone();
-        // A weighty secret with no gate takes its number first, as a
-        // terminal asks it before the values: with anything but the ask's
-        // number the value stays where it is and nothing is sent.
-        if matches!(self.card_approval(&bead, ask), Approval::TypeBack)
-            && !self.typeback_ok(&bead, ask, cx)
+        // Where no unlock is offered the press that would send is held: what
+        // is typed stays in its field until the hold is complete.
+        if self.give_holds(&bead, ask)
+            && !self.secret.read(cx).value().trim().is_empty()
+            && !self.held(HeldSend::Give, &bead, ask, cx)
         {
-            return self.notice(typeback_mismatch(ask), cx);
+            return;
         }
         // What is pasted often ends in a line break, which nobody sees
         // among the marks and which the yard refuses at either end.
@@ -891,13 +807,8 @@ impl Footplate {
                 self.secret_typed = values.into_iter().map(|(_, value)| value).collect();
                 self.shown(cx);
             }
-            // The number is typed back: the gate above asked it before
-            // the values, so the giving sends weighed, and the number is
-            // used up.
-            Approval::TypeBack => {
-                self.clear_typeback(&bead, ask, cx);
-                self.send_give_in(session, bead, ask, values, true, cx);
-            }
+            // Held above, before the value left its field.
+            Approval::Hold => self.send_give_in(session, bead, ask, values, true, cx),
             // The system unlock first: its cancel sends nothing, and what
             // was typed is kept for another try: the last value back in
             // the field, the rest typed, so Enter tries again. Where the
@@ -932,8 +843,8 @@ impl Footplate {
     /// Gives the typed values to the yard in its own call and in nothing
     /// else. What the window says afterwards is the yard's words or
     /// footplate's, on the card, never the value. `weighed` goes where
-    /// the person passed the system unlock for a weighty card, or typed
-    /// its number back where no unlock is offered; it is this give's alone,
+    /// the person passed the system unlock for a weighty card, or held
+    /// its button where no unlock is offered; it is this give's alone,
     /// and a give sent again passes the gate again. While the call is out
     /// the card says the value is with the yard, and offers no second give.
     /// A call that ended with no answer may have stored the value, so the
@@ -1045,7 +956,7 @@ impl Footplate {
     /// Approves the open card's run ask: its key and its button.
     /// A run ask's approval names the ask and nothing of the command,
     /// which the yard runs as it stored it. A weighty card's approval passes the
-    /// system unlock first, or the typed-back number where no unlock is
+    /// system unlock first, or by a hold where no unlock is
     /// offered, and a card that approves nowhere has no control: its card
     /// says where to approve instead.
     pub(crate) fn approve(&mut self, cx: &mut Context<Self>) {
@@ -1055,7 +966,7 @@ impl Footplate {
         self.approve_for(bead, ask, cx);
     }
 
-    fn approve_for(&mut self, bead: String, ask: u64, cx: &mut Context<Self>) {
+    pub(super) fn approve_for(&mut self, bead: String, ask: u64, cx: &mut Context<Self>) {
         let at = (bead.clone(), ask);
         if self.covered()
             || self.feedback.is_some()
@@ -1074,14 +985,12 @@ impl Footplate {
             let shown = self.follows_drawn(&bead, ask);
             match self.card_approval(&bead, ask) {
                 Approval::Direct => self.send_approve(bead, ask, shown, cx),
-                // The number field holds the ask's number or the approval
-                // sends nothing: the card stays as it is, and says so.
-                Approval::TypeBack => {
-                    if !self.typeback_ok(&bead, ask, cx) {
-                        return self.notice(typeback_mismatch(ask), cx);
+                // The press is held first: this one begins the hold, or
+                // is made by it once it is complete.
+                Approval::Hold => {
+                    if self.held(HeldSend::Approve, &bead, ask, cx) {
+                        self.send_approve_in(self.session, bead, ask, true, shown, cx);
                     }
-                    self.clear_typeback(&bead, ask, cx);
-                    self.send_approve_in(self.session, bead, ask, true, shown, cx);
                 }
                 // The system unlock first: its cancel sends nothing, and
                 // the control sends again. Nowhere is turned away above.
@@ -1141,7 +1050,7 @@ impl Footplate {
 
     /// Approves a run ask of the following `session`. `weighed` goes
     /// where the person passed the system unlock for a weighty card, or
-    /// typed its number back where no unlock is offered; `shown` is how
+    /// held its button where no unlock is offered; `shown` is how
     /// many follow-ons the card drew when it was pressed.
     fn send_approve_in(
         &mut self,
@@ -1977,8 +1886,8 @@ impl Footplate {
     /// says. What the yard refuses is back in the line, with its words,
     /// and why is on the card. A mapping pick writes a user's identity, so
     /// it passes the weighty gate like any other weighty approval: the
-    /// Mac's unlock where one is offered, the ask's number typed back
-    /// where none is, and `weighed` with the pick. Words alone, later and
+    /// Mac's unlock where one is offered, its button held where none is,
+    /// and `weighed` with the pick. Words alone, later and
     /// decline stay ungated.
     pub(crate) fn send_answer(
         &mut self,
@@ -2020,16 +1929,14 @@ impl Footplate {
             Approval::Direct => self.send_answer_in(
                 session, bead, ask, picks, words, false, shown, yard, opening, cx,
             ),
-            // The number field holds the ask's number or the pick sends
-            // nothing: the card stays as it is, and says so.
-            Approval::TypeBack => {
-                if !self.typeback_ok(&bead, ask, cx) {
-                    return self.notice(typeback_mismatch(ask), cx);
+            // The press is held first, as an approval's is, and the words
+            // stay in the line until the hold is complete.
+            Approval::Hold => {
+                if self.held(HeldSend::Answer, &bead, ask, cx) {
+                    self.send_answer_in(
+                        session, bead, ask, picks, words, true, shown, yard, opening, cx,
+                    );
                 }
-                self.clear_typeback(&bead, ask, cx);
-                self.send_answer_in(
-                    session, bead, ask, picks, words, true, shown, yard, opening, cx,
-                );
             }
             // The Mac's unlock first: its cancel sends nothing, and the
             // words stay in the line for another try. Nowhere is no card
@@ -2075,7 +1982,7 @@ impl Footplate {
 
     /// Picks an option of the following `session` with words alongside.
     /// `weighed` goes where the person passed the Mac's unlock for a
-    /// weighty mapping pick, or typed its number back where no unlock is
+    /// weighty mapping pick, or held its button where no unlock is
     /// offered. `shown` is how many follow-ons the card drew when the pick
     /// was pressed. `yard` with `opening` is where the pick was pressed:
     /// what the yard refuses is back there.
@@ -2655,16 +2562,6 @@ impl Footplate {
             .as_ref()
             .is_some_and(|m| m.taken_back(&bead, ask))
         {
-            return;
-        }
-        // A weighty card with no gate takes its number first: `i` types
-        // it until the field holds the ask's number, then what the card
-        // otherwise takes. A decline's words take the line as ever.
-        if self.declining.is_none()
-            && matches!(self.card_approval(&bead, ask), Approval::TypeBack)
-            && !self.typeback_ok(&bead, ask, cx)
-        {
-            window.focus(&self.typeback.focus_handle(cx), cx);
             return;
         }
         // A run ask's card has a line only for the words of a decline.
@@ -4106,8 +4003,8 @@ impl Footplate {
             .flex_col()
             .gap_2p5();
         // How the card approves: nowhere where the yard takes no approval
-        // from this window, after the ask's number is typed back where a
-        // weighty card has no gate.
+        // from this window, by a button that is held where a weighty card
+        // has no gate.
         let elsewhere = self.approve_elsewhere.contains(&(bead_id.clone(), ask_seq));
         let approval = approval(!ask.weight.is_empty(), self.unlock_available(), elsewhere);
         let sends = !matches!(approval, Approval::Nowhere);
@@ -4333,20 +4230,11 @@ impl Footplate {
             // a terminal, and a decline's words take the line.
             let secret_field = ask.secret.is_some() && !declining && sends;
             // Where this yard takes no approval from this window, the
-            // card says where it does, in place of the control. Where a
-            // weighty card has no gate, the card takes the ask's number
-            // back instead, before its value field.
+            // card says where it does, in place of the control.
             if ask.run.is_some() && elsewhere {
                 let command = model::approve_command(&bead_id, ask_seq);
                 card =
                     card.child(self.approve_elsewhere_lines(&bead_id, ask_seq, command, palette));
-            } else if matches!(approval, Approval::TypeBack) {
-                let verb = match (&ask.secret, &ask.identity, &ask.run) {
-                    (Some(_), _, _) => "give",
-                    (None, Some(_), _) | (None, None, None) => "pick",
-                    (None, None, Some(_)) => "approve",
-                };
-                card = card.child(self.typeback_lines(&bead_id, ask_seq, verb, palette, cx));
             } else if !sends && ask.secret.is_some() {
                 card = card.child(self.approve_elsewhere_lines(
                     &bead_id,
@@ -4849,11 +4737,6 @@ impl Footplate {
                     InlineAction::Pick(n) if !run => this.choose_for(bead.clone(), seq, *n, cx),
                     InlineAction::Answer if !run => this.answer_inline(bead.clone(), seq, cx),
                     InlineAction::Approve if run => this.approve_for(bead.clone(), seq, cx),
-                    InlineAction::Number => {
-                        if let Some(field) = &card.number {
-                            window.focus(&field.focus_handle(cx), cx);
-                        }
-                    }
                     InlineAction::Words => {
                         if let Some(field) = &card.words {
                             window.focus(&field.focus_handle(cx), cx);
@@ -5143,15 +5026,14 @@ impl Footplate {
             };
             let enabled = enabled && sends && !held && !waiting && !wants;
             let bead = bead_id.clone();
-            let click = enabled.then(|| {
-                cx.listener(move |this, _, _, cx| {
-                    if run {
-                        this.approve_for(bead.clone(), ask_seq, cx)
-                    } else {
-                        this.answer_inline(bead.clone(), ask_seq, cx)
-                    }
-                })
-            });
+            let press = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| match run {
+                true => this.approve_for(bead.clone(), ask_seq, cx),
+                false => this.answer_inline(bead.clone(), ask_seq, cx),
+            };
+            let holds = match run {
+                true => approval == Approval::Hold,
+                false => self.pick_holds(&bead_id, ask_seq, &words),
+            };
             let key = if run { APPROVE_KEY } else { "↵" };
             let hint = |key: &'static str, word: &'static str| {
                 div()
@@ -5169,18 +5051,21 @@ impl Footplate {
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .child(
-                    move_button(id, label, key.into(), true, click)
-                        .small()
-                        .when(wants, |el| el.child(needs_words(wanting))),
-                )
+                .child(self.sending_button(
+                    id,
+                    (&bead_id, ask_seq),
+                    label,
+                    Some(key.into()),
+                    (enabled, holds),
+                    press,
+                    |el| el.small().when(wants, |el| el.child(needs_words(wanting))),
+                    palette,
+                    cx,
+                ))
                 .child(
                     hint("F6", "card")
                         .debug_selector(|| format!("inline keys {bead_id} {ask_seq}")),
                 )
-                .when(approval == Approval::TypeBack, |el| {
-                    el.child(hint("t", "number"))
-                })
                 .when(!run, |el| el.child(hint("i", "words")))
                 .when(held, |el| el.child(send_held(palette)))
                 .when_some(
@@ -5217,8 +5102,6 @@ impl Footplate {
             // fill holds, and a held or waited card's moves take no
             // second write.
             let approve_enabled = sends && self.approving.is_none() && !held && !waiting;
-            let approve_click =
-                approve_enabled.then(|| cx.listener(|this, _, _, cx| this.approve(cx)));
             let ask_click = about
                 .is_some()
                 .then(|| cx.listener(|this, _, window, cx| this.ask_about_now(window, cx)));
@@ -5230,12 +5113,16 @@ impl Footplate {
                 .flex_wrap()
                 .items_center()
                 .gap_0p5()
-                .child(move_button(
+                .child(self.sending_button(
                     format!("{prefix}approve {bead_id} {ask_seq}"),
+                    (&bead_id, ask_seq),
                     approve_move_label(&self.yard, matches!(approval, Approval::Unlock)),
-                    APPROVE_KEY.to_string(),
-                    true,
-                    approve_click,
+                    Some(APPROVE_KEY.to_string()),
+                    (approve_enabled, approval == Approval::Hold),
+                    |this, _, cx| this.approve(cx),
+                    |el| el,
+                    palette,
+                    cx,
                 ))
                 .child(move_button(
                     format!("{prefix}ask {bead_id} {ask_seq}"),
@@ -5268,15 +5155,34 @@ impl Footplate {
                 .items_center()
                 .gap_2()
                 .when_some(answer, |el, (id, text, enabled)| {
-                    let click = (enabled && !held && !waiting && !wants)
-                        .then(|| cx.listener(|this, _, window, cx| this.decide(window, cx)));
-                    el.child(
-                        move_button(id, text, "↵".to_string(), true, click)
-                            .when(wants, |el| el.child(needs_words(wanting))),
-                    )
+                    let holds = !declining && self.pick_holds(&bead_id, ask_seq, &words);
+                    el.child(self.sending_button(
+                        id,
+                        (&bead_id, ask_seq),
+                        text,
+                        Some("↵".to_string()),
+                        (enabled && !held && !waiting && !wants, holds),
+                        Self::decide,
+                        |el| el.when(wants, |el| el.child(needs_words(wanting))),
+                        palette,
+                        cx,
+                    ))
                 })
                 .when_some(give, |el, (id, text, enabled)| {
-                    el.child(send_button(id, text, enabled && !held && !waiting, cx))
+                    el.child(self.sending_button(
+                        id,
+                        (&bead_id, ask_seq),
+                        text,
+                        None,
+                        (
+                            enabled && !held && !waiting,
+                            self.give_holds(&bead_id, ask_seq),
+                        ),
+                        Self::decide,
+                        |el| el,
+                        palette,
+                        cx,
+                    ))
                 })
                 .when(held, |el| el.child(send_held(palette)))
                 // Under the control, as the held words are: where the
@@ -6142,38 +6048,6 @@ impl Footplate {
             ))
     }
 
-    /// A weighty card's number where this window has no gate: what to
-    /// type and why, with the field that takes it, in the terminal's
-    /// words. The approval or the give sends `weighed` only where the
-    /// field holds exactly the ask's number. The number is no secret: it
-    /// is the ask's own, drawn as typed. The approval's key approves from
-    /// the field too.
-    pub(crate) fn typeback_lines(
-        &self,
-        bead: &str,
-        ask: u64,
-        verb: &str,
-        _palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let input = self.number_field(bead, ask).cloned();
-        let bead_click = bead.to_string();
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(div().child(typeback_line(ask, verb)))
-            .child(
-                div()
-                    .debug_selector(|| format!("typeback {bead} {ask}"))
-                    .key_context(APPROVE_FIELD_CONTEXT)
-                    .on_action(cx.listener(move |this, _: &super::Approve, _, cx| {
-                        this.approve_for(bead_click.clone(), ask, cx);
-                    }))
-                    .children(input.as_ref().map(kit_input)),
-            )
-    }
-
     /// One dealt with: what was decided, in plain words with who and when;
     /// the picked option marked, with its words under it; the same options
     /// to pick again from there; and the same full bead one key away. One
@@ -6550,25 +6424,10 @@ impl Footplate {
             if detail.run.is_none() && !detail.follows.is_empty() {
                 body = body.child(self.follows_block(bead, ask, &detail.follows, palette, cx));
             }
-            // A mapping pick writes, and one on a card with follow-ons runs
-            // them, so a weighty one with no gate takes its number back
-            // before the later pick, as on an open card.
-            let gated = detail.identity.is_some() || !detail.follows.is_empty();
-            if gated
-                && detail.run.is_none()
-                && !taken_back
-                && matches!(approval, Approval::TypeBack)
-            {
-                body = body.child(self.typeback_lines(bead, ask, "pick", palette, cx));
-            }
-            // A secret ask says what it asks for in the yard's line. A
-            // weighty one with no gate takes its number back before its
-            // value field below.
+            // A secret ask says what it asks for in the yard's line.
             if let Some(secret) = &detail.secret {
                 body = body.child(self.secret_lines(bead, ask, secret, palette));
-                if giving.is_some() && matches!(approval, Approval::TypeBack) {
-                    body = body.child(self.typeback_lines(bead, ask, "give", palette, cx));
-                } else if giving.is_some() && !sends {
+                if giving.is_some() && !sends {
                     body = body.child(self.approve_elsewhere_lines(
                         bead,
                         ask,
@@ -6579,8 +6438,7 @@ impl Footplate {
             }
             // A run ask has the yard's block, and under it the control
             // that approves while it is only put aside: one approved,
-            // declined or taken back takes no approval. A weighty one
-            // with no gate takes its number back above the control.
+            // declined or taken back takes no approval.
             let approving = approving && !gone_aside;
             if let Some(run) = &detail.run {
                 body = body.child(self.run_block(bead, ask, run, approving, palette, cx));
@@ -6595,16 +6453,24 @@ impl Footplate {
                         palette,
                     ));
                 } else if approving && sends {
-                    if matches!(approval, Approval::TypeBack) {
-                        body = body.child(self.typeback_lines(bead, ask, "approve", palette, cx));
-                    }
-                    body = body.child(div().flex().child(approve_button(
+                    let label = match approval {
+                        Approval::Unlock => approve_unlock_label(&self.yard),
+                        _ => approve_label(&self.yard),
+                    };
+                    body = body.child(div().flex().child(self.sending_button(
                         format!("approve {bead} {ask}"),
-                        &self.yard,
-                        matches!(approval, Approval::Unlock),
-                        self.approving.is_none()
-                            && !self.reconnecting()
-                            && self.write_sending(bead, ask).is_none(),
+                        (bead, ask),
+                        label,
+                        None,
+                        (
+                            self.approving.is_none()
+                                && !self.reconnecting()
+                                && self.write_sending(bead, ask).is_none(),
+                            approval == Approval::Hold,
+                        ),
+                        |this, _, cx| this.approve(cx),
+                        |el| el,
+                        palette,
                         cx,
                     )));
                 }
@@ -6734,12 +6600,25 @@ impl Footplate {
                         .is_some()
                 });
             body = body.when_some(send, |body, (id, text, enabled)| {
-                body.child(
-                    send_button(id, text, enabled && !held && !waiting && !wants, cx)
-                        .when(wants, |el| {
+                let holds = match detail.secret.is_some() {
+                    true => self.give_holds(bead, ask),
+                    false => !declining && self.pick_holds(bead, ask, &self.line.read(cx).value()),
+                };
+                body.child(self.sending_button(
+                    id,
+                    (bead, ask),
+                    text,
+                    None,
+                    (enabled && !held && !waiting && !wants, holds),
+                    Self::decide,
+                    |el| {
+                        el.when(wants, |el| {
                             el.child(needs_words(format!("needs words {bead} {ask}")))
-                        }),
-                )
+                        })
+                    },
+                    palette,
+                    cx,
+                ))
             });
             body = body.when(held && sendable, |body| body.child(send_held(palette)));
             // Answering early, it can be declined as an open card can: the

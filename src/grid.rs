@@ -6,8 +6,9 @@
 //!
 //! The bytes are untrusted, as a snapshot's are: vte parses them, and what
 //! herdr is not known to send is dropped, never shown and never run. The
-//! screen it streams is wider and higher than any pane (400 by 120), so that
-//! no pane is cut, and what no frame has reached is never drawn.
+//! screen it streams has the size its first frame names, wider and higher than
+//! a pane usually is, and a pane larger than that is cut at the right and the
+//! bottom. What no frame has reached is never drawn.
 
 use crate::ansi::{Screen, Span, Style};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};

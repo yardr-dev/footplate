@@ -1052,7 +1052,8 @@ with a document it did not take under the photo), `screen`
 (the yardmaster's screen open in the window's main area, as its Screen
 control opens it, read every two seconds), `screen-live` (the same followed on
 the yard's stream, with Type in its head), `screen-typing` (that one while
-its keys go to the pane), `screen-typing-refused` (that one after a key the
+its keys go to the pane, with words at its prompt, which typing brought into
+view), `screen-typing-refused` (that one after a key the
 yard did not type), `screen-hosted` (that pane on a hosted
 yard from before it served the screen down the link from its
 edge, which refuses the read as such, saying the screen is read

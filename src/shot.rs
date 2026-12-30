@@ -4217,9 +4217,10 @@ fn yardmaster_shot(yard: &Yard, state: &str) {
             &json!({"result": {"screen": SCREEN_SHOT}}).to_string(),
         );
     }
-    // The same pane streamed, 400 columns by 120 rows as the yard
-    // streams any, with the program in front, and no more said of it.
-    // The refused one's yard types none of its keys.
+    // The same pane streamed, with the program in front, and no more said of
+    // it.
+    // The typed one has words at its prompt, with the cursor after them. The
+    // refused one's yard types none of its keys.
     if matches!(
         state,
         "screen-live" | "screen-typing" | "screen-typing-refused"
@@ -4227,6 +4228,9 @@ fn yardmaster_shot(yard: &Yard, state: &str) {
         let mut text = String::from("\u{1b}[2J");
         for (row, line) in SCREEN_SHOT.lines().enumerate() {
             text.push_str(&format!("\u{1b}[{};1H{line}", row + 1));
+        }
+        if state == "screen-typing" {
+            text.push_str("\u{1b}[0m\u{1b}[49;3Hwhat waits for me?");
         }
         let frame = crate::fake::screen_frame(0, Some((400, 120)), &text);
         yard.screen(&[crate::fake::screen_program(&frame, "4711.4720")]);

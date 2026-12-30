@@ -144,6 +144,14 @@ impl ScreenOpen {
             .flatten()
     }
 
+    /// Whether the lines shown have the pane's cursor among them.
+    pub(super) fn shows_cursor(&self) -> bool {
+        match &self.shown {
+            Shown::Here(screen) => (screen.lines.iter().flatten()).any(|span| span.style.cursor),
+            _ => false,
+        }
+    }
+
     /// Whether this answer is to the newest thing asked of this open screen.
     fn takes(&self, session: &str, request: u64) -> bool {
         self.session == session && self.request == request
@@ -976,7 +984,7 @@ impl Footplate {
                     .into_any_element();
             }
         };
-        Self::typing_caret_gone(open, cx);
+        self.typing_caret_gone(open, cx);
         // Solid, as a terminal draws the cursor of a window that has the keys.
         let solid = open.typing.is_some() && self.front;
         let mut face = window.text_style();
@@ -1033,7 +1041,7 @@ impl Footplate {
                                 .inset_0()
                                 .when(!solid, |cursor| cursor.border_1().border_color(fg)),
                         )
-                        .children(Self::typing_cursor(open, dark, cx));
+                        .children(self.typing_cursor(open, dark, cx));
                 }
                 row = row.child(cell);
             }
@@ -1057,6 +1065,8 @@ impl Footplate {
             .items_start()
             .overflow_scroll()
             .track_scroll(&self.screen_scroll)
+            // Who scrolls while typing reads on there until the next key.
+            .on_scroll(cx.listener(|this, _, _, cx| this.follow_cursor(false, cx)))
             .child(lines)
             .into_any_element()
     }

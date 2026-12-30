@@ -18,9 +18,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, Bounds, Context, Div, ElementInputHandler, Entity, EntityInputHandler,
-    Focusable as _, InputPreference, Keystroke, KeystrokeEvent, Pixels, Point, SharedString,
-    Subscription, Task, UTF16Selection, WeakEntity, Window, canvas, deferred, div, prelude::*, px,
-    size,
+    Focusable as _, InputPreference, Keystroke, KeystrokeEvent, Pixels, Point, ScrollHandle,
+    SharedString, Subscription, Task, UTF16Selection, WeakEntity, Window, canvas, deferred, div,
+    point, prelude::*, px, size,
 };
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -309,6 +309,9 @@ pub(super) struct Typing {
     seen: Seen,
     /// Lines came that no frame of the window has shown yet.
     pub(super) fresh: bool,
+    /// The view goes where the pane's cursor is: from the start and from each
+    /// thing typed, until the person scrolls.
+    pub(super) follow: bool,
     waiting: Waiting,
     pause: Option<Task<()>>,
     _idle: Task<()>,
@@ -341,7 +344,9 @@ impl PaneText {
 
     fn mark(&mut self, text: Option<String>, cx: &mut Context<Self>) {
         self.marked = text;
-        self.window.update(cx, |_, cx| cx.notify()).ok();
+        self.window
+            .update(cx, |this, cx| this.follow_cursor(true, cx))
+            .ok();
     }
 }
 
@@ -426,6 +431,27 @@ impl EntityInputHandler for PaneText {
     ) -> Option<usize> {
         None
     }
+}
+
+/// Moves `scroll` by the least that has `caret` inside it, and says whether
+/// it moved. What is less than a pixel out is rounding: following it would
+/// ask for frames without end.
+fn bring_into_view(caret: Bounds<Pixels>, scroll: &ScrollHandle) -> bool {
+    // Where it does not fit, its start is what shows.
+    let by = |start: Pixels, end: Pixels, from: Pixels, to: Pixels| {
+        (to - end).min(px(0.)).max(from - start)
+    };
+    let (view, at, max) = (scroll.bounds(), scroll.offset(), scroll.max_offset());
+    let to = point(
+        at.x + by(caret.left(), caret.right(), view.left(), view.right()),
+        at.y + by(caret.top(), caret.bottom(), view.top(), view.bottom()),
+    );
+    let to = point(to.x.clamp(-max.x, px(0.)), to.y.clamp(-max.y, px(0.)));
+    let moves = (to.x - at.x).abs() >= px(1.) || (to.y - at.y).abs() >= px(1.);
+    if moves {
+        scroll.set_offset(to);
+    }
+    moves
 }
 
 impl Footplate {
@@ -565,6 +591,7 @@ impl Footplate {
             _keys: keys,
             seen: Seen::default(),
             fresh: true,
+            follow: true,
             waiting: Waiting::default(),
             pause: None,
             _idle: idle,
@@ -698,7 +725,16 @@ impl Footplate {
         let rows = typing.seen.before(now);
         typing.waiting.push(thing, rows, paste);
         typing._idle = idle;
+        self.follow_cursor(true, cx);
         self.send_typed(cx);
+    }
+
+    /// Whether the view goes where the pane's cursor is, while typing is on.
+    pub(super) fn follow_cursor(&mut self, follow: bool, cx: &mut Context<Self>) {
+        if let Some(typing) = (self.screen_open.as_mut()).and_then(|open| open.typing.as_mut()) {
+            typing.follow = follow;
+            cx.notify();
+        }
     }
 
     /// Something was not typed: what waits behind it is dropped.
@@ -841,11 +877,9 @@ impl Footplate {
             return body;
         };
         let (focus, text) = (self.pane_focus.clone(), typing.text.clone());
-        let cursor = match &open.shown {
-            Shown::Here(screen) => (screen.lines.iter().flatten()).any(|span| span.style.cursor),
-            _ => false,
-        };
-        let composing = (!cursor).then(|| Self::composing(open, dark, cx)).flatten();
+        let composing = (!open.shows_cursor())
+            .then(|| Self::composing(open, dark, cx))
+            .flatten();
         body.relative().child(
             div()
                 .debug_selector(|| "screen ring".to_string())
@@ -877,8 +911,10 @@ impl Footplate {
     }
 
     /// What stands on the pane's cursor while typing: its place, noted for an
-    /// input method's candidates, and the text that is in progress there.
+    /// input method's candidates and brought into view, and the text that is
+    /// in progress there.
     pub(super) fn typing_cursor(
+        &self,
         open: &ScreenOpen,
         dark: Palette,
         cx: &mut Context<Self>,
@@ -887,9 +923,20 @@ impl Footplate {
             return Vec::new();
         };
         let caret = typing.text.read(cx).caret.clone();
-        let place = canvas(move |bounds, _, _| caret.set(Some(bounds)), |_, _, _, _| {})
-            .absolute()
-            .inset_0();
+        let scroll = typing.follow.then(|| self.screen_scroll.clone());
+        let place = canvas(
+            move |bounds, window, _| {
+                caret.set(Some(bounds));
+                // The scroll has measured this frame's lines by now, and has
+                // placed them: the move shows in the next frame.
+                if scroll.is_some_and(|scroll| bring_into_view(bounds, &scroll)) {
+                    window.request_animation_frame();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0();
         let mut on = vec![place.into_any_element()];
         on.extend(
             Self::composing(open, dark, cx)
@@ -919,8 +966,9 @@ impl Footplate {
     }
 
     /// The two shots of typing: begun past no unlock once the stream names the
-    /// program, and in the refused one with a key pressed. A debug build's
-    /// alone.
+    /// program and its lines are drawn, from their top, so that the prompt is
+    /// in the picture by typing alone, and in the refused one with a key
+    /// pressed. A debug build's alone.
     #[cfg(all(debug_assertions, unix))]
     pub(super) fn shot_typing(&mut self, cx: &mut Context<Self>) {
         let shot = std::env::var("FOOTPLATE_SHOT").unwrap_or_default();
@@ -936,6 +984,10 @@ impl Footplate {
                     this.update(cx, |this, cx| {
                         let open = this.screen_open.as_ref()?;
                         let (screen, program) = (open.same.clone(), open.typeable()?.to_string());
+                        if this.screen_scroll.children_count() == 0 {
+                            return None;
+                        }
+                        this.screen_scroll.set_offset(Point::default());
                         this.begin_typing(&screen, program, window, cx);
                         Some(())
                     })
@@ -955,10 +1007,15 @@ impl Footplate {
         .detach();
     }
 
-    /// The caret is told anew by each frame that draws one.
-    pub(super) fn typing_caret_gone(open: &ScreenOpen, cx: &mut Context<Self>) {
+    /// The caret is told anew by each frame that draws one. A program that
+    /// hides its cursor says nothing of where the text goes: that is at the
+    /// pane's bottom, as an agent's input line is.
+    pub(super) fn typing_caret_gone(&self, open: &ScreenOpen, cx: &mut Context<Self>) {
         if let Some(typing) = open.typing.as_ref() {
             typing.text.read(cx).caret.set(None);
+            if typing.follow && !open.shows_cursor() {
+                self.screen_scroll.scroll_to_bottom();
+            }
         }
     }
 }

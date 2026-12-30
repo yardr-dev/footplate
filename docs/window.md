@@ -400,8 +400,10 @@ and none stands while the yard is away.
 The screen is live where the yard streams it (`GET /user/screen`): each change
 shows as the pane makes it, the cursor is a hollow box, and the head says
 `Watching live. Keys go nowhere`, or while you type `Your keys go to the pane`
-over a solid cursor. The yard streams every pane as 400 columns
-by 120 rows, and what the session never wrote to is not drawn. Where the yard
+over a solid cursor. The yard says with the first frame how many columns and
+rows it streams, more than a pane usually has: what the session never wrote to
+is not drawn, and a pane larger than that is cut at the right and the bottom.
+Where the yard
 does not stream it (an older yard, one that watches as many as it will, a
 refusal of any kind) the pane is read by `SessionScreen` instead, again two
 seconds after each answer, and the head says `Read every 2 s`. The head's
@@ -447,7 +449,10 @@ key goes to the pane, Esc, Tab, the arrows and Ctrl with a letter too, until
 you press **Stop** or the same key. Text goes as you finish composing it, an
 input method's and an accent's alike. On a Mac Option types the sign behind the
 key where that is a plain one (`@`, `[`, `|`) and is Alt for the rest, and the
-keys with Cmd stay the window's. Paste is `cmd+v` (`ctrl+shift+v` on Linux), one
+keys with Cmd stay the window's. The view goes where the pane's cursor is as
+you begin and with each key, or to the bottom where the program hides it;
+scroll away to read between two keys, and it stays there until the next.
+Paste is `cmd+v` (`ctrl+shift+v` on Linux), one
 line of up to 8 KiB, sent whole.
 
 Typing also ends, and what was not sent yet is dropped, when the Screen shuts,

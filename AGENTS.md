@@ -1094,7 +1094,11 @@ The window, its state and the yard:
     `src/fixtures/type-rows.json`) of the rows that had stood `SHOWN_BEFORE`
     as the first key was pressed (`Seen`, noted by `sync_typing` at a frame's
     start). `stopped` is the head's words for each answer, kept in
-    `ScreenOpen::said`. `end_typing` is the one ending; whatever lets the
+    `ScreenOpen::said`. While `Typing::follow` the frame that
+    lays the pane's cursor out brings it into view (`bring_into_view`, from
+    `typing_cursor`; the bottom where the program hides it): `begin_typing` and
+    each thing typed set it, the person's own scroll unsets it. `end_typing` is
+    the one ending; whatever lets the
     stream go, shuts the Screen or takes the focus calls it or is seen by
     `sync_typing`. What is typed has no `Debug` and goes in no log.
   - `src/window/ui.rs`: the small pieces the window draws with: glyphs (the
@@ -1225,7 +1229,7 @@ The window, its state and the yard:
   of a terminal: the cursor's place and whether it shows, a clear, SGR and
   text, each cell as wide as `unicode-width` says. As untrusted, so its size
   and a cell's text are bounded. It draws as far as any frame reached, never
-  the blank rest of the 400 by 120 the yard streams, and gets no smaller
+  the blank rest of the size the first frame names, and gets no smaller
   until it is made anew. Its tests hold it to herdr's own read of the same
   screens (`src/fixtures/pane-*`).
 - `src/model.rs`: what the window shows, without the window (rows, the open

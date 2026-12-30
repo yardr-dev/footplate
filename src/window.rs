@@ -14436,9 +14436,8 @@ yardr.dev
         assert_eq!(asked(), stopped + 3);
     }
 
-    /// The full frame a live test's screen begins with, 400 by 120 as the
-    /// yard streams any pane: `lines`, each on its row, with the cursor left
-    /// after the last.
+    /// The full frame a live test's screen begins with: `lines`, each on its
+    /// row, with the cursor left after the last.
     fn whole_screen(lines: &[String]) -> String {
         let mut text = String::from("\u{1b}[?2026h\u{1b}[2J");
         for (row, line) in lines.iter().enumerate() {
@@ -14463,7 +14462,7 @@ yardr.dev
         wait(cx, "the live screen", |cx| {
             screen_standing(&view, cx).0 == "live"
         });
-        // What no frame reached of the 120 rows and 400 columns is not drawn.
+        // What the frame does not reach is not drawn.
         assert_eq!(screen_text(&view, cx).len(), 90);
         let (at, max) = screen_stand(&view, cx);
         assert!(max.y > px(0.));
@@ -14838,6 +14837,95 @@ yardr.dev
         assert_eq!(overlay_screen(&view, cx), None);
         assert!(line_focused(&view, cx));
         assert_eq!(yard.asked("TypeSession").len(), 2);
+    }
+
+    /// While typing is on the pane's cursor is in view, down, up and sideways,
+    /// wherever the view stood; a person who scrolls away between two keys is
+    /// left there until the next one.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn typing_keeps_the_pane_s_cursor_in_view(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let mut lines: Vec<String> = (1..=90).map(|n| format!("line {n:03}")).collect();
+        // The prompt, with rows under it, and the cursor on it.
+        lines[87] = "❯ ".into();
+        lines[89].push_str("\u{1b}[88;3H");
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let (view, cx) = opened_to_type(&yard, &lines, cx);
+        let seen = |cx: &mut VisualTestContext| {
+            frames(cx);
+            let (cursor, pane) = (
+                bounds_of(cx, "screen cursor"),
+                bounds_of(cx, "screen scroll"),
+            );
+            // The view follows no less than a pixel.
+            pane.dilate(px(1.)).contains(&cursor.origin)
+                && pane.dilate(px(1.)).contains(&cursor.bottom_right())
+        };
+        let up = |cx: &mut VisualTestContext| {
+            scroll_on(cx, "screen body yardmaster", gpui::point(px(0.), px(9000.)));
+            assert!(!seen(cx));
+        };
+        let says = |cx: &mut VisualTestContext, frame: &str, row: usize, text: &str| {
+            yard.screen_says(&crate::fake::screen_frame(40, None, frame));
+            wait(cx, text, |cx| {
+                screen_text(&view, cx)[row - 1].contains(text)
+            });
+        };
+
+        // Turned on by one who scrolled up.
+        up(cx);
+        type_on(&view, cx);
+        assert!(seen(cx));
+        // It asks for the frame that shows the move, and for none after it.
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        frames(cx);
+        assert_eq!(cx.update(|window, cx| window.simulate_next_frame(cx)), 0);
+
+        // The wheel is the person's: what the pane writes leaves them there,
+        // and the next key brings the prompt back.
+        up(cx);
+        let (place, _) = screen_stand(&view, cx);
+        says(cx, "\u{1b}[1;1Hanswer\u{1b}[88;3H", 1, "answer");
+        assert_eq!(screen_stand(&view, cx).0, place);
+        cx.simulate_input("a");
+        cx.run_until_parked();
+        assert!(cx.update(|window, cx| window.simulate_next_frame(cx)) > 0);
+        says(cx, "\u{1b}[88;3Ha", 88, "❯ a");
+        assert!(seen(cx));
+        // In view already, it moves nothing.
+        let (place, max) = screen_stand(&view, cx);
+        assert!(place.y > -max.y);
+        says(cx, "b", 88, "❯ ab");
+        assert_eq!(screen_stand(&view, cx).0, place);
+
+        // Text in progress stands at the cursor, so it is brought there too.
+        up(cx);
+        let text = view.read_with(cx, |v, _| {
+            let open = v.screen_open.as_ref().unwrap();
+            open.typing.as_ref().unwrap().text.clone()
+        });
+        text.update_in(cx, |text, window, cx| {
+            use gpui::EntityInputHandler as _;
+            text.replace_and_mark_text_in_range(None, "ni", None, window, cx);
+        });
+        assert!(seen(cx));
+
+        // The prompt higher up, over the rows a cleared screen left blank.
+        says(cx, "\u{1b}[2J\u{1b}[10;1H❯ c", 10, "❯ c");
+        assert_eq!(screen_text(&view, cx).len(), 90);
+        assert!(seen(cx));
+        // Past the right edge, and back.
+        says(cx, "\u{1b}[10;380Hfar", 10, "far");
+        assert!(seen(cx));
+        assert!(screen_stand(&view, cx).0.x < px(0.));
+        says(cx, "\u{1b}[10;1H> d", 10, "> d");
+        assert!(seen(cx));
+
+        // Hidden, it says nothing of its place: the view goes to the bottom.
+        says(cx, "\u{1b}[?25l\u{1b}[1;1Hhidden", 1, "hidden");
+        let (place, max) = screen_stand(&view, cx);
+        assert_eq!(place.y, -max.y);
     }
 
     /// One call is out at a time, and what is pressed meanwhile goes in the

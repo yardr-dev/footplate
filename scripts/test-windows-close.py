@@ -2,6 +2,9 @@
 
 FOOTPLATE_SHOT opens Pages against the loopback fixture. Only a real
 WebView2 navigation counts. The cage proof has a different exit path.
+Each launch says when its window went, and what was in front and had the
+keyboard as it was asked to close; one that has not exited in two seconds
+fails with that, so that a window that never closed is told from a late exit.
 """
 
 import ctypes as c
@@ -96,25 +99,85 @@ def footplate_window(pid):
     return found[0]
 
 
-def close_window(pid):
-    """Post WM_CLOSE only to this launch's visible footplate window."""
+class GUITHREADINFO(c.Structure):
+    _fields_ = [("cbSize", w.DWORD), ("flags", w.DWORD),
+                ("hwndActive", w.HWND), ("hwndFocus", w.HWND),
+                ("hwndCapture", w.HWND), ("hwndMenuOwner", w.HWND),
+                ("hwndMoveSize", w.HWND), ("hwndCaret", w.HWND),
+                ("rcCaret", w.RECT)]
+
+
+def window_name(hwnd, own):
+    """A window as its class and handle, footplate's own marked."""
+    if not hwnd:
+        return "no window"
+    kind = c.create_unicode_buffer(256)
+    c.windll.user32.GetClassNameW(w.HWND(hwnd), kind, len(kind))
+    mark = " (footplate)" if hwnd == own else ""
+    return f"{kind.value} {hwnd:#x}{mark}"
+
+
+def front_window():
+    """The window in front, as an int."""
     ui = c.windll.user32
-    hwnd = footplate_window(pid)
-    if not ui.PostMessageW(hwnd, 0x0010, 0, 0):
+    ui.GetForegroundWindow.restype = w.HWND
+    return ui.GetForegroundWindow()
+
+
+def keyboard(hwnd, thread):
+    """What is in front, and what has the keyboard in footplate's thread."""
+    ui = c.windll.user32
+    front = window_name(front_window(), hwnd.value)
+    info = GUITHREADINFO(cbSize=c.sizeof(GUITHREADINFO))
+    if not ui.GetGUIThreadInfo(thread, c.byref(info)):
+        return f"in front {front}, footplate's thread unreadable"
+    return (f"in front {front}, "
+            f"active {window_name(info.hwndActive, hwnd.value)}, "
+            f"keyboard {window_name(info.hwndFocus, hwnd.value)}")
+
+
+def close_window(hwnd, thread):
+    """Post WM_CLOSE only to this launch's footplate window."""
+    before = keyboard(hwnd, thread)
+    if not c.windll.user32.PostMessageW(hwnd, 0x0010, 0, 0):
         raise c.WinError()
+    return before
 
 
-def quit_app(pid):
+def quit_app(hwnd, thread):
     """Send the app's Windows Ctrl+Q action to this launch."""
     ui = c.windll.user32
-    hwnd = footplate_window(pid)
     ui.ShowWindow(hwnd, 9)  # SW_RESTORE
-    if not ui.SetForegroundWindow(hwnd) and ui.GetForegroundWindow() != hwnd:
+    if not ui.SetForegroundWindow(hwnd) and front_window() != hwnd.value:
         raise RuntimeError(f"Could not focus footplate window {hwnd}")
+    before = keyboard(hwnd, thread)
     ui.keybd_event(0x11, 0, 0, 0)  # VK_CONTROL down
     ui.keybd_event(ord("Q"), 0, 0, 0)
     ui.keybd_event(ord("Q"), 0, 2, 0)  # KEYEVENTF_KEYUP
     ui.keybd_event(0x11, 0, 2, 0)
+    return before
+
+
+def wait_to_exit(app, hwnd, start):
+    """Wait up to 2 s from `start` for the exit, noting when the window went.
+
+    Returns the exit status, None where it is still running, and the seconds
+    after `start` at which footplate's window was gone, None where it stands.
+    """
+    ui = c.windll.user32
+    gone = None
+    while True:
+        if gone is None and not ui.IsWindow(hwnd):
+            gone = time.monotonic() - start
+        left = start + 2 - time.monotonic()
+        try:
+            status = app.wait(timeout=max(0, min(left, 0.01)))
+        except subprocess.TimeoutExpired:
+            if left <= 0:
+                return None, gone
+            continue
+        # An exit between two looks took the window with it.
+        return status, time.monotonic() - start if gone is None else gone
 
 
 def run(home, port, dwell, quit_action=False):
@@ -158,10 +221,22 @@ def run(home, port, dwell, quit_action=False):
 
             if pages and dwell:
                 time.sleep(dwell)
-            (quit_app if quit_action else close_window)(app.pid)
+            hwnd = footplate_window(app.pid)
+            thread = c.windll.user32.GetWindowThreadProcessId(hwnd, None)
+            send = quit_app if quit_action else close_window
+            before = send(hwnd, thread)
             start = time.monotonic()
-            status = app.wait(timeout=2)
-            print(f"{close_by} to exit {status} in {time.monotonic() - start:.3f}s")
+            after = keyboard(hwnd, thread)
+            status, gone = wait_to_exit(app, hwnd, start)
+            took = time.monotonic() - start
+            window = "still open" if gone is None else f"gone after {gone:.3f}s"
+            seen = f"window {window}; before the send: {before}; after it: {after}"
+            if status is None:
+                raise RuntimeError(
+                    f"{close_by}: still running 2 s after the send; {seen}; "
+                    f"at 2 s: {keyboard(hwnd, thread)}"
+                )
+            print(f"{close_by} to exit {status} in {took:.3f}s; {seen}")
             if status != 0:
                 raise RuntimeError(f"Exit status {status}")
             if profile.exists():
@@ -209,7 +284,9 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
     try:
         for dwell, quit_action in ((None, False), (0, False), (0, False), (10, False), (0, True)):
             loaded.clear()
-            with tempfile.TemporaryDirectory() as folder:
+            # A failed launch may leave the browser holding its folder; the
+            # error stands last in the log.
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
                 drew, removed = run(Path(folder), server.server_port, dwell, quit_action)
                 if dwell is not None and drew:
                     page_launches += 1

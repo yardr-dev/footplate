@@ -26,6 +26,7 @@ use crate::api::{
 use crate::markdown;
 use crate::select;
 use crate::setup::EdgeStatus;
+use crate::writing::{self, Doing, Stands, Written};
 
 /// The kind of message a link must carry out for mail to be written.
 const PEER_MAIL: &str = "mail";
@@ -587,6 +588,18 @@ pub struct MailKey {
     horizon: u64,
     /// Which mails the conversations hold, as `mail_gen` numbers them.
     mails: u64,
+    /// The letter being written, where one stands.
+    live: Option<LiveKey>,
+}
+
+/// The letter a crew member is writing, among what the conversation's rows
+/// are made from.
+#[derive(Debug, Clone, PartialEq)]
+struct LiveKey {
+    /// The letter of the person's that it answers.
+    answers: u64,
+    /// The open card it waits for.
+    card: Option<(String, u64)>,
 }
 
 impl MailKey {
@@ -612,6 +625,41 @@ pub enum MailPart {
     Gap,
     Head,
     Body,
+    /// The letter a crew member is writing: one row, with the room or the
+    /// name over it that the finished letter will have as rows of their own.
+    Live,
+}
+
+/// The seq the letter being written stands under: past any seq a yard gives
+/// and none a pending mail has.
+pub const LIVE_SEQ: u64 = PENDING_SEQ - 1;
+
+/// Where the letter being written stands among the rows, and what its place
+/// says of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveAt {
+    row: usize,
+    /// The letter of the person's that it answers.
+    pub answers: u64,
+    /// Its sender's name stands over it, as [`MailAt`] has it.
+    pub head: bool,
+    /// Room stands over it instead.
+    pub gap: bool,
+    /// It answers another letter than the one just above it.
+    quoted: bool,
+}
+
+/// What stands under the words of a letter being written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiveSays {
+    Writing,
+    Working,
+    /// The card it waits for is among the person's open asks.
+    OnYou,
+    /// It waits for a yes that no card asks for.
+    OwnChat,
+    /// Its card is the operator's, and this window is another's.
+    Operator,
 }
 
 /// A mail of the open conversation: where its letter is held, and what its
@@ -655,9 +703,35 @@ pub struct MailRows {
     /// The last mail of the person's own, under which where it stands is
     /// said: what became of the ones before it the answers under them say.
     last_mine: Option<usize>,
+    /// The letter being written, which is none of the mails.
+    live: Option<LiveAt>,
+}
+
+impl LiveAt {
+    /// The row of the list it stands in.
+    pub fn row(&self) -> usize {
+        self.row
+    }
 }
 
 impl MailRows {
+    /// The letter being written, where one stands.
+    pub fn live(&self) -> Option<&LiveAt> {
+        self.live.as_ref()
+    }
+
+    /// Puts the letter being written in the row `live.row`: what stood there
+    /// and after it stands one row lower.
+    fn put_live(&mut self, live: LiveAt) {
+        for (row, _, _) in &mut self.cards {
+            *row += usize::from(*row >= live.row);
+        }
+        for start in &mut self.starts {
+            *start += usize::from(*start >= live.row);
+        }
+        self.live = Some(live);
+    }
+
     /// Several cards can share a mail's body row. Walk those in the
     /// order they were mentioned, regardless of the queue's order.
     pub fn card_position(&self, key: &(String, u64)) -> Option<(usize, usize)> {
@@ -689,6 +763,9 @@ impl MailRows {
     pub fn at(&self, row: usize) -> Option<(usize, MailPart)> {
         if row >= self.rows() {
             return None;
+        }
+        if self.live.as_ref().is_some_and(|live| live.row == row) {
+            return Some((0, MailPart::Live));
         }
         if let Ok(i) = self.cards.binary_search_by_key(&row, |c| c.0) {
             return Some((i, MailPart::Ask));
@@ -725,12 +802,15 @@ impl MailRows {
         if part == MailPart::Ask {
             return self.cards.get(k).map(|c| c.0);
         }
+        if part == MailPart::Live {
+            return self.live.as_ref().map(|live| live.row);
+        }
         let m = self.mails.get(k)?;
         let start = self.starts[k];
         let day = usize::from(m.day.is_some());
         let gap = usize::from(m.gap);
         match part {
-            MailPart::Ask => unreachable!(),
+            MailPart::Ask | MailPart::Live => unreachable!(),
             MailPart::Day => m.day.map(|_| start),
             MailPart::Gap => m.gap.then_some(start + day),
             MailPart::Head => m.head.then_some(start + day + gap),
@@ -747,6 +827,9 @@ impl MailRows {
             let (_, bead, ask) = &self.cards[k];
             return Some((select::key((bead, ask)), part));
         }
+        if part == MailPart::Live {
+            return Some((LIVE_SEQ, part));
+        }
         Some((self.mails[k].seq, part))
     }
 
@@ -760,6 +843,9 @@ impl MailRows {
                 .iter()
                 .find(|(_, bead, ask)| select::key((bead, ask)) == seq)
                 .map(|c| c.0);
+        }
+        if part == MailPart::Live {
+            return self.row_of(0, part);
         }
         let k = self.mails.partition_point(|m| m.seq < seq);
         if self.mails.get(k)?.seq != seq {
@@ -3006,6 +3092,13 @@ pub struct Model {
     /// the call does. [`Model::resumed`] leaves it behind, so a yard found
     /// again is asked anew.
     acts_refused: bool,
+    /// What the stream of a crew member's text last said, and whose it is:
+    /// the open conversation's, or nobody's. It stands through a yard lost
+    /// and found.
+    writing: Option<(String, Written)>,
+    /// The yard has no call that stops a turn. [`Model::resumed`] leaves it
+    /// behind, as it does `acts_refused`.
+    stop_unserved: bool,
     /// The newest event seq applied, from the head the yard was read at.
     events_seen: u64,
     /// The person's beads added or closed since they last had
@@ -3539,6 +3632,7 @@ impl Model {
         self.next_pending = before.next_pending;
         self.settled = before.settled.clone();
         self.hours = before.hours.clone();
+        self.writing = before.writing.clone();
         self.failed_ids = before.failed_ids.clone();
         self.stale_beads = before.beads.keys().cloned().collect();
         self.beads = before.beads.clone();
@@ -10292,7 +10386,175 @@ impl Model {
             names: self.sources(&sel),
             horizon: self.horizon(&sel),
             mails: self.mail_gen,
+            live: self.live_key(&sel),
             sel,
+        })
+    }
+
+    /// Takes in a line of the stream of what the crew member `name` writes,
+    /// and says whether it changed anything.
+    pub fn written(&mut self, name: &str, line: &api::WritingLine) -> bool {
+        let before = self.writing.take().filter(|(of, _)| of == name);
+        let was = before.as_ref().map(|(_, w)| w.change);
+        self.writing = writing::then(before.map(|(_, w)| w), line).map(|w| (name.to_string(), w));
+        self.writing.as_ref().map(|(_, w)| w.change) != was
+    }
+
+    /// What was being written is no more: the session ended, the yard streams
+    /// none, or the conversation was left.
+    pub fn written_gone(&mut self) -> bool {
+        self.writing.take().is_some()
+    }
+
+    /// The change after which a finished text waits for its letter: none
+    /// while it is being written, and once it is over.
+    pub fn written_ready(&self) -> Option<u64> {
+        let (_, w) = self.writing.as_ref()?;
+        (w.doing == Doing::Ready && !w.over).then_some(w.change)
+    }
+
+    /// What the stream last said that the member does.
+    #[cfg(test)]
+    pub fn writing_doing(&self) -> Option<Doing> {
+        self.writing.as_ref().map(|(_, w)| w.doing)
+    }
+
+    /// The letter of the text that was ready at `change` did not come.
+    pub fn written_late(&mut self, change: u64) {
+        if self.written_ready() == Some(change)
+            && let Some((_, w)) = &mut self.writing
+        {
+            w.over = true;
+        }
+    }
+
+    /// The stream of the crew member whose conversation is open.
+    fn writing_here(&self) -> Option<(&str, &Written)> {
+        let (of, w) = self.writing.as_ref()?;
+        (self.thread_name() == Some(of)).then_some((of, w))
+    }
+
+    /// What of the stream stands in the conversation `sel` is. Asked at every
+    /// frame, so it looks for the letter answered by its seq, and for an
+    /// answer among those after it alone.
+    fn writing_stands(&self, sel: &Selected) -> Option<(&str, &Written, Stands)> {
+        let (of, w) = self.writing_here()?;
+        let horizon = self.horizon(sel);
+        let asked = w.answers != 0
+            && w.answers >= horizon
+            && self.sources(sel).iter().any(|name| {
+                self.convo.get(name).is_some_and(|held| {
+                    held.binary_search_by_key(&w.answers, |l| l.seq)
+                        .is_ok_and(|at| self.own(&held[at].from, sel))
+                })
+            });
+        let come = asked && self.answer_to(w.answers).is_some();
+        Some((of, w, w.stands(asked, come)))
+    }
+
+    /// The letter of the open conversation's crew member that answers the
+    /// mail `seq`.
+    pub fn answer_to(&self, seq: u64) -> Option<u64> {
+        let of = self.thread_name()?;
+        self.convo
+            .get(of)?
+            .iter()
+            .rev()
+            .take_while(|l| l.seq > seq)
+            .find(|l| l.from == of && l.answered == seq)
+            .map(|l| l.seq)
+    }
+
+    fn live_key(&self, sel: &Selected) -> Option<LiveKey> {
+        let (of, w, _) = self.writing_stands(sel).filter(|(.., on)| on.letter)?;
+        Some(LiveKey {
+            answers: w.answers,
+            card: self.live_card(of, w).map(|a| (a.bead.clone(), a.ask)),
+        })
+    }
+
+    /// The card the member `of` waits for, where it is open and theirs: its
+    /// number is the program's word, and the rest the yard's.
+    fn live_card(&self, of: &str, w: &Written) -> Option<&OpenAsk> {
+        if w.ask == 0 || w.doing != Doing::Asking {
+            return None;
+        }
+        self.open.iter().find(|a| a.ask == w.ask && a.asker == of)
+    }
+
+    /// Whether the stream says what the open conversation's crew member does,
+    /// so that [`Model::crew_line`] is not drawn.
+    pub fn writing_speaks(&self) -> bool {
+        self.thread()
+            .and_then(|sel| self.writing_stands(&sel).map(|(.., on)| on.quiet))
+            .unwrap_or(false)
+    }
+
+    /// What stands under the words of the letter being written. None once it
+    /// is written, and its letter on the way.
+    pub fn live_says(&self) -> Option<LiveSays> {
+        let (of, w) = self.writing_here()?;
+        Some(match w.doing {
+            Doing::Ready => return None,
+            Doing::Writing => LiveSays::Writing,
+            Doing::Working => LiveSays::Working,
+            Doing::Asking if w.ask == 0 => LiveSays::OwnChat,
+            Doing::Asking if self.live_card(of, w).is_some() => LiveSays::OnYou,
+            // Decided, whatever the stream still says; in the operator's
+            // window every open card stands, so one that does not is.
+            Doing::Asking if self.is_operator() || self.decided.iter().any(|a| a.ask == w.ask) => {
+                LiveSays::Working
+            }
+            Doing::Asking => LiveSays::Operator,
+        })
+    }
+
+    /// The change the letter being written was last at, and the turn of what
+    /// its member does, which a Stop is for.
+    pub fn live_change(&self) -> Option<(u64, u64)> {
+        self.writing_here().map(|(_, w)| (w.change, w.turn))
+    }
+
+    /// Whether the turn that writes can be stopped from here: there is one,
+    /// the window runs as the operator, and the yard has the call.
+    pub fn offers_stop(&self) -> bool {
+        self.is_operator() && !self.stop_unserved && self.live_says().is_some()
+    }
+
+    /// The yard has no call to stop a turn: none is offered on this
+    /// connection.
+    pub fn stop_unserved(&mut self) {
+        self.stop_unserved = true;
+    }
+
+    /// The letter being written, as the letter it becomes.
+    pub fn live_entry(&self, rows: &MailRows, ctx: &EntryContext) -> Option<Entry> {
+        let live = rows.live()?;
+        let (of, w) = self.writing_here()?;
+        let (correction, text) = corrected(&w.text);
+        Some(Entry {
+            seq: LIVE_SEQ,
+            at: String::new(),
+            from: of.to_string(),
+            correction,
+            refs: self.entry_refs(&text, &ctx.known),
+            text,
+            files: Vec::new(),
+            mine: false,
+            standing: None,
+            head: live.head,
+            day: None,
+            asks: Vec::new(),
+            reactions: Vec::new(),
+            answered: if live.quoted { live.answers } else { 0 },
+            answered_quote: live
+                .quoted
+                .then(|| self.quote_of(&rows.names, live.answers))
+                .flatten(),
+            turn: live.head || live.gap,
+            pending: false,
+            settled: false,
+            rising: None,
         })
     }
 
@@ -10431,7 +10693,36 @@ impl Model {
             }
         }
         starts.push(rows + cards.len());
-        MailRows {
+        // The letter being written stands last, or over the card it waits
+        // for, which then comes to stand under the words.
+        let live = self.live_key(sel).map(|key| {
+            let row = key
+                .card
+                .and_then(|(bead, ask)| {
+                    let card = cards.iter().find(|(_, b, a)| (b, *a) == (&bead, ask))?;
+                    Some(card.0)
+                })
+                .unwrap_or(rows + cards.len());
+            // The letter above that row, which for a card in the thread is
+            // not the last one.
+            let above = starts.partition_point(|start| *start < row);
+            let above = above.checked_sub(1).and_then(|k| mails.get(k));
+            let above = above.map(|m| &self.convo[&names[m.source]][m.index]);
+            let of = self.thread_name().unwrap_or_default();
+            let turn = above.is_none_or(|l| l.from != of);
+            let others = others.len() + usize::from(!others.contains(of));
+            let head = turn && others > 1;
+            // A card has no room under it, as for any letter.
+            let card_above = row > 0 && cards.iter().any(|c| c.0 == row - 1);
+            LiveAt {
+                row,
+                answers: key.answers,
+                head,
+                gap: !head && (turn || card_above),
+                quoted: above.is_some_and(|l| l.seq != key.answers),
+            }
+        });
+        let mut laid = MailRows {
             named,
             cards,
             sel: sel.clone(),
@@ -10439,7 +10730,12 @@ impl Model {
             mails,
             starts,
             last_mine,
+            live: None,
+        };
+        if let Some(live) = live {
+            laid.put_live(live);
         }
+        laid
     }
 
     /// What every mail of a conversation is drawn with at one frame: when it
@@ -10473,13 +10769,7 @@ impl Model {
         let answered_quote = (answered != 0)
             .then(|| self.quote_of(&rows.names, answered))
             .flatten();
-        let text = plain(&l.text);
-        // A correction's label says its word: its text is what follows
-        // it, and the references stand in that.
-        let (correction, text) = match correction(&text) {
-            Some(said) => (true, said.to_string()),
-            None => (false, text),
-        };
+        let (correction, text) = corrected(&l.text);
         let refs = self.entry_refs(&text, &ctx.known);
         let mut asks = Vec::new();
         let mut seen = HashSet::new();
@@ -14194,6 +14484,17 @@ where
     }
 }
 
+/// A letter's words as they are drawn, and whether it is a correction, whose
+/// label says its word: its text is what follows it, and the references stand
+/// in that.
+fn corrected(text: &str) -> (bool, String) {
+    let text = plain(text);
+    match correction(&text) {
+        Some(said) => (true, said.to_string()),
+        None => (false, text),
+    }
+}
+
 /// What the mail says under its `correction` label, where it amends what
 /// came before: its first word is `correction`, however it is capitalized,
 /// and whatever follows it. A longer word that starts that way is none:
@@ -14741,6 +15042,12 @@ pub fn reply_too_old(err: &api::Error) -> bool {
 /// What the window says of a reply such a yard did not take.
 pub const REPLY_TOO_OLD: &str =
     "this yard's yardr is too old for replies: enter sends it as a letter";
+
+/// Whether `err` is a yard from before a turn could be stopped, which says it
+/// has no such method.
+pub fn no_interrupt(err: &api::Error) -> bool {
+    matches!(err, api::Error::Refused { message, .. } if message == "no such method InterruptSession")
+}
 
 /// Whether the yard has no Search call: one from before it, which says it
 /// has no such method. That is no error: the search box says so in one quiet
@@ -22415,6 +22722,43 @@ mod tests {
                 .ask,
             7
         );
+        // A letter being written stands right over the card it waits for,
+        // whatever came after that card, and every row is found again by its
+        // key. Once the card is not open it stands last.
+        let asks = |ask: u64| api::WritingLine {
+            state: Some("asking".into()),
+            ask: Some(ask),
+            answers: Some(10),
+            text: Some("Shall I?".into()),
+            ..api::WritingLine::default()
+        };
+        let parts = |rows: &MailRows| -> Vec<MailPart> {
+            (0..rows.rows())
+                .map(|row| {
+                    assert_eq!(rows.row_of_key(rows.key(row).unwrap()), Some(row));
+                    rows.at(row).unwrap().1
+                })
+                .collect()
+        };
+        use MailPart::{Ask, Body, Day, Gap, Head, Live};
+        assert!(thread.written("yardmaster", &asks(7)));
+        assert!(!thread.written("yardmaster", &asks(7)));
+        let rows = thread.mail_rows().unwrap();
+        assert_eq!(parts(&rows), [Day, Body, Live, Ask, Gap, Body]);
+        // It answers the letter just above, whatever letter is the last.
+        let live = rows.live().unwrap();
+        assert!(live.gap && !live.quoted);
+        assert_eq!(rows.card_position(&("yardr-n8ta".into(), 7)), Some((3, 0)));
+        // A card of another member's, by the same word of the stream's.
+        assert!(thread.written("yardmaster", &asks(8)));
+        let rows = thread.mail_rows().unwrap();
+        assert_eq!(parts(&rows), [Day, Body, Ask, Gap, Body, Live]);
+        // It reads on from the member's own letter just above, and says what
+        // it answers, which that letter is not.
+        let live = rows.live().unwrap();
+        assert!(!live.gap && !live.head);
+        let entry = thread.live_entry(&rows, &thread.entry_context()).unwrap();
+        assert_eq!(entry.answered_quote.as_deref(), Some("Ready?"));
         // A card stands apart from the letter under it: the letter has a
         // gap's row where nothing else of its own stands over its body.
         // Each mail is its sender and minute, each card its minute.
@@ -22445,7 +22789,6 @@ mod tests {
                 .map(|row| rows.at(row).unwrap())
                 .collect::<Vec<_>>()
         };
-        use MailPart::{Ask, Body, Day, Gap, Head};
         for from in ["jo", "yardmaster"] {
             assert_eq!(
                 layout(&[(from, 10), (from, 20)], &[15]),

@@ -1396,7 +1396,8 @@ impl Footplate {
     /// nothing.
     pub(crate) fn told_of(&mut self, session: u64, update: Update, cx: &mut Context<Self>) {
         if session == self.session {
-            return self.told(update, cx);
+            self.told(update, cx);
+            return self.sync_writing(cx);
         }
         let Some((yard, held)) = self.held.iter_mut().find(|(_, h)| h.session == session) else {
             return;
@@ -2892,6 +2893,41 @@ impl Footplate {
         self.anchor = anchor;
     }
 
+    /// The row at the view's top, where the letter being written stands among
+    /// the rows the list knows or among `rows`, which are to take their place.
+    fn live_place(&self, rows: &MailRows) -> Option<Anchor> {
+        let seen = self.mail_seen.borrow();
+        let old = &seen.as_ref()?.rows;
+        old.live().or(rows.live())?;
+        let top = self.mail.logical_scroll_top();
+        Some(Anchor {
+            key: old.key(top.item_ix.checked_sub(ROWS_BEFORE_MAIL)?)?,
+            off: px(0.) - top.offset_in_item,
+        })
+    }
+
+    /// `anchor`, or where it was in a letter being written that `rows` have no
+    /// more, the same place in the letter that came for it.
+    fn in_its_letter(&self, anchor: Anchor, rows: &MailRows) -> Anchor {
+        let came = (anchor.key.1 == MailPart::Live && rows.live().is_none())
+            .then(|| self.writing_answers())
+            .flatten();
+        let Some(seq) = came else {
+            return anchor;
+        };
+        let over = self.writing.over();
+        match px(0.) - anchor.off < over {
+            true => Anchor {
+                key: (seq, MailPart::Day),
+                ..anchor
+            },
+            false => Anchor {
+                key: (seq, MailPart::Body),
+                off: anchor.off + over,
+            },
+        }
+    }
+
     /// Tells the list of the open conversation what its mail is now, where
     /// that is not what it was told: the rows that stand in place of the
     /// ones that went, or all of them for another conversation. Made at the
@@ -2921,7 +2957,11 @@ impl Footplate {
         let items = ROWS_BEFORE_MAIL + rows.rows();
         // A new ask changes the list even without a mail event.
         let follow = self.at_bottom() && self.anchor.is_none();
-        let anchor = self.anchor.take();
+        // The list goes to the top of a row that another takes the place of.
+        // The letter being written is long where a reader stands in it, and
+        // its letter takes its place while they read: they stay in the words.
+        let inside = self.live_place(&rows);
+        let anchor = self.anchor.take().or(inside);
         let anchor = match self.mail_seen.take() {
             Some(old) if old.yard == self.yard && old.key.row() == key.row() => {
                 let (range, count) = mail_splice(&old.rows, &rows);
@@ -2946,6 +2986,7 @@ impl Footplate {
         let Some(anchor) = anchor else {
             return;
         };
+        let anchor = self.in_its_letter(anchor, &rows);
         let Some(row) = rows.row_of_key(anchor.key) else {
             return;
         };
@@ -2978,7 +3019,7 @@ impl Footplate {
         let line = self
             .model
             .as_ref()
-            .filter(|_| self.down.is_none())
+            .filter(|model| self.down.is_none() && !model.writing_speaks())
             .and_then(Model::crew_line);
         let changed = line != self.crew_line;
         if changed {
@@ -3117,7 +3158,9 @@ impl Footplate {
         // The row kept at the top of the view by the frame before: now the
         // view goes back up by what it stood under the top.
         let settled = self.settle.take();
+        self.sync_writing(cx);
         self.sync_mail(window);
+        self.sync_live_letter();
         self.sync_crew_line(cx);
         if let Some(off) = settled {
             self.mail.scroll_by(px(0.) - off);

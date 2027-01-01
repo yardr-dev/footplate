@@ -328,6 +328,11 @@ pub const STATES: &[&str] = &[
     "letters-pictures",
     "letters-picture-failed",
     "letters-sent",
+    "live-writing",
+    "live-working",
+    "live-card",
+    "live-stop",
+    "live-letter",
     "reply",
     "replying",
     "notice",
@@ -3773,6 +3778,9 @@ fn populate_state(yard: &Yard, state: &str) {
         | "letters-pictures"
         | "letters-picture-failed"
         | "letters-sent" => letters_shot(yard, state),
+        "live-writing" | "live-working" | "live-card" | "live-stop" | "live-letter" => {
+            live_shot(yard, state)
+        }
         "reply" | "replying" => reply_shot(yard),
         "mail" | "mail-files" | "image" | "image-menu" => mail_shot(yard, state),
         "undelivered" => undelivered_shot(yard),
@@ -5592,6 +5600,69 @@ fn letters_shot(yard: &Yard, state: &str) {
     );
     yard.converse("yardmaster", shot_letters(yard, state));
     yard.answer("UserAsks", r#"{"result": {"open": [], "decided": []}}"#);
+}
+
+fn live_shot(yard: &Yard, state: &str) {
+    // The letters' conversation as the yardmaster answers jo's last, which
+    // the yard streams: being written, with a tool at work, waiting for a
+    // card that then stands under the words, with a Stop that the yard
+    // refused (`window/writing.rs` presses it), and come as the letter.
+    letters_shot(yard, "letters-working");
+    let answers = 15;
+    let text = "Two beads wait, and neither is blocked:\n\n- **footplate-q2rd** wants the links moved before it lands.\n- **footplate-vfz8** is green, and lands after it.";
+    let line = |state: &str, text: &str| json!({"at": 0, "state": state, "answers": answers, "text": text});
+    let mut letters = shot_letters(yard, state);
+    yard.writing(&match state {
+        "live-writing" => vec![line("writing", &text[..text.find(" before").unwrap()])],
+        "live-card" => vec![
+            line(
+                "writing",
+                "The links are ready. I need your yes to land them.",
+            ),
+            json!({"at": 90, "state": "asking", "ask": 48}),
+        ],
+        "live-letter" => {
+            letters.push(
+                json!({"seq": 16, "at": "2026-10-13T09:16:00Z", "from": "yardmaster",
+                "to": "jo", "text": text, "answered": answers, "read": true}),
+            );
+            vec![line("ready", text)]
+        }
+        _ => vec![
+            line("writing", text),
+            json!({"at": 90, "state": "working", "tool": "Bash"}),
+        ],
+    });
+    yard.converse("yardmaster", letters);
+    yard.answer(
+        "InterruptSession",
+        r#"{"error": {"code": "error", "message": "crew member yardmaster has no session"}}"#,
+    );
+    if state == "live-card" {
+        let at = (chrono::Utc::now() - chrono::TimeDelta::minutes(1)).to_rfc3339();
+        let mut ask = json!({"bead": "footplate-q2rd", "bead_title": "Update the links",
+            "ask": 48, "asker": "yardmaster", "since": at,
+            "question": "Land the updated links on main?"});
+        yard.answer(
+            "UserAsks",
+            &json!({"result": {"open": [ask], "decided": []}}).to_string(),
+        );
+        ask["state"] = json!("open");
+        ask["to"] = json!("jo");
+        ask["options"] = json!([
+            {"label": "Land now", "consequence": "updates all 64 links"},
+            {"label": "Wait", "consequence": "keeps the existing links"}
+        ]);
+        ask["recommend"] = json!(1);
+        yard.answer_for(
+            "Bead",
+            "bead",
+            "footplate-q2rd",
+            &json!({"result": {"id": "footplate-q2rd", "title": "Update the links", "body": "",
+                "stage": "decide", "labels": [], "notes": [], "asks": [ask]}})
+            .to_string(),
+        );
+    }
 }
 
 fn reply_shot(yard: &Yard) {
@@ -10698,6 +10769,21 @@ mod tests {
                     assert!(act.text.len() <= 120, "{state}");
                     if *state == "letters-working-cut" {
                         assert_eq!(act.text.len(), 120, "{state}");
+                    }
+                }
+                "live-writing" | "live-working" | "live-card" | "live-stop" | "live-letter" => {
+                    let card = usize::from(*state == "live-card");
+                    assert_eq!(loaded.asks.open.len(), card, "{state}");
+                    // The stream answers jo's last letter, and only the
+                    // finished one has its letter.
+                    let letters = yard.client().conversation("jo", "yardmaster", 0).unwrap();
+                    let done = *state == "live-letter";
+                    assert_eq!(letters.len(), 4 + usize::from(done), "{state}");
+                    let mut lines = yard.client().writing_stream("yardmaster").unwrap();
+                    let first = lines.next().unwrap().unwrap();
+                    assert_eq!(first.answers, Some(letters[3].seq), "{state}");
+                    if done {
+                        assert_eq!(first.text.as_ref(), Some(&letters[4].text), "{state}");
                     }
                 }
                 "reply" | "replying" => {

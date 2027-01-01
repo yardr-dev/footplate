@@ -75,6 +75,7 @@ mod views;
 mod waiting;
 mod welcome;
 mod words;
+mod writing;
 mod yard;
 mod yards;
 
@@ -98,6 +99,7 @@ use state::{
 };
 use welcome::Welcome;
 use words::count_words;
+use writing::Following;
 
 /// The application's icon: the macOS frame (assets/footplate-macos.svg)
 /// rendered at 1024 pixels, in assets/icon.png. It is the dock's on macOS,
@@ -532,6 +534,8 @@ pub struct Footplate {
     crew_line: Option<(String, model::CrewLine)>,
     /// What that member did last, beside the line and not in it.
     crew_act: CrewAct,
+    /// How what the open crew member writes is followed.
+    writing: Following,
     /// When the open crew member first showed `working` in this window.
     crew_working_since: Option<Instant>,
     /// Wakes the window once a second while the open crew member works, so
@@ -1486,6 +1490,7 @@ impl Footplate {
                 }
                 false => this.screen_in_view(cx),
             }
+            this.sync_writing(cx);
             if this.pages.window_hidden
                 && let Some((_, since)) = &mut this.pages.asked
             {
@@ -1579,6 +1584,7 @@ impl Footplate {
             mail_seen: RefCell::new(None),
             crew_line: None,
             crew_act: CrewAct::default(),
+            writing: Following::default(),
             crew_working_since: None,
             crew_clock: None,
             #[cfg(test)]
@@ -2554,6 +2560,7 @@ mod tests {
     use crate::theme::Look;
     use crate::voice::stand_in::{SocketLive, live_socket};
     use crate::voice::{self, Start};
+    use crate::writing::Doing;
     use crate::yard;
     use gpui::{
         Bounds, ClipboardItem, MouseButton, TestAppContext, VisualTestContext, WindowAppearance, px,
@@ -15854,6 +15861,554 @@ yardr.dev
         });
         assert!(!drawn(cx, "crew act"));
         assert_eq!(second.asked("SessionAction").len(), 1);
+    }
+
+    /// The conversation with the yardmaster: `texts` of theirs, and then a
+    /// question of jo's, whose seq this gives back. The window is opened on it
+    /// with [`opened`], told the texts that this gives back too.
+    fn jo_asks<'a>(yard: &Yard, texts: &[&'a str]) -> (u64, Vec<&'a str>) {
+        a_yard_of_jo(yard);
+        let mut texts = texts.to_vec();
+        let asks = 12 + texts.len() as u64;
+        let mut mails: Vec<Value> = texts
+            .iter()
+            .zip(12..)
+            .map(|(text, seq)| json!({"seq": seq, "at": mailed(seq - 12), "from": "yardmaster", "to": "jo", "text": text, "read": true}))
+            .collect();
+        mails.push(json!({"seq": asks, "at": mailed(asks - 12), "from": "jo",
+            "to": "yardmaster", "text": "Which beads wait?", "read": true}));
+        yard.converse("yardmaster", mails);
+        texts.push("Which beads wait?");
+        (asks, texts)
+    }
+
+    /// The letter being written, as far as it stands in the thread.
+    fn live_text(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Option<String> {
+        let stands = drawn(cx, "live letter");
+        let text = live_text_of(view, cx);
+        assert_eq!(stands, text.is_some(), "drawn as the model has it");
+        text
+    }
+
+    /// The same where it may stand out of view.
+    fn live_text_of(view: &Entity<Footplate>, cx: &mut VisualTestContext) -> Option<String> {
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            let model = v.model.as_ref().unwrap();
+            let rows = model.mail_rows()?;
+            Some(model.live_entry(&rows, &model.entry_context())?.text)
+        })
+    }
+
+    /// The window is told that the yard went away.
+    fn yard_goes(view: &Entity<Footplate>, cx: &mut VisualTestContext) {
+        view.update(cx, |v, cx| {
+            v.told(Update::Down("the yard went away".into(), "away"), cx)
+        });
+        cx.run_until_parked();
+    }
+
+    /// And that it is there again, as it then reads.
+    fn yard_comes(yard: &Yard, view: &Entity<Footplate>, cx: &mut VisualTestContext) {
+        let state = session::load(&yard.client(), "jo").unwrap();
+        view.update(cx, |v, cx| v.told(Update::Up(Box::new(state)), cx));
+        cx.run_until_parked();
+    }
+
+    /// What is said under it: nothing where its row has no words.
+    fn live_words(cx: &mut VisualTestContext) -> Option<String> {
+        drawn(cx, "live words").then(|| measured_text("live words").0)
+    }
+
+    /// The yardmaster's letter `seq`, which answers the letter `answered`.
+    fn answers(yard: &Yard, seq: u64, answered: u64, text: &str) {
+        yard.emit(
+            &json!({"seq": seq, "kind": "mail", "actor": "yardmaster",
+                "at": "2026-10-08T10:31:00Z",
+                "data": {"to": "jo", "to_user": true, "text": text, "answered": answered}})
+            .to_string(),
+        );
+    }
+
+    const LIVE: u64 = crate::model::LIVE_SEQ;
+
+    /// An answer grows in the thread as the yard streams it, at the foot of a
+    /// view that stays at the newest, with what the member does under it and
+    /// no line of the member's own; and it becomes the letter where it stood,
+    /// in the frame that brings that letter.
+    #[gpui::test]
+    fn an_answer_grows_in_the_thread_and_becomes_its_letter(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (asks, texts) = jo_asks(
+            &yard,
+            &["A long enough letter to make the conversation scroll."; 30],
+        );
+        yard.answer(
+            "Crew",
+            r#"{"result": [{"name": "yardmaster", "enabled": true, "state": "running", "status": "working"}]}"#,
+        );
+        // The answer was begun before the window opened: it comes whole.
+        yard.writing(&[json!({"at": 0, "state": "writing", "answers": asks, "text": "The three"})]);
+        let (view, cx) = opened(&yard, &texts, cx);
+        wait(cx, "the live letter", |cx| {
+            live_text(&view, cx).as_deref() == Some("The three")
+        });
+        assert_eq!(yard.writing_asked(), ["yardmaster"]);
+        assert_eq!(live_words(cx).as_deref(), Some("Writing"));
+        assert!(!drawn(cx, "crew working"));
+        assert!(at_bottom(&view, cx));
+        // No time, no row of actions, and no reactions, with the pointer on
+        // it too.
+        let at = bounds_of(cx, &format!("text {LIVE}")).center();
+        cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
+        assert!(!drawn(cx, &format!("actions {LIVE}")) && !drawn(cx, &format!("copy {LIVE}")));
+
+        for n in 0..10 {
+            yard.writes(json!({"more": format!("\n\nLine {n}.")}));
+            let end = format!("Line {n}.");
+            wait(cx, "the line", |cx| {
+                assert!(cx.debug_bounds("jump newest").is_none(), "line {n}");
+                live_text(&view, cx).unwrap().ends_with(&end)
+            });
+            assert!(at_bottom(&view, cx), "line {n}");
+        }
+        let foot = view.read_with(cx, |v, _| v.mail.viewport_bounds().bottom());
+        assert!(bounds_of(cx, "live says").bottom() <= foot);
+
+        // A tool runs, and then another text stands in its place.
+        yard.writes(json!({"state": "working", "tool": "Bash"}));
+        wait(cx, "the tool", |cx| {
+            live_words(cx).as_deref() == Some("Working")
+        });
+        assert!(live_text(&view, cx).unwrap().starts_with("The three"));
+        let whole = "Two of them are **done**.";
+        yard.writes(json!({"state": "writing", "answers": asks, "text": "Two of"}));
+        wait(cx, "the other text", |cx| {
+            live_text(&view, cx).as_deref() == Some("Two of")
+        });
+        assert!(at_bottom(&view, cx));
+
+        // Written, it stands with nothing said under it, and its letter takes
+        // its very place.
+        yard.writes(json!({"state": "ready", "answers": asks, "text": whole}));
+        wait(cx, "the end", |cx| live_words(cx).is_none());
+        assert_eq!(live_text(&view, cx).as_deref(), Some(whole));
+        assert!(!drawn(cx, "crew working"));
+        let stood = bounds_of(cx, &format!("text {LIVE}"));
+        answers(&yard, 90, asks, whole);
+        wait(cx, "the letter", |cx| {
+            let (live, letter) = (
+                cx.debug_bounds("live letter").is_some(),
+                cx.debug_bounds("actions 90").is_some(),
+            );
+            assert!(live != letter, "both, or neither: {live} {letter}");
+            letter
+        });
+        assert_eq!(live_text(&view, cx), None);
+        assert_eq!(bounds_of(cx, "text 90"), stood);
+        assert!(at_bottom(&view, cx));
+        // The stream says ready, so the member's own line stays away, until
+        // it says something of another turn.
+        assert!(!drawn(cx, "crew working"));
+        yard.writes(json!({"state": "working", "tool": "Read"}));
+        wait(cx, "the member's line", |cx| drawn(cx, "crew working"));
+    }
+
+    /// A reader who scrolled up by `up` keeps their place to the pixel while
+    /// lines are added and as the letter comes: inside the letter being
+    /// written, or above it.
+    fn keeps_its_place(up: f32, inside: bool, cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (asks, texts) = jo_asks(
+            &yard,
+            &["A long enough letter to make the conversation scroll."; 30],
+        );
+        let mut text: String = (0..60).map(|n| format!("Paragraph {n}.\n\n")).collect();
+        yard.writing(&[json!({"state": "writing", "answers": asks, "text": text})]);
+        let (view, cx) = opened(&yard, &texts, cx);
+        wait(cx, "the live letter", |cx| live_text(&view, cx).is_some());
+        for _ in 0..(up / 400.) as usize {
+            view.read_with(cx, |v, _| v.mail.scroll_by(px(-400.)));
+            frames(cx);
+        }
+        let seqs = shown_seqs(&view, cx);
+        assert_eq!(seqs == [LIVE], inside, "{seqs:?}");
+        // What the reader has before them: the long text, or a letter.
+        let held = seqs[seqs.len() / 2];
+        let place = bounds_of(cx, &format!("text {held}")).origin;
+        for n in 0..10 {
+            let more = format!("Line {n}.\n\n");
+            text.push_str(&more);
+            yard.writes(json!({"more": more}));
+            wait(cx, "the line", |cx| {
+                live_text_of(&view, cx).as_deref() == Some(text.as_str())
+            });
+            assert_eq!(
+                bounds_of(cx, &format!("text {held}")).origin,
+                place,
+                "line {n}"
+            );
+        }
+        assert!(!at_bottom(&view, cx));
+        answers(&yard, 90, asks, &text);
+        wait(cx, "the letter", |cx| live_text_of(&view, cx).is_none());
+        let held = if inside { 90 } else { held };
+        assert_eq!(bounds_of(cx, &format!("text {held}")).origin, place);
+        assert!(!at_bottom(&view, cx));
+        assert_eq!(new_below(&view, cx), 1);
+    }
+
+    #[gpui::test]
+    fn a_reader_inside_an_answer_keeps_their_place(cx: &mut TestAppContext) {
+        keeps_its_place(400., true, cx);
+    }
+
+    #[gpui::test]
+    fn a_reader_above_an_answer_keeps_their_place(cx: &mut TestAppContext) {
+        keeps_its_place(3200., false, cx);
+    }
+
+    /// Only an answer to a letter of the person's here stands: the letter
+    /// that came first takes it away at once, a text that was done before it
+    /// was followed or that answers another mail shows nothing and has no
+    /// Stop, and one whose letter never comes goes after twenty seconds.
+    #[gpui::test]
+    fn an_answer_stands_for_a_letter_here_and_until_its_own_comes(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (asks, texts) = jo_asks(&yard, &["Shall I land it?"]);
+        // Ready first: its letter is there or comes by itself.
+        let ready = json!({"state": "ready", "answers": asks, "text": "Two of them."});
+        yard.writing(std::slice::from_ref(&ready));
+        let (view, cx) = opened(&yard, &texts, cx);
+        let heard = |cx: &mut VisualTestContext, doing: Doing| {
+            wait(cx, "what the stream says", |cx| {
+                view.read_with(cx, |v, _| {
+                    v.model.as_ref().unwrap().writing_doing() == Some(doing)
+                })
+            });
+        };
+        heard(cx, Doing::Ready);
+        assert_eq!(live_text(&view, cx), None);
+
+        // To another's mail, and to none.
+        for other in [json!(4711), Value::Null] {
+            yard.writes(json!({"state": "writing", "answers": other, "text": "For ada"}));
+            heard(cx, Doing::Writing);
+            assert_eq!(live_text(&view, cx), None);
+            assert!(!drawn(cx, "stop turn"));
+            yard.writes(json!({"state": "working"}));
+            heard(cx, Doing::Working);
+        }
+
+        // Its letter does not come: the text goes, and no sooner than after
+        // twenty seconds, which a beat does not begin again.
+        yard.writes(json!({"state": "writing", "answers": asks, "text": "Two"}));
+        wait(cx, "the answer", |cx| live_text(&view, cx).is_some());
+        yard.writes(ready);
+        heard(cx, Doing::Ready);
+        cx.executor().advance_clock(Duration::from_secs(19));
+        yard.writes(json!({"at": 5000}));
+        assert!(live_text(&view, cx).is_some());
+        cx.executor().advance_clock(Duration::from_secs(1));
+        assert_eq!(live_text(&view, cx), None);
+
+        // The letter first, while the stream still says writing.
+        yard.writes(json!({"state": "writing", "answers": asks, "text": "Two"}));
+        wait(cx, "the answer again", |cx| live_text(&view, cx).is_some());
+        answers(&yard, 90, asks, "Two of them.");
+        wait(cx, "the letter", |cx| drawn(cx, "actions 90"));
+        assert_eq!(live_text(&view, cx), None);
+        yard.writes(json!({"more": " of them."}));
+        yard.writes(json!({"state": "ready"}));
+        heard(cx, Doing::Ready);
+        assert_eq!(live_text(&view, cx), None);
+    }
+
+    /// A yard with no text to stream shows today's conversation and is asked
+    /// again for a letter sent there, a conversation opened, a window shown
+    /// and a yard found again, and at no other time.
+    #[gpui::test]
+    fn a_yard_that_streams_no_text_is_asked_again_when_it_may_have_one(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (_, texts) = jo_asks(&yard, &["Shall I land it?"]);
+        yard.answer("Mail", r#"{"result": {}}"#);
+        let (view, cx) = opened(&yard, &texts, cx);
+        let mut asked = 0;
+        // Asked once more, and not again however long it takes.
+        let mut once_more = |cx: &mut VisualTestContext, why: &str| {
+            asked += 1;
+            wait(cx, why, |_| yard.writing_asked().len() == asked);
+            cx.executor().advance_clock(screen::READ_AGAIN * 3);
+            frames(cx);
+            assert_eq!(yard.writing_asked().len(), asked, "{why}");
+            assert_eq!(notice(&view, cx), "");
+            assert!(!drawn(cx, "live letter") && !drawn(cx, "stop turn"));
+        };
+        once_more(cx, "the conversation opened");
+        cx.simulate_input("And now?");
+        cx.simulate_keystrokes("enter");
+        once_more(cx, "a letter sent");
+        // A yard that has the stream and refuses this one is no other.
+        yard.refuse_writing(503, "this device holds 16 streams");
+        cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+        cx.simulate_visibility_change(gpui::WindowVisibility::Visible);
+        once_more(cx, "the window shown");
+        let open = |cx: &mut VisualTestContext, name: &str| {
+            view.update_in(cx, |v, window, cx| {
+                v.select(Selected::Conversation(name.into()), window, cx)
+            });
+            cx.run_until_parked();
+        };
+        // A person's conversation asks for none.
+        open(cx, "jo");
+        cx.executor().advance_clock(screen::READ_AGAIN * 3);
+        frames(cx);
+        open(cx, "yardmaster");
+        once_more(cx, "the conversation opened again");
+        yard_goes(&view, cx);
+        yard_comes(&yard, &view, cx);
+        once_more(cx, "the yard found again");
+    }
+
+    /// A stream that is cut leaves its words and is asked for again two
+    /// seconds later; a window nobody can see holds none; and a conversation
+    /// that is left forgets what was written, which comes whole when it is
+    /// opened again.
+    #[gpui::test]
+    fn a_text_s_stream_is_followed_again_where_it_was_cut_or_left(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (asks, texts) = jo_asks(&yard, &["Shall I land it?"]);
+        let whole = |text: &str| [json!({"state": "writing", "answers": asks, "text": text})];
+        yard.writing(&whole("One"));
+        let (view, cx) = opened(&yard, &texts, cx);
+        let shows = |cx: &mut VisualTestContext, text: &str| {
+            wait(cx, text, |cx| live_text(&view, cx).as_deref() == Some(text));
+            assert_eq!(yard.writing_open(), 1);
+        };
+        shows(cx, "One");
+        yard.writing(&whole("One two"));
+        yard.cut_writing();
+        wait(cx, "the cut", |_| yard.writing_open() == 0);
+        frames(cx);
+        assert_eq!(live_text(&view, cx).as_deref(), Some("One"));
+        assert_eq!(yard.writing_asked().len(), 1);
+        cx.executor().advance_clock(screen::READ_AGAIN);
+        shows(cx, "One two");
+        assert_eq!(yard.writing_asked().len(), 2);
+
+        cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+        wait(cx, "the stream let go", |_| yard.writing_open() == 0);
+        yard.writing(&whole("One two three"));
+        cx.executor().advance_clock(screen::READ_AGAIN * 3);
+        cx.run_until_parked();
+        assert_eq!(yard.writing_asked().len(), 2);
+        cx.simulate_visibility_change(gpui::WindowVisibility::Visible);
+        shows(cx, "One two three");
+
+        let open = |cx: &mut VisualTestContext, name: &str| {
+            view.update_in(cx, |v, window, cx| {
+                v.select(Selected::Conversation(name.into()), window, cx)
+            });
+            cx.run_until_parked();
+        };
+        open(cx, "jo");
+        wait(cx, "the stream let go", |_| yard.writing_open() == 0);
+        assert!(!drawn(cx, "live letter"));
+        yard.writing(&whole("Four"));
+        open(cx, "yardmaster");
+        assert!(live_text(&view, cx).is_none_or(|text| text == "Four"));
+        shows(cx, "Four");
+
+        // The member's session ends: what it wrote is no more, and another
+        // is looked for.
+        yard.writing(&whole("Five"));
+        yard.writes(json!({"ended": "the crew member's session ended"}));
+        wait(cx, "the end", |cx| live_text(&view, cx).is_none());
+        cx.executor().advance_clock(screen::READ_AGAIN);
+        shows(cx, "Five");
+    }
+
+    /// The card that the member waits for stands right under the words, once
+    /// and with its keys, whether it is then answered there or in Decide; and
+    /// what is said under the words follows the yard's word on it and not the
+    /// stream's.
+    #[gpui::test]
+    fn the_card_an_answer_waits_for_stands_right_under_it(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (asks, texts) = jo_asks(&yard, &["Shall I land it?"]);
+        let queue = |open: &[u64]| {
+            let card = |ask: &u64, state: &str| {
+                json!({"bead": "bead-a", "bead_title": "Move the links", "ask": ask,
+                    "question": "Send them to build?", "asker": "yardmaster",
+                    "since": "2026-10-10T11:00:00Z", "state": state})
+            };
+            let decided: Vec<Value> = [4, 5]
+                .iter()
+                .filter(|ask| !open.contains(ask))
+                .map(|ask| card(ask, "answered"))
+                .collect();
+            let open: Vec<Value> = open.iter().map(|ask| card(ask, "")).collect();
+            json!({"result": {"open": open, "decided": decided}}).to_string()
+        };
+        yard.answer("UserAsks", &queue(&[4, 5]));
+        let options = json!([{"label": "Yes", "consequence": "does it"},
+            {"label": "No", "consequence": "skips it"}]);
+        let ask = |ask: u64| {
+            json!({"ask": ask, "to": "jo", "asker": "yardmaster", "question": "q",
+                "since": "2026-10-10T11:00:00Z", "options": options, "state": "open"})
+        };
+        yard.answer(
+            "Bead",
+            &json!({"result": {"id": "bead-a", "title": "Move the links", "body": "",
+                "stage": "decide", "labels": [], "notes": [], "asks": [ask(4), ask(5)]}})
+            .to_string(),
+        );
+        yard.answer("AnswerAsk", "{}");
+        yard.writing(&[json!({"state": "asking", "answers": asks, "text": "I would move them."})]);
+        let (view, cx) = opened(&yard, &texts, cx);
+        cx.simulate_resize(gpui::size(px(1200.), px(1600.)));
+        let says = |cx: &mut VisualTestContext, words: &str| {
+            wait(cx, words, |cx| live_words(cx).as_deref() == Some(words))
+        };
+        says(cx, "Asks at its own chat");
+        wait(cx, "the cards", |cx| {
+            drawn(cx, "send bead-a 4") && drawn(cx, "send bead-a 5")
+        });
+        // No card is named: the words stand last.
+        let top = |cx: &mut VisualTestContext, at: &str| bounds_of(cx, at).top();
+        assert!(top(cx, "live letter") > top(cx, "inline card bead-a 5"));
+
+        for (ask, over) in [(5, Some(4)), (4, None)] {
+            yard.writes(json!({"state": "asking", "ask": ask}));
+            says(cx, "Waiting on you");
+            let (live, card) = (
+                bounds_of(cx, "live letter"),
+                bounds_of(cx, &format!("inline card bead-a {ask}")),
+            );
+            assert!(live.bottom() <= card.top() && card.top() - live.bottom() < px(24.));
+            if let Some(other) = over {
+                assert!(top(cx, &format!("inline card bead-a {other}")) < live.top());
+            }
+            let keys = if ask == 5 { "f6 f6" } else { "f6" };
+            cx.simulate_keystrokes(keys);
+            cx.update(|window, cx| {
+                let card = &view.read(cx).inline_cards[&("bead-a".into(), ask)];
+                assert!(card.focus.is_focused(window), "F6 to {ask}");
+            });
+            let left: &[u64] = if ask == 5 { &[4] } else { &[] };
+            yard.answer("UserAsks", &queue(left));
+            if ask == 5 {
+                // Answered here, it is gone from Decide.
+                cx.simulate_keystrokes("1 enter");
+                wait(cx, "the answer sent", |_| {
+                    yard.asked("AnswerAsk").len() == 1
+                });
+            } else {
+                // Answered in Decide, or on another device, it is gone here.
+                yard.emit(r#"{"seq": 95, "kind": "noted", "bead": "bead-a", "actor": "jo"}"#);
+            }
+            // The stream says asking still.
+            says(cx, "Working");
+            let open = view.read_with(cx, |v, _| {
+                let cards = v.model.as_ref().unwrap().decide_cards();
+                cards.iter().map(|card| card.ask).collect::<Vec<_>>()
+            });
+            assert!(!open.contains(&Some(ask)), "{open:?}");
+            wait(cx, "the card decided", |cx| {
+                drawn(cx, &format!("inline decided bead-a {ask}"))
+                    && !drawn(cx, &format!("send bead-a {ask}"))
+            });
+            assert!(top(cx, "live letter") > top(cx, &format!("inline decided bead-a {ask}")));
+        }
+        assert_eq!(yard.asked("AnswerAsk").len(), 1);
+    }
+
+    /// Stop ends the turn that writes, with one call for any number of
+    /// presses in it. What the yard refuses is said beside it and can be
+    /// pressed again, until the turn or the conversation is another, and a
+    /// yard without the call has no Stop until it is connected to anew.
+    #[gpui::test]
+    fn an_answer_s_turn_is_stopped_once(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (asks, texts) = jo_asks(&yard, &["Shall I land it?"]);
+        let first = json!({"state": "writing", "answers": asks, "text": "The three"});
+        yard.writing(std::slice::from_ref(&first));
+        yard.answer("InterruptSession", r#"{"result": {"sent": true}}"#);
+        let (view, cx) = opened(&yard, &texts, cx);
+        let asked = || yard.asked("InterruptSession").len();
+        wait(cx, "the Stop", |cx| drawn(cx, "stop turn"));
+        click_on(cx, "stop turn");
+        click_on(cx, "stop turn");
+        wait(cx, "the call", |_| asked() > 0);
+        click_on(cx, "stop turn");
+        assert_eq!(
+            yard.asked("InterruptSession"),
+            [json!({"session": "yardmaster"})]
+        );
+
+        // Another turn has a Stop of its own, and the refusal of this one.
+        let refuse = |words: &str| {
+            let error = json!({"error": {"code": "error", "message": words}});
+            yard.answer("InterruptSession", &error.to_string());
+        };
+        refuse("crew member yardmaster has no session");
+        let works = |cx: &mut VisualTestContext, state: &str, words: &str| {
+            yard.writes(json!({"state": state}));
+            wait(cx, words, |cx| live_words(cx).as_deref() == Some(words));
+        };
+        works(cx, "working", "Working");
+        click_on(cx, "stop turn");
+        wait(cx, "the refusal", |cx| drawn(cx, "stop refused"));
+        let refusal = view.read_with(cx, |v, _| v.writing.refusal());
+        assert_eq!(
+            refusal.as_deref(),
+            Some("crew member yardmaster has no session")
+        );
+        click_on(cx, "stop turn");
+        wait(cx, "the second press", |_| asked() == 3);
+        wait(cx, "its refusal", |cx| drawn(cx, "stop refused"));
+        let open = |cx: &mut VisualTestContext, name: &str| {
+            view.update_in(cx, |v, window, cx| {
+                v.select(Selected::Conversation(name.into()), window, cx)
+            });
+        };
+        open(cx, "jo");
+        cx.run_until_parked();
+        open(cx, "yardmaster");
+        wait(cx, "the Stop again", |cx| drawn(cx, "stop turn"));
+        assert!(!drawn(cx, "stop refused"));
+
+        refuse("no such method InterruptSession");
+        click_on(cx, "stop turn");
+        wait(cx, "no Stop", |cx| !drawn(cx, "stop turn"));
+        assert!(!drawn(cx, "stop refused"));
+        works(cx, "asking", "Asks at its own chat");
+        assert!(!drawn(cx, "stop turn"));
+        yard_goes(&view, cx);
+        // The words stand with nothing said of who is at them.
+        assert!(live_text(&view, cx).is_some());
+        assert_eq!(live_words(cx), None);
+        yard_comes(&yard, &view, cx);
+        wait(cx, "the Stop of a yard found", |cx| drawn(cx, "stop turn"));
+    }
+
+    /// A window that is not the operator's stops nobody's turn, and is told
+    /// of a card that is not its own whose it is.
+    #[gpui::test]
+    fn a_window_that_is_not_the_operator_s_has_no_stop(cx: &mut TestAppContext) {
+        let yard = Yard::start();
+        let (asks, texts) = jo_asks(&yard, &["Shall I land it?"]);
+        yard.answer("Settings", r#"{"result": {"operator": "ada"}}"#);
+        yard.writing(&[
+            json!({"state": "writing", "answers": asks, "text": "The three"}),
+            json!({"state": "asking", "ask": 5230}),
+        ]);
+        let (view, cx) = opened(&yard, &texts, cx);
+        wait(cx, "whose card it is", |cx| {
+            live_words(cx).as_deref() == Some("Waits for the operator")
+        });
+        assert_eq!(live_text(&view, cx).as_deref(), Some("The three"));
+        assert!(!drawn(cx, "stop turn"));
     }
 
     /// A crew member that waits at a prompt in its pane is named at the top

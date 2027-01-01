@@ -109,6 +109,7 @@ mod window;
 // system or starts WebKit.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod wpe;
+mod writing;
 mod yard;
 
 use std::cell::{Cell, RefCell};

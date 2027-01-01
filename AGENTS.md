@@ -1157,6 +1157,18 @@ The window, its state and the yard:
     `yards.rs`'s `away` instead.
   - `src/window/words.rs`: the window's words for its rows (what its heads
     and counts say) and the colours that say what waits and for whom.
+  - `src/window/writing.rs`: the answer a crew member is writing, as the last
+    row of the thread (`MailPart::Live`, its place a `LiveAt` of the model's,
+    `live_letter` its drawing, over `bead.rs`'s `letter_words`).
+    `Footplate::writing` (a `Following`) is its stream (`Client::writing_stream`,
+    on `screen.rs`'s `Live`): `sync_writing`, at each frame's start and where a
+    frame may not come (the window hidden, the yard lost or found), keeps one
+    followed for the open thread's crew member; a refusal is held until
+    `ask_writing_again` (a letter sent) or what is shown changes. `sync_live_letter`
+    measures that one row again for what it shows, and `chrome.rs`'s
+    `live_place` and `in_its_letter` keep a reader's place inside it as its
+    letter takes the row. `stop_turn` is its Stop (`InterruptSession`), which
+    holds for the turn it was pressed in (`Written::turn`).
   - `src/window/yard.rs`: the Yard view's own: `YardEntry` (Providers,
     Harnesses, Agent groups, Routing, Agents & you, Connection, Telemetry, Start at
     login), the listing
@@ -1376,6 +1388,9 @@ The window, its state and the yard:
   string of the body's bytes). `Client::screen_stream` opens the stream
   of a session's screen (`ScreenLines`), on the code of the events' (`Lines`,
   which is either), plain or sealed, asked once and never again by itself.
+  `Client::writing_stream` is the same of what a crew member writes
+  (`WritingLine`, read so that no error and no `Debug` has its text), and
+  `Client::interrupt_session` ends the turn a session is in.
   `Client::login_code` is the read of a code
   card's sign-in code (`OpenAsk::shows_code`), which the yard holds in
   memory: nothing of its answer is quoted in an error. `Client::providers`
@@ -1431,6 +1446,12 @@ The window, its state and the yard:
   out) and sends it as `Mail`'s `on`; a yard from before the argument
   refuses it by name (`no_mail_on`) and is sent the same call once more
   without it, so the mail goes either way. `mail_peer` and notes carry none.
+- `src/writing.rs`: what the yard's stream of a crew member's text last said
+  (`Written`, whose `Debug` has no text) and the rules of it, as plain
+  functions: what stands after a line (`then`), and what of it stands in a
+  conversation (`Written::stands`). The model holds it (`Model::written`,
+  `live_entry`, `live_says`), so that the letter being written goes in the
+  change that brings its letter.
 - `src/session.rs`: follows one yard on a thread: login, initial state
   (the queue open alone), stream, retry.
 - `src/e2e.rs`: the channel between a paired device and its yard, as bytes
@@ -1946,6 +1967,8 @@ Setup, release and tests:
   makes a line of it, `screen_says` sends one more, `cut_screens` drops those
   open), `Yard::refuse_screen` its refusal; one scripted neither way is a
   yard from before it.
+  `Yard::writing`, `writes`, `refuse_writing` and `cut_writing` are those of a
+  crew member's text.
   `Yard::code` scripts a code card's sign-in code, and `Yard::lose_code` the
   yard's refusal where it holds none;
   `Yard::hold` scripts a mapping card's held

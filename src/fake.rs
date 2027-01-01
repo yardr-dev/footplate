@@ -170,6 +170,8 @@ struct State {
     held: bool,
     /// The stream of a session's screen ([`Yard::screen`]).
     screen: ScreenStream,
+    /// The stream of a crew member's text ([`Yard::writing`]).
+    writing: ScreenStream,
     /// The images the yard holds, by hash, and every hash asked for.
     blobs: HashMap<String, Vec<u8>>,
     blobs_asked: Vec<String>,
@@ -222,7 +224,8 @@ struct State {
     stopped: bool,
 }
 
-/// The yard's stream of a session's screen, whichever session is asked for.
+/// The yard's stream of a session's screen, whichever session is asked for,
+/// or of a crew member's text, which the yard serves on the same road.
 #[derive(Default)]
 struct ScreenStream {
     /// The lines each stream opened from now on begins with. None where the
@@ -817,6 +820,47 @@ impl Yard {
         self.shared.state.lock().unwrap().screen.open
     }
 
+    /// The yard streams what a crew member writes from here on: each stream
+    /// opened begins with `lines`. A yard is one from before it until a test
+    /// asks for this.
+    pub fn writing(&self, lines: &[Value]) {
+        let mut state = self.shared.state.lock().unwrap();
+        state.writing.first = Some(lines.iter().map(Value::to_string).collect());
+        state.writing.refused = None;
+    }
+
+    /// The streams of a text that are open say `line` too, as
+    /// [`Yard::screen_says`] has it for a screen's.
+    pub fn writes(&self, line: Value) {
+        let mut state = self.shared.state.lock().unwrap();
+        state.writing.said.push(line.to_string());
+        drop(state);
+        self.shared.changed.notify_all();
+    }
+
+    /// Every stream of a text asked for from here on is refused.
+    pub fn refuse_writing(&self, status: u16, words: &str) {
+        self.shared.state.lock().unwrap().writing.refused = Some((status, words.to_string()));
+    }
+
+    /// The streams of a text that are open are cut, with no word of why.
+    pub fn cut_writing(&self) {
+        let mut state = self.shared.state.lock().unwrap();
+        state.writing.cut = state.writing.opened;
+        drop(state);
+        self.shared.changed.notify_all();
+    }
+
+    /// The crew member of every stream of a text asked for so far.
+    pub fn writing_asked(&self) -> Vec<String> {
+        self.shared.state.lock().unwrap().writing.asked.clone()
+    }
+
+    /// How many streams of a text are open now.
+    pub fn writing_open(&self) -> usize {
+        self.shared.state.lock().unwrap().writing.open
+    }
+
     /// An image the yard holds: `GET /blobs/<hash>` answers the bytes.
     pub fn blob(&self, hash: &str, bytes: &[u8]) {
         self.shared
@@ -1309,10 +1353,10 @@ fn plain_e2e(
     let path = asked["path"].as_str().unwrap_or_default().to_string();
     let is_events = path == "/user/events" || path.starts_with("/user/events?");
     if binding.present
-        && let Some(asked) = path.strip_prefix("/user/screen?session=")
-        && shared.state.lock().unwrap().screen.first.is_some()
+        && let Some((of, asked)) = path.strip_prefix("/user").and_then(screen_of)
+        && (of(&mut shared.state.lock().unwrap()).first.is_some())
     {
-        if let Err((status, words)) = screen_asked(shared, asked) {
+        if let Err((status, words)) = screen_asked(shared, of, asked) {
             return sealed_answer(
                 conn,
                 session,
@@ -1324,7 +1368,7 @@ fn plain_e2e(
             );
         }
         let mut sealer = sealed_head(conn, session, call, binding)?;
-        return screen_stream(conn, shared, |conn, line| {
+        return screen_stream(conn, shared, of, |conn, line| {
             let run = sealer.seal(line.as_bytes()).unwrap_or_default();
             conn.write_all(&run)
         });
@@ -1438,9 +1482,22 @@ fn sealed_head(
     Ok(sealer)
 }
 
-/// Notes that the stream of the session `asked`, as the request's query has
-/// it, was asked for, or says what it is refused with.
-fn screen_asked(shared: &Shared, asked: &str) -> Result<(), (u16, String)> {
+/// Which of the yard's two streams on the screen's road a request is for.
+type Streamed = fn(&mut State) -> &mut ScreenStream;
+
+/// The stream that `target` asks for, of a session's screen or of a crew
+/// member's text, and whose.
+fn screen_of(target: &str) -> Option<(Streamed, &str)> {
+    if let Some(session) = target.strip_prefix("/screen?session=") {
+        return Some((|state| &mut state.screen, session));
+    }
+    let member = target.strip_prefix("/screen?text=")?;
+    Some((|state| &mut state.writing, member))
+}
+
+/// Notes that the stream `of` the session or member `asked`, as the request's
+/// query has it, was asked for, or says what it is refused with.
+fn screen_asked(shared: &Shared, of: Streamed, asked: &str) -> Result<(), (u16, String)> {
     let mut state = shared.state.lock().unwrap();
     let mut session = Vec::new();
     let mut bytes = asked.bytes();
@@ -1453,11 +1510,11 @@ fn screen_asked(shared: &Shared, asked: &str) -> Result<(), (u16, String)> {
             byte => byte,
         });
     }
-    state
-        .screen
+    let screen = of(&mut state);
+    screen
         .asked
         .push(String::from_utf8_lossy(&session).into_owned());
-    match (&state.screen.refused, &state.screen.first) {
+    match (&screen.refused, &screen.first) {
         (Some(refused), _) => Err(refused.clone()),
         (None, None) => Err((404, "404 page not found\n".to_string())),
         (None, Some(_)) => Ok(()),
@@ -1470,19 +1527,23 @@ fn screen_asked(shared: &Shared, asked: &str) -> Result<(), (u16, String)> {
 fn screen_stream(
     conn: &mut Wire,
     shared: &Shared,
+    of: Streamed,
     mut write: impl FnMut(&mut Wire, &str) -> io::Result<()>,
 ) -> io::Result<()> {
     let mut reader = conn.try_clone()?;
     let mut state = shared.state.lock().unwrap();
-    let mut lines = state.screen.first.clone().unwrap_or_default();
-    let mut heard = state.screen.said.len();
-    let number = state.screen.opened;
-    state.screen.opened += 1;
-    state.screen.open += 1;
+    let screen = of(&mut state);
+    let mut lines = screen.first.clone().unwrap_or_default();
+    let mut heard = screen.said.len();
+    let number = screen.opened;
+    screen.opened += 1;
+    screen.open += 1;
     let done = loop {
-        lines.extend(state.screen.said[heard..].iter().cloned());
-        heard = state.screen.said.len();
-        let cut = state.stopped || number < state.screen.cut;
+        let stopped = state.stopped;
+        let screen = of(&mut state);
+        lines.extend(screen.said[heard..].iter().cloned());
+        heard = screen.said.len();
+        let cut = stopped || number < screen.cut;
         drop(state);
         let mut done = None;
         for line in lines.drain(..) {
@@ -1500,11 +1561,11 @@ fn screen_stream(
         if let Some(done) = done {
             break done;
         }
-        if state.screen.said.len() == heard {
+        if of(&mut state).said.len() == heard {
             state = shared.changed.wait_timeout(state, LOOK).unwrap().0;
         }
     };
-    state.screen.open -= 1;
+    of(&mut state).open -= 1;
     done
 }
 
@@ -1745,8 +1806,8 @@ fn serve_one(conn: Wire, shared: &Shared, listener: bool) -> io::Result<()> {
             .unwrap_or(0);
         return stream(conn, shared, after, token);
     }
-    if let Some(asked) = target.strip_prefix("/screen?session=") {
-        if let Err((status, words)) = screen_asked(shared, asked) {
+    if let Some((of, asked)) = screen_of(&target) {
+        if let Err((status, words)) = screen_asked(shared, of, asked) {
             return plain(&mut conn, &format!("{status} X"), "text/plain", &words);
         }
         write!(
@@ -1754,7 +1815,7 @@ fn serve_one(conn: Wire, shared: &Shared, listener: bool) -> io::Result<()> {
             "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\n\r\n"
         )?;
         conn.flush()?;
-        return screen_stream(&mut conn, shared, |conn, line| {
+        return screen_stream(&mut conn, shared, of, |conn, line| {
             write!(conn, "{:x}\r\n{line}\r\n", line.len())
         });
     }

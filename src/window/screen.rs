@@ -203,11 +203,38 @@ impl Standing {
     }
 }
 
-/// A stream followed: its frames come in by `_told`, and it is stopped when
+/// A stream followed: its lines come in by `_told`, and it is stopped when
 /// this goes, so that no screen that is shut or out of sight holds one.
-struct Live {
+pub(super) struct Live {
     stop: api::EventStop,
     _told: Task<()>,
+}
+
+impl Live {
+    /// Follows the stream that `stop` ends: `read` reads it on a thread of
+    /// its own, and `take` has what it tells. What came while the window drew
+    /// is taken in together, and drawn once.
+    pub(super) fn new<T: Send + 'static>(
+        stop: api::EventStop,
+        read: impl FnOnce(&async_channel::Sender<T>) + Send + 'static,
+        take: impl Fn(&mut Footplate, Vec<T>, &mut Context<Footplate>) + 'static,
+        cx: &mut Context<Footplate>,
+    ) -> Self {
+        let (tell, told) = async_channel::bounded(FRAMES_WAITING);
+        thread::spawn(move || read(&tell));
+        let task = cx.spawn(async move |this, cx| {
+            while let Ok(first) = told.recv().await {
+                let mut all = vec![first];
+                while let Ok(more) = told.try_recv() {
+                    all.push(more);
+                }
+                if this.update(cx, |this, cx| take(this, all, cx)).is_err() {
+                    return;
+                }
+            }
+        });
+        Live { stop, _told: task }
+    }
 }
 
 impl Drop for Live {
@@ -585,24 +612,12 @@ impl Footplate {
         open.asking = false;
         match answer {
             Ok(lines) => {
-                let stop = lines.stop_handle();
-                let (tell, told) = async_channel::bounded(FRAMES_WAITING);
-                thread::spawn(move || follow(lines, &tell));
-                // What came while the window drew is taken in together, and
-                // drawn once.
-                let task = cx.spawn(async move |this, cx| {
-                    while let Ok(first) = told.recv().await {
-                        let mut all = vec![first];
-                        while let Ok(more) = told.try_recv() {
-                            all.push(more);
-                        }
-                        let kept = this.update(cx, |this, cx| this.screen_told(request, all, cx));
-                        if kept.is_err() {
-                            return;
-                        }
-                    }
-                });
-                open.live = Some(Live { stop, _told: task });
+                open.live = Some(Live::new(
+                    lines.stop_handle(),
+                    move |tell| follow(lines, tell),
+                    move |this, told, cx| this.screen_told(request, told, cx),
+                    cx,
+                ));
             }
             Err(_) if open.ask == Ask::Restarted => self.ask_screen_later(cx),
             Err(err) if open.ask == Ask::Again && err.passes() => {

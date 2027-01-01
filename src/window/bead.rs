@@ -130,6 +130,33 @@ fn working_dot(at: f32, dot: usize) -> f32 {
     }
 }
 
+/// Three quiet dots that move: a crew member is at work.
+pub(crate) fn working_dots(id: &'static str, palette: Palette) -> impl IntoElement {
+    div().flex().items_center().gap_1().with_animation(
+        id,
+        Animation::new(Duration::from_millis(1200))
+            .repeat()
+            .with_max_fps(12.),
+        move |el, at| {
+            el.children((0..3).map(|dot| {
+                div()
+                    .size(px(4.))
+                    .rounded_full()
+                    .bg(palette.faint)
+                    .opacity(working_dot(at, dot))
+            }))
+        },
+    )
+}
+
+/// The room that the turn of the letter `seq` stands apart by.
+pub(crate) fn gap_row(seq: u64) -> AnyElement {
+    div()
+        .debug_selector(move || format!("gap {seq}"))
+        .h_2()
+        .into_any_element()
+}
+
 /// How often an image is asked for at the most while its fetch fails for a
 /// reason that passes. After the last its line stays until the yard is read
 /// again.
@@ -465,7 +492,10 @@ impl Footplate {
                     // It went in the yard it was written in, whose model
                     // has it wherever the window is by now: the yard's mail
                     // takes the pending one's place.
-                    this.change_in(session, cx, |m| m.pending_taken(pending))
+                    this.change_in(session, cx, |m| m.pending_taken(pending));
+                    if this.opening == opening {
+                        this.ask_writing_again(&to, cx);
+                    }
                 }
                 Err(_) if this.yard_identity(&yard) != identity => {
                     this.change_in(session, cx, |m| {
@@ -748,7 +778,7 @@ impl Footplate {
             let shown = "the yard is away, so nothing was sent".to_string();
             return self.voice_refused(id, YARD_AWAY, shown, cx);
         }
-        let session = self.session;
+        let (opening, session) = (self.opening, self.session);
         // A request is spoken, not written from what the window shows: no
         // line goes with it.
         self.ask_through(
@@ -761,7 +791,12 @@ impl Footplate {
             move |this, sent, cx| match sent {
                 // It went in the yard it was spoken in, whose model has it
                 // wherever the window is by now.
-                Ok(()) => this.change_in(session, cx, |m| m.sent(&to)),
+                Ok(()) => {
+                    this.change_in(session, cx, |m| m.sent(&to));
+                    if this.opening == opening {
+                        this.ask_writing_again(&to, cx);
+                    }
+                }
                 Err(why) => {
                     let shown = format!("not sent to {to}: {why}");
                     this.voice_refused(id, &why, shown, cx)
@@ -2945,31 +2980,20 @@ impl Footplate {
         .into_any_element()
     }
 
-    /// The letter's body. The person's own stands as a bubble at the
-    /// column's right, on a soft ground, with its files inside and, under the
-    /// last of theirs, where it stands; another's stands as plain text from
-    /// the column's left, under a quote of what it answers where that is
-    /// not the mail just above. A turn (another sender, or a new day) stands
-    /// apart from the one before. The time shows beside the letter while the
-    /// pointer is on it, and the bar of reactions floats on its top edge.
-    /// `item` is the row of the list the body stands in.
-    pub(crate) fn entry_body(
+    /// What a letter says: its correction label, its quote of what it
+    /// answers, its text and its files.
+    pub(crate) fn letter_words(
         &self,
-        entry: Entry,
+        entry: &Entry,
         palette: Palette,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Div {
         let seq = entry.seq;
-        let mine = entry.mine;
-        let hovered = self.hovering(seq);
-        let at = model::clock_time(&entry.at, &chrono::Local);
         let open = cx.entity();
         let on_ref: select::RefClick = Rc::new(move |target, window, cx| {
             open.update(cx, |this, cx| this.open_reference(target, window, cx));
         });
-        // What the letter says: its correction label, its quote of what it
-        // answers, its text, its reactions, its asks and its files.
-        let words = div()
+        div()
             .relative()
             .min_w_0()
             .flex()
@@ -3006,7 +3030,28 @@ impl Footplate {
                     ),
                 ))
             })
-            .children(self.mail_files(&entry.files, mine, palette, cx));
+            .children(self.mail_files(&entry.files, entry.mine, palette, cx))
+    }
+
+    /// The letter's body. The person's own stands as a bubble at the
+    /// column's right, on a soft ground, with its files inside and, under the
+    /// last of theirs, where it stands; another's stands as plain text from
+    /// the column's left, under a quote of what it answers where that is
+    /// not the mail just above. A turn (another sender, or a new day) stands
+    /// apart from the one before. The time shows beside the letter while the
+    /// pointer is on it, and the bar of reactions floats on its top edge.
+    /// `item` is the row of the list the body stands in.
+    pub(crate) fn entry_body(
+        &self,
+        entry: Entry,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let seq = entry.seq;
+        let mine = entry.mine;
+        let hovered = self.hovering(seq);
+        let at = model::clock_time(&entry.at, &chrono::Local);
+        let words = self.letter_words(&entry, palette, cx);
         // The person's own in a bubble at the right; another's as it is.
         let letter = match mine {
             true => div().w_full().flex().flex_col().items_end().child(
@@ -3447,19 +3492,20 @@ impl Footplate {
                 Some(ask) => reading_row(self.inline_ask(0, &ask, palette, cx), false),
                 None => div().into_any_element(),
             },
+            Some((_, MailPart::Live)) => match model.live_entry(rows, ctx) {
+                Some(entry) => self.live_letter(&entry, palette, cx),
+                None => div().into_any_element(),
+            },
             Some((k, part)) => {
                 let entry = model.entry(rows, k, ctx);
                 match part {
-                    MailPart::Ask => unreachable!(),
+                    MailPart::Ask | MailPart::Live => unreachable!(),
                     MailPart::Day => match entry.day {
                         Some(day) => day_break(day),
                         None => div().into_any_element(),
                     },
                     // The room a turn stands apart by.
-                    MailPart::Gap => div()
-                        .debug_selector(move || format!("gap {}", entry.seq))
-                        .h_2()
-                        .into_any_element(),
+                    MailPart::Gap => gap_row(entry.seq),
                     // A separator above names the day, over this group or an
                     // earlier one of it: the head says the time alone.
                     MailPart::Head => reading_row(self.entry_head(&entry, None, palette, cx), true),
@@ -3498,23 +3544,7 @@ impl Footplate {
                     .map_or(0, |since| since.elapsed().as_secs());
                 row.debug_selector(|| "crew working".to_string())
                     .text_color(palette.faint)
-                    .child(
-                        div().flex().items_center().gap_1().with_animation(
-                            "crew working",
-                            Animation::new(Duration::from_millis(1200))
-                                .repeat()
-                                .with_max_fps(12.),
-                            move |el, at| {
-                                el.children((0..3).map(|dot| {
-                                    div()
-                                        .size(px(4.))
-                                        .rounded_full()
-                                        .bg(palette.faint)
-                                        .opacity(working_dot(at, dot))
-                                }))
-                            },
-                        ),
-                    )
+                    .child(working_dots("crew working", palette))
                     // The act stands by the words with no gap of the row's
                     // between, since its own dot parts the two.
                     .child(

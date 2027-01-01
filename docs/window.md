@@ -259,7 +259,9 @@ nothing yet since it began, a yard from before it said so) the line ends with
 the seconds. While it is blocked a
 still line says that instead, in the colour of its dot in the list (`mayor is
 blocked`). No other state has a line, and the dots hold still where the system
-asks for reduced motion. Under your last mail alone a line says where it stands
+asks for reduced motion. Where the yard streams what the member writes, their
+answer to your letter [grows in the conversation](#an-answer-as-it-is-written)
+in place of that line. Under your last mail alone a line says where it stands
 (`read`, `sent`, `sent; reads mail when idle`, `queued for north:
 …`, or the yard's words for a crew member at its harness's login screen: it
 cannot read mail, and where the yard leads the login it waits for the
@@ -270,6 +272,35 @@ says it has them, with the row left open; the operator's window also has `Read w
 a hook delivery's notice, which shows the delivery whole where the notice carries only its first
 500 characters (as a mapping card's held messages are, below); or a bead's open
 asks, each as its card.
+
+### An answer as it is written
+
+The answer of a crew member to a letter of yours here stands as the last of the
+conversation while it is written, where the yard streams it: a member that
+yardr runs over Claude Code's stream, on a yard that serves it to this window.
+It is drawn as the letter it becomes, without a time, actions or reactions.
+Under its words stands what the member does, in the look of the working line,
+which is not drawn meanwhile: `Writing` or `Working` with three moving dots, or
+with a still one, while the member waits for a yes,
+
+- `Waiting on you`: on a card of yours. That card stands right under the words,
+  with its keys and its place for `F6`, unless a letter names it, which then
+  has it. Once it is decided, here or elsewhere, the words say `Working`.
+- `Asks at its own chat`: where no card asks it.
+- `Waits for the operator`: on a card that is not yours.
+
+A view at the newest stays there as the words come, and one scrolled up does
+not move. When the letter comes it takes the place of what was written, and it
+alone is mail: nothing of a letter being written is counted, told of or kept.
+What a member writes to someone else is not shown. A text whose letter does not
+come goes after 20 seconds. While the yard is reconnected to the words stand,
+with nothing said under them.
+
+**Stop**, beside those words in the operator's window, sends the yard a request
+to stop the turn at once, without asking again, and not the session. It is off
+from the press until the member does something else. What the yard says where
+it refuses stands beside it, until the turn or the conversation is another. A
+yard from before the call shows no Stop.
 
 While the pointer is on a letter the row under it has Copy, Reply, the two
 thumbs and the time. **Reply** stands under a letter of a crew member or a

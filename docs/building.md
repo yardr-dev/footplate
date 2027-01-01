@@ -1111,7 +1111,11 @@ with one picture, three of mixed shapes and seven; shoot it at
 `SHOT_SIZE=960x1100`), `letters-picture-failed` (the same, with one picture
 unavailable), `letters-sent` (that
 conversation as the window sends two letters itself, five seconds in and a
-second and a half later, for a film of their motion), `reply` (the conversation
+second and a half later, for a film of their motion), `live-writing`, `live-working`, `live-card`,
+`live-stop` and `live-letter` (that conversation as the yardmaster answers the
+last letter and the yard streams it: being written, with a tool at work,
+waiting for a card that stands under the words, with a Stop that the yard
+refused, and come as the letter), `reply` (the conversation
 with replies among its mails, each quoting the mail it answers where
 that is not the one just above), `replying` (that conversation with the
 pointer on its last letter, whose row of actions shows Reply, and the line

@@ -7602,6 +7602,25 @@ impl Client {
         self.lines(&path, SCREEN_QUIET, false)
     }
 
+    /// The stream of what the crew member `member` is writing, as it is
+    /// written (docs/api.md of the yardr repository, "A crew member's text,
+    /// live"): the whole message as it stands, then what is added. Any of the
+    /// crew may be asked for, and the yard says for whom it has one and who
+    /// may read it. Asked for once and beating as a screen's stream does.
+    pub fn writing_stream(&self, member: &str) -> Result<WritingLines> {
+        let path = format!("/screen?text={}", query_value(member));
+        self.lines(&path, SCREEN_QUIET, false)
+    }
+
+    /// Ends the turn the agent of a running session is in, and neither the
+    /// session nor its process. `session` is what [`Client::session_screen`]
+    /// takes. The answer says that the turn was told to stop, not that it has
+    /// ended. The operator's alone.
+    pub fn interrupt_session(&self, session: &str) -> Result<()> {
+        self.call("InterruptSession", json!({ "session": session }))
+            .map(drop)
+    }
+
     /// Types into the pane of a running session, as the operator, who passed
     /// the system's unlock as typing was turned on. One try, whatever comes of
     /// it: a yard that replaces itself is not asked again as [`Client::call`]
@@ -8099,6 +8118,63 @@ impl ScreenLine {
     /// The frame's bytes, where the line carries one that can be read.
     pub fn frame(&self) -> Option<Vec<u8>> {
         BASE64.decode(self.frame.as_deref()?).ok()
+    }
+}
+
+/// What a crew member is writing, as it grows.
+pub type WritingLines = Lines<WritingLine>;
+
+/// One line of the stream of a crew member's text. What a line does not say
+/// is none here, and a beat says `at` alone. The text is mail that is not
+/// sent yet: `Debug` leaves it out, and as the line is taken from its JSON
+/// field by field, no error of reading one can quote it.
+#[derive(Clone, Default, PartialEq, Deserialize)]
+#[serde(from = "Value")]
+pub struct WritingLine {
+    /// The yard's milliseconds since the stream's first line.
+    pub at: Option<u64>,
+    /// `writing`, `working`, `asking` or `ready`.
+    pub state: Option<String>,
+    /// The tool it runs.
+    pub tool: Option<String>,
+    /// The card it waits for. None beside a `state` says that no card is
+    /// named.
+    pub ask: Option<u64>,
+    /// The mail `text` answers.
+    pub answers: Option<u64>,
+    /// The whole message, in place of what stood before.
+    pub text: Option<String>,
+    /// What was added to the message's end.
+    pub more: Option<String>,
+    /// Why the stream is over, for a person.
+    pub ended: Option<String>,
+}
+
+impl From<Value> for WritingLine {
+    fn from(line: Value) -> Self {
+        let words = |key: &str| line[key].as_str().map(str::to_string);
+        let number = |key: &str| line[key].as_u64();
+        WritingLine {
+            at: number("at"),
+            state: words("state"),
+            tool: words("tool"),
+            ask: number("ask"),
+            answers: number("answers"),
+            text: words("text"),
+            more: words("more"),
+            ended: words("ended"),
+        }
+    }
+}
+
+impl fmt::Debug for WritingLine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WritingLine")
+            .field("at", &self.at)
+            .field("state", &self.state)
+            .field("ask", &self.ask)
+            .field("answers", &self.answers)
+            .finish_non_exhaustive()
     }
 }
 
@@ -10955,6 +11031,13 @@ mod tests {
             // The yard's refusal comes back sealed, and is no stream.
             yard.refuse_screen(409, "too many screens are watched\n");
             assert!(client.screen_stream("signal box").is_err());
+
+            // And what a crew member writes, whose words the edge has no
+            // more of than of a screen's.
+            a_text_is_streamed(&yard, &client);
+            for head in edge.seen("POST /user/e2e ") {
+                assert!(!head.contains("yardmaster"), "{head}");
+            }
         }
     }
 
@@ -17069,6 +17152,69 @@ mod tests {
         );
         assert!(lines.next().is_none());
         assert_eq!(yard.screens_asked(), ["a b/c&d=é"]);
+
+        // A crew member's text comes on the same road. A line that does not
+        // read is an error that quotes none of it.
+        let yard = Yard::start();
+        let err = yard.client().writing_stream("yardmaster").err().unwrap();
+        assert!(!err.passes(), "a yard from before it: {err}");
+        a_text_is_streamed(&yard, &yard.client());
+        yard.writing(&[json!("two of them")]);
+        let mut lines = yard.client().writing_stream("yardmaster").unwrap();
+        assert_eq!(lines.next().unwrap().unwrap(), WritingLine::default());
+    }
+
+    /// A crew member's text as `client` reads it: whole, what is added, what
+    /// it does and its card, a beat, and the end; with each field none where
+    /// the line has it not.
+    fn a_text_is_streamed(yard: &Yard, client: &Client) {
+        yard.writing(&[
+            json!({"at": 0, "state": "writing", "answers": 4711, "text": "The three"}),
+            json!({"at": 110, "more": " beads"}),
+        ]);
+        let mut lines = client.writing_stream("yardmaster").unwrap();
+        let mut next = || lines.next().unwrap().unwrap();
+        let first = next();
+        assert_eq!(
+            first,
+            WritingLine {
+                at: Some(0),
+                state: Some("writing".into()),
+                answers: Some(4711),
+                text: Some("The three".into()),
+                ..WritingLine::default()
+            }
+        );
+        assert!(!format!("{first:?}").contains("three"), "{first:?}");
+        assert_eq!(next().more.as_deref(), Some(" beads"));
+        yard.writes(json!({"state": "working", "tool": "Bash"}));
+        assert_eq!(next().tool.as_deref(), Some("Bash"));
+        yard.writes(json!({"state": "asking", "ask": 5230}));
+        assert_eq!(next().ask, Some(5230));
+        yard.writes(json!({"at": 5000}));
+        assert_eq!(
+            next(),
+            WritingLine {
+                at: Some(5000),
+                ..WritingLine::default()
+            }
+        );
+        yard.writes(json!({"ended": "the crew member's session ended"}));
+        assert!(next().ended.is_some());
+        assert_eq!(yard.writing_asked().last().unwrap(), "yardmaster");
+    }
+
+    #[test]
+    fn a_turn_is_stopped_by_the_session_s_name() {
+        let yard = Yard::start();
+        let err = yard.client().interrupt_session("yardmaster").unwrap_err();
+        assert!(crate::model::no_interrupt(&err), "{err}");
+        yard.answer("InterruptSession", r#"{"result": {"sent": true}}"#);
+        yard.client().interrupt_session("yardmaster").unwrap();
+        assert_eq!(
+            yard.asked("InterruptSession").last().unwrap(),
+            &json!({"session": "yardmaster"})
+        );
     }
 
     /// How long a test's stream is read with nothing said: long enough

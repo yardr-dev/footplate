@@ -56,8 +56,10 @@ const INSTALLER_MOST: u64 = 1024 * 1024;
 const PROGRAM: &str = "yardr";
 const VERSION_FILE: &str = "yardr.version";
 
-/// The most a program's archive unpacks to.
-const UNPACKED_MOST: u64 = 256 * 1024 * 1024;
+/// The most a program's archive unpacks to. The archive is held to yardr's
+/// size and checksum first, so this only bounds the memory it takes; the
+/// largest yardr names, agy's, unpack to some 360 MB.
+const UNPACKED_MOST: u64 = 512 * 1024 * 1024;
 
 /// How long the login shell has to say where yardr is. A profile that takes
 /// longer has not found it, and the person is offered the installer instead
@@ -1349,21 +1351,26 @@ mod tests {
 
     const BINARY: &[u8] = b"#!/bin/sh\necho this is no program, and nothing runs it\n";
 
-    /// One member of a tar: its header, its bytes, and the block filled.
-    fn tar_member(name: &str, kind: u8, bytes: &[u8]) -> Vec<u8> {
+    /// The header of one member of a tar, for `size` bytes of it.
+    fn tar_head(name: &str, kind: u8, size: usize) -> [u8; 512] {
         let mut head = [0u8; 512];
         head[..name.len()].copy_from_slice(name.as_bytes());
         head[100..108].copy_from_slice(b"0000755\0");
         head[108..116].copy_from_slice(b"0000000\0");
         head[116..124].copy_from_slice(b"0000000\0");
-        head[124..136].copy_from_slice(format!("{:011o}\0", bytes.len()).as_bytes());
+        head[124..136].copy_from_slice(format!("{size:011o}\0").as_bytes());
         head[136..148].copy_from_slice(b"00000000000\0");
         head[148..156].copy_from_slice(b"        ");
         head[156] = kind;
         head[257..265].copy_from_slice(b"ustar\x0000");
         let sum: u32 = head.iter().map(|b| u32::from(*b)).sum();
         head[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
-        let mut member = head.to_vec();
+        head
+    }
+
+    /// One member of a tar: its header, its bytes, and the block filled.
+    fn tar_member(name: &str, kind: u8, bytes: &[u8]) -> Vec<u8> {
+        let mut member = tar_head(name, kind, bytes.len()).to_vec();
         member.extend_from_slice(bytes);
         member.resize(512 + bytes.len().div_ceil(512) * 512, 0);
         member
@@ -1378,6 +1385,17 @@ mod tests {
         }
         tar.extend([0u8; 1024]);
         gzip(&tar)
+    }
+
+    /// As [`archive_of`] one file of `size` bytes of nothing, compressed as
+    /// it is made: an archive as large as a real program's, never held whole.
+    fn archive_of_nothing(name: &str, size: usize) -> Vec<u8> {
+        let mut gz = GzEncoder::new(Vec::new(), Compression::fast());
+        gz.write_all(&tar_head(name, b'0', size)).unwrap();
+        // The file, the rest of its last block, and the two blocks of its end.
+        let zeros = size.next_multiple_of(512) + 1024;
+        io::copy(&mut io::repeat(0).take(zeros as u64), &mut gz).unwrap();
+        gz.finish().unwrap()
     }
 
     fn gzip(bytes: &[u8]) -> Vec<u8> {
@@ -2302,6 +2320,11 @@ mod tests {
             let archive = archive_of(&[("herdr", b'0', &long)]);
             assert_eq!(member(&archive, "herdr", most).unwrap(), long);
         }
+        // A program of more than 256 MB, as agy is on every system yardr
+        // pins it for, is within what a fetched archive may unpack to.
+        let large = 257 * 1024 * 1024;
+        let archive = archive_of_nothing("agy", large);
+        assert_eq!(member(&archive, "agy", UNPACKED_MOST).unwrap().len(), large);
     }
 
     #[test]

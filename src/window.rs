@@ -54048,6 +54048,36 @@ yardr.dev
             "Sign in to one agent to go on."
         );
 
+        // With every missing agent one that is fetched, none is waited for
+        // until its install fails. Then it is looked for with no click, and
+        // one that came by hand moves up without the words of the failure.
+        std::fs::remove_file(home.join(".local/bin/codex")).unwrap();
+        let mut doctor = standin::doctor_asks(&home, &["claude", "agy"]);
+        let agents = doctor["machine"].as_array_mut().unwrap();
+        let codex = agents.iter_mut().find(|row| row["program"] == "codex");
+        codex.unwrap()["fetch"]["url"] = json!("http://127.0.0.1:1/codex");
+        standin::answers(&program, "doctor", 0, &doctor);
+        click_on(cx, "setup check");
+        wait(cx, "codex gone again", |cx| {
+            drawn(cx, "setup install codex")
+        });
+        assert!(!drawn(cx, "setup again") && drawn(cx, "setup check"));
+        click_on(cx, "setup install codex");
+        wait(cx, "why codex was not installed", |cx| {
+            drawn(cx, "setup failed codex")
+        });
+        assert!(drawn(cx, "setup again") && drawn(cx, "setup check"));
+        let all = standin::doctor_asks(&home, &["claude", "codex", "agy"]);
+        standin::answers(&program, "doctor", 0, &all);
+        for _ in 0..10 {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.run_until_parked();
+        }
+        wait(cx, "the codex that came by hand", |cx| {
+            drawn(cx, "setup sign in codex")
+        });
+        assert!(!drawn(cx, "setup failed codex") && !drawn(cx, "setup again"));
+
         // Back is the question before, and Enter is its button.
         cx.simulate_keystrokes("escape");
         assert!(drawn(cx, "way here") && step_of(&view, cx).is_none());
@@ -54163,7 +54193,8 @@ yardr.dev
         use crate::setup::standin;
 
         let dir = tempfile::tempdir().unwrap();
-        let doctor = standin::doctor_asks(&dir.path().join("home"), &["claude", "opencode"]);
+        let home = dir.path().join("home");
+        let doctor = standin::doctor_asks(&home, &["claude", "codex", "agy", "opencode"]);
         let (view, cx, program) = at_agents(&dir, "jo", &doctor, cx);
         frames(cx);
         // opencode has no sign-in yardr leads.
@@ -54180,28 +54211,53 @@ yardr.dev
             "You said it is signed in"
         );
 
-        click_on(cx, "setup sign in claude");
+        click_on(cx, "setup sign in codex");
         wait(cx, "the ways to sign in", |cx| drawn(cx, "setup method 0"));
         click_on(cx, "setup method 0");
         wait(cx, "the code's field", |cx| drawn(cx, "setup code"));
         assert_eq!(
             ui::measured_text("setup page words").0,
-            "Sign in on Anthropic's page. It may have opened by itself."
+            "Sign in on OpenAI's page. It may have opened by itself."
         );
         assert_eq!(
             ui::measured_text("setup code words").0,
-            "If the page gives you a code, put it in here. It is passed on to Anthropic and kept nowhere."
+            "If the page gives you a code, put it in here. It is passed on to OpenAI and kept nowhere."
         );
         cx.simulate_input("wrong#code");
         cx.simulate_keystrokes("enter");
         assert_eq!(setup_code(&view, cx), "");
         wait(cx, "why the sign-in failed", |cx| {
-            drawn(cx, "setup failed claude")
+            drawn(cx, "setup failed codex")
         });
-        let why = ui::measured_text("setup failed claude").0;
+        let why = ui::measured_text("setup failed codex").0;
         assert!(why.contains("status code 400") && !why.contains("wrong#code"));
         assert!(!drawn(cx, "setup signing"));
-        assert!(!drawn(cx, "setup give claude"));
+        assert!(!drawn(cx, "setup give codex"));
+        // Another look at the computer takes nothing of that away.
+        let looks = standin::calls(&program).len();
+        click_on(cx, "setup check");
+        wait(cx, "another look, over", |cx| {
+            standin::calls(&program).len() > looks && !drawn(cx, "setup again")
+        });
+        assert_eq!(ui::measured_text("setup failed codex").0, why);
+        assert!(drawn(cx, "setup failed codex"));
+
+        // Codex is fetched by footplate. A sign-in failure is not an install
+        // failure, so removing it must not start the hand-install countdown.
+        let without_codex = standin::doctor_asks(&home, &["claude", "agy", "opencode"]);
+        standin::answers(&program, "doctor", 0, &without_codex);
+        click_on(cx, "setup check");
+        wait(cx, "codex removed from the computer", |cx| {
+            drawn(cx, "setup install codex")
+        });
+        assert!(!drawn(cx, "setup again") && drawn(cx, "setup check"));
+        let all_installed = standin::doctor_asks(&home, &["claude", "codex", "agy", "opencode"]);
+        standin::answers(&program, "doctor", 0, &all_installed);
+        click_on(cx, "setup check");
+        wait(cx, "codex back on the computer", |cx| {
+            drawn(cx, "setup sign in codex")
+        });
+        assert!(!drawn(cx, "setup again"));
 
         standin::login_page(
             &program,
@@ -54247,7 +54303,8 @@ yardr.dev
     /// Doctor's version check of an agent shows on its row. One whose flag
     /// failed or hung is installed, with a warning, and can be signed in to;
     /// one in a state setup does not know, from a newer doctor, is installed
-    /// with no warning. With all of them here nothing is looked for again.
+    /// with no warning. With all of them here nothing is looked for again by
+    /// itself, and "Check again" is there all the same.
     #[cfg(unix)]
     #[gpui::test]
     fn an_agent_whose_version_flag_fails_or_hangs_is_installed_with_a_warning(
@@ -54263,7 +54320,7 @@ yardr.dev
             "program": "opencode", "for": "a harness a yard can be created on", "found": true,
             "path": "/opt/stand-in/bin/opencode", "harness": "opencode",
             "version": {"state": "asleep", "output": "zzz"}}));
-        let (_, cx, _) = at_agents(&dir, "jo", &doctor, cx);
+        let (_, cx, program) = at_agents(&dir, "jo", &doctor, cx);
         for row in ["claude", "codex", "opencode"] {
             assert!(drawn(cx, &format!("setup row {row}")), "{row}");
             assert!(!drawn(cx, &format!("setup other {row}")), "{row}");
@@ -54272,7 +54329,14 @@ yardr.dev
         assert!(drawn(cx, "setup warns claude") && drawn(cx, "setup warns codex"));
         assert!(!drawn(cx, "setup warns opencode"));
         assert!(drawn(cx, "setup sign in claude") && !drawn(cx, "setup missing"));
-        assert!(!drawn(cx, "setup again") && !drawn(cx, "setup check"));
+        assert!(!drawn(cx, "setup again") && drawn(cx, "setup check"));
+        doctor["machine"].as_array_mut().unwrap().pop();
+        standin::answers(&program, "doctor", 0, &doctor);
+        click_on(cx, "setup check");
+        wait(cx, "what the look found", |cx| {
+            !drawn(cx, "setup row opencode")
+        });
+        assert!(!drawn(cx, "setup again") && drawn(cx, "setup check"));
     }
 
     /// A file that runs at `place`, made as a fetch leaves one.

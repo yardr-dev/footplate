@@ -910,7 +910,10 @@ Each agent is a row: its name, whose page you sign in to it on, how far it is
 - **Not on this computer** has "Install", which [fetches it](#how-a-missing-program-comes);
   the row then moves up. Where yardr names no file for it here, the row says
   how it is installed by hand, and the computer is looked at again until it is
-  there.
+  there. So it is after an install that failed, for the agent you then install
+  by hand.
+- **Check again**, under the rows, looks at the computer now. It is there
+  until the yard is made, but not while an agent is being installed.
 - One that cannot be used on this machine has yardr's sentence why in place
   of a button (doctor's `unavailable`: Copilot, on a computer with no password
   store).

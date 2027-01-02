@@ -19,7 +19,7 @@
 use std::any::Any;
 use std::borrow::Cow;
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, mpsc};
@@ -339,6 +339,9 @@ pub struct FirstRun {
     given: Option<String>,
     /// By kind, why an agent was not installed or signed in to.
     failed: HashMap<String, String>,
+    /// The agents whose fetch failed, which may come by hand and are looked
+    /// for without a click. `failed` also holds sign-in failures.
+    fetch_failed: HashSet<String>,
     /// The sign-in that is underway, with its agent's kind, what it needs
     /// now, and the page it named, with the code to type there. The field's
     /// text is what the page gave: it goes to yardr and is in the field no
@@ -504,6 +507,7 @@ impl FirstRun {
             signed: Vec::new(),
             given: None,
             failed: HashMap::new(),
+            fetch_failed: HashSet::new(),
             login: None,
             need: None,
             page: None,
@@ -636,7 +640,8 @@ impl FirstRun {
                         let agent = this.agent(&program).and_then(|item| item.harness.clone());
                         match agent {
                             Some(kind) => {
-                                this.failed.insert(kind, why);
+                                this.failed.insert(kind.clone(), why);
+                                this.fetch_failed.insert(kind);
                                 this.look_again(cx);
                             }
                             None => this.said = Some(why),
@@ -687,6 +692,19 @@ impl FirstRun {
                 this.unread = None;
                 match came {
                     Ok((doctor, shadowed)) => {
+                        // An agent that came by hand since its install
+                        // failed has no more to say of that. One that was
+                        // here already keeps why its sign-in failed.
+                        let came: Vec<String> = doctor
+                            .installed()
+                            .into_iter()
+                            .filter_map(|item| item.harness.clone())
+                            .filter(|kind| this.installed_item(kind).is_none())
+                            .collect();
+                        for kind in came {
+                            this.failed.remove(&kind);
+                            this.fetch_failed.remove(&kind);
+                        }
                         this.doctor = Some(doctor);
                         this.shadowed = shadowed;
                     }
@@ -743,11 +761,16 @@ impl FirstRun {
     }
 
     /// Whether the machine is worth another look with no click: something
-    /// is missing that a person installs by hand, or doctor did not answer.
+    /// is missing that a person installs by hand, which is also one whose
+    /// install from here failed, or doctor did not answer.
     /// Once the yard is made nothing here waits for a program.
     fn waits(&self) -> bool {
         let Some(doctor) = self.doctor.as_ref().filter(|_| self.unread.is_none()) else {
             return self.unread.is_some() && !self.made;
+        };
+        let failed = |item: &Item| {
+            let kind = item.harness.as_ref();
+            kind.is_some_and(|kind| self.fetch_failed.contains(kind))
         };
         match self.step {
             Step::Ready => doctor
@@ -757,7 +780,9 @@ impl FirstRun {
                 !self.made
                     && doctor.missing().iter().any(|item| {
                         item.unavailable.is_none()
-                            && (!self.fetches(item) || self.shadowed.contains(&item.program))
+                            && (!self.fetches(item)
+                                || self.shadowed.contains(&item.program)
+                                || failed(item))
                     })
             }
             Step::Start => false,
@@ -842,7 +867,10 @@ impl FirstRun {
         let (kind, Some(wanted)) = (item.harness.clone(), item.fetch.clone()) else {
             return;
         };
-        self.failed.remove(&kind.unwrap_or_default());
+        if let Some(kind) = kind {
+            self.failed.remove(&kind);
+            self.fetch_failed.remove(&kind);
+        }
         self.put(
             program,
             move |lines| {
@@ -1438,7 +1466,8 @@ impl FirstRun {
     }
 
     /// Why the last look came to nothing, and when the next one is, with
-    /// the link that looks now.
+    /// the link that looks now. The agents' screen has the link with no look
+    /// to come as well: what is there can change with nothing waited for.
     fn looks(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut looks: Vec<AnyElement> = Vec::new();
         looks.extend(self.unread.clone().map(|why| {
@@ -1448,16 +1477,20 @@ impl FirstRun {
                 .child(why)
                 .into_any_element()
         }));
-        looks.extend(self.again_in.map(|left| {
+        let offered = self.step == Step::Agents
+            && self.busy.is_none()
+            && self.installing.is_none()
+            && !self.made;
+        looks.extend((self.again_in.is_some() || offered).then(|| {
             div()
                 .flex()
                 .flex_wrap()
                 .items_baseline()
                 .gap_x_2()
-                .child(
+                .children(self.again_in.map(|left| {
                     meta_line(format!("Looking again in {left}s"), palette)
-                        .debug_selector(|| "setup again".to_string()),
-                )
+                        .debug_selector(|| "setup again".to_string())
+                }))
                 // "try again" is the same press, where it stands.
                 .children((!self.stuck()).then(|| {
                     self.link("setup check".to_string(), "Check again", cx, |this, cx| {
